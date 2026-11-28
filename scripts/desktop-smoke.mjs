@@ -2,7 +2,7 @@ import { _electron as electron } from "playwright";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { PDFDocument, PDFName, PDFDict } from "pdf-lib";
+import { PDFDocument, PDFName, PDFDict, PDFString } from "pdf-lib";
 await fs.mkdir("test-results/desktop", { recursive: true });
 const app = await electron.launch({
   args: process.env.OPENPLAN_EXECUTABLE ? [] : ["."],
@@ -135,9 +135,37 @@ try {
   assert.equal(await page.locator(".page-card").count(), 4);
   assert.equal(await page.locator("tbody tr").count(), 2);
   await page.screenshot({ path: "test-results/desktop/app.png" });
+  const navigation = await PDFDocument.create();
+  navigation.addPage([400, 300]);
+  const detail = navigation.addPage([400, 300]);
+  detail.drawText("BOOKMARK DETAIL", { x: 40, y: 240 });
+  const outline = navigation.context.obj({ Type: "Outlines" });
+  const outlineRef = navigation.context.register(outline);
+  const bookmarkRef = navigation.context.register(
+    navigation.context.obj({
+      Title: PDFString.of("Native detail"),
+      Parent: outlineRef,
+      Dest: [detail.ref, "Fit"],
+    }),
+  );
+  outline.set(PDFName.of("First"), bookmarkRef);
+  outline.set(PDFName.of("Last"), bookmarkRef);
+  navigation.catalog.set(PDFName.of("Outlines"), outlineRef);
+  const navigationFile = path.resolve("test-results/desktop/bookmarks.pdf");
+  await fs.writeFile(navigationFile, await navigation.save());
+  await page.getByLabel("Open PDF or project").setInputFiles(navigationFile);
+  await page.getByText("Document opened locally", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Bookmarks", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Bookmark: Native detail", exact: true })
+    .click();
+  assert.match(
+    await page.locator(".view-controls > div").first().innerText(),
+    /Page 2 \/ 2/,
+  );
   assert.deepEqual(errors, []);
   console.log(
-    "Desktop smoke passed: sandboxed PDF viewing, native project save/reopen, cancellation, editable PDF export/reopen, native sheet extraction, PDF insertion and original-file recovery.",
+    "Desktop smoke passed: sandboxed PDF viewing, native project save/reopen, cancellation, editable PDF export/reopen, native sheet extraction, PDF insertion, original-file recovery and bookmark navigation.",
   );
 } finally {
   await app.close();

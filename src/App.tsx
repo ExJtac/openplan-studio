@@ -69,6 +69,7 @@ import {
 } from "./project";
 import { combinePDFs, type CombinedDocument } from "./pdf-combine";
 import SourceLibrary from "./SourceLibrary";
+import BookmarkPanel from "./BookmarkPanel";
 import InsertReview from "./InsertReview";
 import DocumentView from "./DocumentView";
 import PageThumbnail from "./PageThumbnail";
@@ -160,7 +161,7 @@ export default function App() {
     [scaleValue, setScaleValue] = useState("48"),
     [unit, setUnit] = useState<Unit>("ft");
   const [filter, setFilter] = useState(""),
-    [tab, setTab] = useState<"pages" | "layers">("pages"),
+    [tab, setTab] = useState<"pages" | "bookmarks" | "layers">("pages"),
     [search, setSearch] = useState(""),
     [searchResults, setSearchResults] = useState<
       { page: number; text: string }[]
@@ -807,6 +808,12 @@ export default function App() {
               Sheets
             </button>
             <button
+              className={tab === "bookmarks" ? "active" : ""}
+              onClick={() => setTab("bookmarks")}
+            >
+              Bookmarks
+            </button>
+            <button
               className={tab === "layers" ? "active" : ""}
               onClick={() => setTab("layers")}
             >
@@ -916,6 +923,17 @@ export default function App() {
                 </div>
               )}
             </>
+          ) : tab === "bookmarks" ? (
+            bytes && doc ? (
+              <BookmarkPanel
+                bytes={bytes}
+                project={project}
+                page={page}
+                onNavigate={switchPage}
+              />
+            ) : (
+              <p className="empty-side">Open a PDF to view its bookmarks.</p>
+            )
           ) : (
             <div className="layer-list">
               <p>Visible layers appear in PDF exports.</p>

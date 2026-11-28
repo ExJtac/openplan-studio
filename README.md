@@ -20,6 +20,7 @@ For browser-based development, run `npm run dev` and open the local URL printed 
 ## Current features
 
 - Local PDF opening, real page thumbnails, sheet navigation, zoom, fit, rotation, and text search.
+- Native PDF bookmark hierarchy with expand/collapse and navigation to included target sheets (development branch).
 - Lines, arrows, rectangles, ellipses, revision clouds, freehand pen, highlights, and text labels. Drawing polygons and paths are also available.
 - Length, polyline, area, perimeter, angle, count, and volume measurements.
 - Per-page scale ratios and two-point calibration; feet, inches, meters, and millimeters.
@@ -60,6 +61,8 @@ The insertion review reports actual limitations found in the incoming files. XFA
 Measurements depend on the supplied scale and source drawing. Verify a known dimension before relying on quantities. Scale applies to an entire page; separate scale viewports and independent X/Y scales are not implemented. Volume uses polygon area times the entered depth, stored in meters so changing display units preserves physical depth. Area uses a simple polygon without holes; self-intersecting boundaries are not supported.
 
 Text search searches embedded PDF text; it does not perform OCR. Password entry, form editing, signatures, redaction, page duplication and crop editing, multi-document tabs, comparison/overlay, tool-chest libraries, batch workflows, OCR, 3D/CAD integrations, and shared collaboration are not yet implemented. See the [feature coverage tracking issue](https://github.com/ExJtac/openplan-studio/issues/1) for further work.
+
+The **Bookmarks** sidebar reads the PDF's existing hierarchy and opens local target sheets. Targets follow source-page identity through sheet reordering, exclusion/restoration and insertion. Excluded sheets and unsupported or unresolved actions are labeled unavailable. Malformed or cyclic branches are reported. External files, URLs, scripts and additional actions are not executed. Bookmark authoring and exact destination zoom/position are not implemented yet; this initial navigation selects the sheet.
 
 Large pages use a bounded canvas resolution (16 million pixels); project archives and document data currently reside in memory. This alpha is not yet qualified for large production drawing sets. Desktop installers are unsigned; a signed and notarized distribution pipeline is not configured.
 
