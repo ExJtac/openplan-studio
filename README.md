@@ -4,7 +4,7 @@ An open-source, local-first desktop workspace for reviewing PDF drawings, markin
 
 **Early alpha. This is a working foundation, not complete Bluebeam Revu feature parity.** OpenPlan Studio is an independent project and is not affiliated with Bluebeam, Inc.
 
-[Download the first desktop alpha](https://github.com/ExJtac/openplan-studio/releases/tag/v0.1.0) for macOS Apple Silicon, Windows x64, or Linux x64. The `main` branch contains ongoing development for the next alpha.
+[Download the desktop alpha](https://github.com/ExJtac/openplan-studio/releases/tag/v0.2.0-alpha.1) for macOS Apple Silicon, Windows x64, or Linux x64. The latest alpha adds editable PDF annotation export and native markup conversion; `main` continues development toward broader feature coverage.
 
 ## Run locally
 
@@ -20,15 +20,15 @@ For browser-based development, run `npm run dev` and open the local URL printed 
 ## Current features
 
 - Local PDF opening, real page thumbnails, sheet navigation, zoom, fit, rotation, and text search.
-- Lines, arrows, rectangles, ellipses, revision clouds, freehand pen, highlights, and text labels. The development branch also includes drawing polygons and paths.
+- Lines, arrows, rectangles, ellipses, revision clouds, freehand pen, highlights, and text labels. Drawing polygons and paths are also available.
 - Length, polyline, area, perimeter, angle, count, and volume measurements.
 - Per-page scale ratios and two-point calibration; feet, inches, meters, and millimeters.
 - Markup colors, line weights, subjects, comments, authors, review statuses, and layers. Imported styles can retain fill, opacity, and dash patterns.
 - Markup register with filtering, CSV export, direct dragging, vertex resizing, duplication, deletion, undo, and redo.
-- Quantity summaries grouped by measurement type, layer, and units, with CSV export and explicit missing-scale exclusions (development branch; not in v0.1.0).
+- Quantity summaries grouped by measurement type, layer, and units, with CSV export and explicit missing-scale exclusions (added in v0.2.0-alpha.1).
 - Editable `.ops` project archives containing the original PDF and versioned markup data.
-- Separate PDF exports with either flattened visible markups or standard editable PDF annotation objects (annotation mode is in the development branch).
-- Reopening unchanged OpenPlan annotation exports as editable markups, and explicit conversion of supported native PDF lines, shapes, paths, and single-stroke ink. Unsupported objects remain in the source PDF (development branch).
+- Separate PDF exports with either flattened visible markups or standard editable PDF annotation objects (annotation mode added in v0.2.0-alpha.1).
+- Reopening unchanged OpenPlan annotation exports as editable markups, and explicit conversion of supported native PDF lines, shapes, paths, and single-stroke ink. Unsupported objects remain in the source PDF (added in v0.2.0-alpha.1).
 - Isolated, sandboxed desktop renderer; narrow native Save As bridge; unsaved-change prompts.
 
 ### First review
@@ -43,7 +43,7 @@ Escape cancels the active drawing. Delete removes a selected markup. Ctrl/Cmd+Z 
 
 ## File behavior and limitations
 
-Opening or marking a drawing does not modify the original file. `.ops` files are ZIP archives with the original `document.pdf` and versioned `project.json`. Current development writes project format 2 and migrates format 1 files on opening; older app versions reject format 2 instead of ignoring imported-annotation records. Undo history is session-only and is not stored in the project.
+Opening or marking a drawing does not modify the original file. `.ops` files are ZIP archives with the original `document.pdf` and versioned `project.json`. Version 0.2 writes project format 2 and migrates format 1 files on opening; older app versions reject format 2 instead of ignoring imported-annotation records. Undo history is session-only and is not stored in the project.
 
 Choose **Flattened** or **Editable annotations** beside Export PDF. Flattened exports paint visible OpenPlan markups into transparent image overlays. Annotation exports contain standard PDF geometry, comments and appearance streams, plus bound OpenPlan data for editing on reopen. Annotation appearances currently use raster images; other editors may regenerate their appearance differently. Highlights are rectangular Square annotations, and count marks are Stamps. Hidden OpenPlan layers remain in `.ops` projects and CSV registers but are omitted from PDF exports.
 
