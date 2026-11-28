@@ -124,3 +124,24 @@ describe("editable project boundary", () => {
     expect(csv).toContain('"a""b"');
   });
 });
+
+it("rejects duplicate identities and geometry that would be silently ignored", () => {
+  const p = emptyProject("test.pdf");
+  const line = m("line", [
+    { x: 0, y: 0 },
+    { x: 10, y: 10 },
+  ]);
+  expect(projectSchema.safeParse({ ...p, markups: [line, line] }).success).toBe(
+    false,
+  );
+  expect(
+    projectSchema.safeParse({
+      ...p,
+      markups: [{ ...line, points: [...line.points, { x: 30, y: 50 }] }],
+    }).success,
+  ).toBe(false);
+  expect(
+    projectSchema.safeParse({ ...p, scales: { "00": ratioScale(48, "ft") } })
+      .success,
+  ).toBe(false);
+});

@@ -70,6 +70,7 @@ test("review, measure, undo, save, reopen and export", async ({
     fullPage: true,
   });
   expect(errors).toEqual([]);
+  await expect(page.getByRole("alert")).toHaveCount(0);
 });
 test("calibration, text search, CSV and invalid files", async ({
   page,
@@ -144,4 +145,31 @@ test("drag, resize, duplicate and undo preserve measurements", async ({
   await expect(
     page.getByTestId("drawing-surface").locator("polyline"),
   ).not.toHaveCount(0);
+});
+
+test("quantity summary respects filtering and explains missing scales", async ({
+  page,
+}, info) => {
+  await sample(page);
+  await page.getByRole("button", { name: "Length", exact: true }).click();
+  await drag(page, 0.1, 0.2, 0.4, 0.2);
+  await page.getByRole("button", { name: "Next page", exact: true }).click();
+  await expect(page.getByTestId("drawing-surface")).toBeVisible();
+  await drag(page, 0.1, 0.2, 0.4, 0.2);
+  await page.getByRole("button", { name: "Quantities", exact: true }).click();
+  const dialog = page.getByRole("dialog", { name: "Quantity summary" });
+  await expect(dialog).toContainText("16.67 ft");
+  await expect(dialog).toContainText("1 measurement(s) excluded");
+  await dialog.screenshot({ path: info.outputPath("quantities.png") });
+  const event = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export quantity CSV" }).click();
+  const csv = await event;
+  await csv.saveAs(info.outputPath("quantities.csv"));
+  expect(
+    await fs.readFile(info.outputPath("quantities.csv"), "utf8"),
+  ).toContain("Missing page scale");
+  await page.getByRole("button", { name: "Close quantity summary" }).click();
+  await page.getByLabel("Filter markups").fill("no matching markup");
+  await page.getByRole("button", { name: "Quantities", exact: true }).click();
+  await expect(dialog).toContainText("No calibrated quantities in this view.");
 });

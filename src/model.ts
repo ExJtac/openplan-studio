@@ -33,7 +33,7 @@ export const scaleSchema = z.object({
 export type Scale = z.infer<typeof scaleSchema>;
 export const markupSchema = z
   .object({
-    id: z.string(),
+    id: z.string().min(1),
     page: z.number().int().nonnegative(),
     kind: z.enum(kinds),
     points: z.array(pointSchema).min(1),
@@ -52,25 +52,45 @@ export const markupSchema = z
       : ["text", "count"].includes(m.kind)
         ? 1
         : 2;
-    if (m.points.length < min)
+    const variable = [
+      "pen",
+      "polyline",
+      "area",
+      "perimeter",
+      "volume",
+    ].includes(m.kind);
+    if (m.points.length < min || (!variable && m.points.length !== min))
       ctx.addIssue({
         code: "custom",
-        message: `${m.kind} requires ${min} points`,
+        message: `${m.kind} requires ${variable ? "at least " : "exactly "}${min} points`,
       });
   });
 export type Markup = z.infer<typeof markupSchema>;
-export const projectSchema = z.object({
-  format: z.literal("openplan-studio"),
-  version: z.literal(1),
-  name: z.string(),
-  markups: z.array(markupSchema),
-  scales: z.record(z.string().regex(/^\d+$/), scaleSchema),
-  hiddenLayers: z.array(z.string()),
-  rotations: z.record(
-    z.string().regex(/^\d+$/),
-    z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]),
-  ),
-});
+export const projectSchema = z
+  .object({
+    format: z.literal("openplan-studio"),
+    version: z.literal(1),
+    name: z.string(),
+    markups: z.array(markupSchema),
+    scales: z.record(z.string().regex(/^(0|[1-9]\d*)$/), scaleSchema),
+    hiddenLayers: z.array(z.string()),
+    rotations: z.record(
+      z.string().regex(/^(0|[1-9]\d*)$/),
+      z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]),
+    ),
+  })
+  .superRefine((project, ctx) => {
+    const ids = new Set<string>();
+    project.markups.forEach((markup, index) => {
+      if (ids.has(markup.id))
+        ctx.addIssue({
+          code: "custom",
+          path: ["markups", index, "id"],
+          message: "Markup IDs must be unique.",
+        });
+      ids.add(markup.id);
+    });
+  });
 export type Project = z.infer<typeof projectSchema>;
 export const emptyProject = (name: string): Project => ({
   format: "openplan-studio",
@@ -177,12 +197,15 @@ export function ratioScale(ratio: number, unit: Unit, userUnit = 1): Scale {
     label: `1:${ratio}`,
   };
 }
-export function markupCSV(project: Project): string {
+export function csvRows(rows: unknown[][]): string {
   const quote = (s: unknown) => {
     let v = String(s);
     if (/^[=+\-@\t\r]/.test(v)) v = "'" + v;
     return '"' + v.replaceAll('"', '""') + '"';
   };
+  return rows.map((r) => r.map(quote).join(",")).join("\r\n");
+}
+export function markupCSV(project: Project): string {
   const rows = [
     [
       "Page",
@@ -210,5 +233,65 @@ export function markupCSV(project: Project): string {
       ];
     }),
   ];
-  return rows.map((r) => r.map(quote).join(",")).join("\r\n");
+  return csvRows(rows);
+}
+
+export type QuantityTotal = {
+  kind: Kind;
+  layer: string;
+  unit: string;
+  value: number;
+  markupIds: string[];
+};
+export function quantitySummary(project: Project, markups = project.markups) {
+  const groups = new Map<string, QuantityTotal>();
+  const unscaled: string[] = [];
+  for (const markup of markups) {
+    if (!measurementKinds.has(markup.kind) || markup.kind === "angle") continue;
+    const result = measurement(markup, project.scales[markup.page]);
+    if (!result) {
+      unscaled.push(markup.id);
+      continue;
+    }
+    const key = JSON.stringify([markup.kind, markup.layer, result.unit]);
+    const existing = groups.get(key);
+    if (existing) {
+      existing.value += result.value;
+      existing.markupIds.push(markup.id);
+    } else
+      groups.set(key, {
+        kind: markup.kind,
+        layer: markup.layer,
+        ...result,
+        markupIds: [markup.id],
+      });
+  }
+  return { totals: [...groups.values()], unscaled };
+}
+export function quantityCSV(project: Project, markups = project.markups) {
+  const summary = quantitySummary(project, markups);
+  return csvRows([
+    [
+      "Type",
+      "Layer",
+      "Total",
+      "Unit",
+      "Markup count",
+      "Markup IDs",
+      "Coverage",
+    ],
+    ...summary.totals.map((row) => [
+      row.kind,
+      row.layer,
+      row.value,
+      row.unit,
+      row.markupIds.length,
+      row.markupIds.join(";"),
+      "Measured",
+    ]),
+    ...summary.unscaled.map((id) => {
+      const m = markups.find((m) => m.id === id)!;
+      return [m.kind, m.layer, "", "", 1, id, "Missing page scale"];
+    }),
+  ]);
 }

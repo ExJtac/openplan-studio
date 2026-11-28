@@ -4,3 +4,5 @@ interface Window {
     saveFile(input: { data: Uint8Array; name: string }): Promise<boolean>;
   };
 }
+
+declare const __APP_VERSION__: string;

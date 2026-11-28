@@ -38,10 +38,12 @@ import {
 } from "lucide-react";
 import {
   emptyProject,
+  markupSchema,
   calibrate,
   ratioScale,
   label,
   markupCSV,
+  quantityCSV,
   measurementKinds,
   distance,
   units,
@@ -55,6 +57,7 @@ import { demoPDF, openPDF, exportPDF } from "./pdf";
 import { loadProject, saveProject, download } from "./project";
 import DocumentView from "./DocumentView";
 import PageThumbnail from "./PageThumbnail";
+import QuantitySummary from "./QuantitySummary";
 const tools = [
   ["select", "Select", MousePointer2],
   ["line", "Line", Minus],
@@ -89,6 +92,7 @@ const colors = [
   "#253c45",
 ];
 export default function App() {
+  const [summaryOpen, setSummaryOpen] = useState(false);
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null),
     [bytes, setBytes] = useState<Uint8Array | null>(null);
   const [project, setProject] = useState<Project>(emptyProject("Untitled")),
@@ -317,14 +321,14 @@ export default function App() {
   const finish = () => {
     const current = draftRef.current;
     if (!current) return;
-    const min = ["area", "perimeter", "volume", "angle"].includes(tool) ? 3 : 2;
-    if (current.points.length < min) {
-      setNotice(`Choose at least ${min} points before finishing.`);
+    const parsed = markupSchema.safeParse(current);
+    if (!parsed.success) {
+      setNotice(parsed.error.issues[0].message);
       return;
     }
     if (
       current.points.length === 2 &&
-      distance(current.points[0], current.points[1]) < 0.5
+      distance(current.points[0], current.points[1]) === 0
     ) {
       setWorkingDraft(null);
       return;
@@ -401,14 +405,21 @@ export default function App() {
     change({ ...project, markups: [...project.markups, copy] });
     setSelected(copy.id);
   };
+  const editMarkup = (id: string, update: Partial<Markup>) => {
+    const original = project.markups.find((m) => m.id === id);
+    if (!original) return;
+    const parsed = markupSchema.safeParse({ ...original, ...update });
+    if (!parsed.success) {
+      setError(parsed.error.issues[0].message);
+      return;
+    }
+    change({
+      ...project,
+      markups: project.markups.map((m) => (m.id === id ? parsed.data : m)),
+    });
+  };
   const edit = (update: Partial<Markup>) => {
-    if (selected)
-      change({
-        ...project,
-        markups: project.markups.map((m) =>
-          m.id === selected ? { ...m, ...update } : m,
-        ),
-      });
+    if (selected) editMarkup(selected, update);
   };
   const layers = [
     ...new Set(["General", layer, ...project.markups.map((m) => m.layer)]),
@@ -693,14 +704,7 @@ export default function App() {
                 onReady={setUserUnit}
                 onError={reportError}
                 onCancel={() => setWorkingDraft(null)}
-                onEdit={(id, points) =>
-                  change({
-                    ...project,
-                    markups: project.markups.map((m) =>
-                      m.id === id ? { ...m, points } : m,
-                    ),
-                  })
-                }
+                onEdit={(id, points) => editMarkup(id, { points })}
               />
             ) : (
               <div className="welcome">
@@ -1005,6 +1009,12 @@ export default function App() {
                 placeholder="Filter markups…"
               />
             </div>
+            <button
+              onClick={() => setSummaryOpen(true)}
+              disabled={!doc || !!busy}
+            >
+              Quantities
+            </button>
             <button onClick={exportCSV} disabled={!doc || !!busy}>
               <Download size={14} />
               CSV
@@ -1077,7 +1087,8 @@ export default function App() {
             : doc
               ? "Project up to date"
               : "Open source · Apache-2.0"}
-          <span className="status-separator">|</span>OpenPlan Studio 0.1
+          <span className="status-separator">|</span>OpenPlan Studio{" "}
+          {__APP_VERSION__}
         </span>
       </footer>
       {busy && <div className="busy-shield" aria-label={busy} />}
@@ -1088,6 +1099,22 @@ export default function App() {
             <X size={16} />
           </button>
         </div>
+      )}
+      {summaryOpen && (
+        <QuantitySummary
+          project={project}
+          markups={visibleRows}
+          onClose={() => setSummaryOpen(false)}
+          onExport={() =>
+            void run("Exporting quantities…", async () => {
+              await saveFile(
+                quantityCSV(project, visibleRows),
+                "quantity-summary.csv",
+                "text/csv",
+              );
+            })
+          }
+        />
       )}
       {scaleDialog && (
         <div className="modal-backdrop">

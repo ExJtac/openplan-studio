@@ -4,6 +4,8 @@ An open-source, local-first desktop workspace for reviewing PDF drawings, markin
 
 **Early alpha. This is a working foundation, not complete Bluebeam Revu feature parity.** OpenPlan Studio is an independent project and is not affiliated with Bluebeam, Inc.
 
+[Download the first desktop alpha](https://github.com/ExJtac/openplan-studio/releases/tag/v0.1.0) for macOS Apple Silicon, Windows x64, or Linux x64. The `main` branch contains ongoing development for the next alpha.
+
 ## Run locally
 
 Use Node.js 22.22.2 (see `.nvmrc`) and npm:
@@ -23,6 +25,7 @@ For browser-based development, run `npm run dev` and open the local URL printed 
 - Per-page scale ratios and two-point calibration; feet, inches, meters, and millimeters.
 - Markup colors, line weights, comments, authors, review statuses, and layers.
 - Markup register with filtering, CSV export, direct dragging, vertex resizing, duplication, deletion, undo, and redo.
+- Quantity summaries grouped by measurement type, layer, and units, with CSV export and explicit missing-scale exclusions (development branch; not in v0.1.0).
 - Editable `.ops` project archives containing the original PDF and versioned markup data.
 - Separate PDF exports with visible markup layers flattened into transparent image overlays. Original PDF page content remains in the exported document.
 - Isolated, sandboxed desktop renderer; narrow native Save As bridge; unsaved-change prompts.

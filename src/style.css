@@ -923,3 +923,23 @@ td:first-child {
   font-size: 8px;
   color: #84917f;
 }
+.quantity-modal {
+  width: 650px;
+  max-height: 80vh;
+}
+.quantity-table {
+  overflow: auto;
+  max-height: 45vh;
+}
+.quantity-table th:nth-child(2) {
+  width: auto;
+}
+.quantity-table tr {
+  cursor: default;
+}
+.quantity-modal .coverage-warning {
+  background: #fff4df;
+  color: #947139;
+  padding: 10px;
+  border-radius: 5px;
+}

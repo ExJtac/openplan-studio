@@ -55,133 +55,144 @@ async function createWindow() {
   });
   await main.loadURL("openplan://app/index.html");
 }
-app.whenReady().then(async () => {
-  protocol.handle("openplan", async (request) => {
-    const url = new URL(request.url);
-    if (url.hostname !== "app")
-      return new Response("Not found", { status: 404 });
-    const root = path.join(app.getAppPath(), "dist");
-    let relative;
-    try {
-      relative = decodeURIComponent(url.pathname);
-    } catch {
-      return new Response("Invalid path", { status: 400 });
-    }
-    const file = path.resolve(root, "." + relative);
-    if (!file.startsWith(root + path.sep))
-      return new Response("Not found", { status: 404 });
-    try {
-      const types = {
-        ".html": "text/html",
-        ".js": "text/javascript",
-        ".mjs": "text/javascript",
-        ".css": "text/css",
-        ".json": "application/json",
-        ".wasm": "application/wasm",
-        ".ttf": "font/ttf",
-        ".png": "image/png",
-        ".svg": "image/svg+xml",
-      };
-      return new Response(await fs.readFile(file), {
-        headers: {
-          "Content-Type":
-            types[path.extname(file)] || "application/octet-stream",
-        },
-      });
-    } catch {
-      return new Response("Not found", { status: 404 });
-    }
-  });
-  session.defaultSession.setPermissionRequestHandler(
-    (_wc, _permission, callback) => callback(false),
-  );
-  session.defaultSession.setPermissionCheckHandler(() => false);
-  session.defaultSession.webRequest.onBeforeRequest((details, callback) =>
-    callback({
-      cancel: !["openplan:", "blob:", "data:", "devtools:"].includes(
-        new URL(details.url).protocol,
-      ),
-    }),
-  );
-  ipcMain.handle("save-file", async (event, input) => {
-    if (
-      event.sender !== main?.webContents ||
-      event.senderFrame !== main.webContents.mainFrame ||
-      event.senderFrame.url !== "openplan://app/index.html"
-    )
-      throw new Error("Untrusted save request");
-    if (
-      !input ||
-      typeof input.name !== "string" ||
-      !(input.data instanceof Uint8Array)
-    )
-      throw new Error("Invalid save request");
-    const name = path.basename(input.name);
-    const extension = path.extname(name).slice(1);
-    if (!["pdf", "ops", "csv"].includes(extension))
-      throw new Error("Unsupported export format");
-    const result = await dialog.showSaveDialog(main, {
-      defaultPath: name,
-      filters: [{ name: extension.toUpperCase(), extensions: [extension] }],
+app
+  .whenReady()
+  .then(async () => {
+    protocol.handle("openplan", async (request) => {
+      const url = new URL(request.url);
+      if (url.hostname !== "app")
+        return new Response("Not found", { status: 404 });
+      const root = path.join(app.getAppPath(), "dist");
+      let relative;
+      try {
+        relative = decodeURIComponent(url.pathname);
+      } catch {
+        return new Response("Invalid path", { status: 400 });
+      }
+      const file = path.resolve(root, "." + relative);
+      if (!file.startsWith(root + path.sep))
+        return new Response("Not found", { status: 404 });
+      try {
+        const types = {
+          ".html": "text/html",
+          ".js": "text/javascript",
+          ".mjs": "text/javascript",
+          ".css": "text/css",
+          ".json": "application/json",
+          ".wasm": "application/wasm",
+          ".ttf": "font/ttf",
+          ".png": "image/png",
+          ".svg": "image/svg+xml",
+        };
+        return new Response(await fs.readFile(file), {
+          headers: {
+            "Content-Type":
+              types[path.extname(file)] || "application/octet-stream",
+          },
+        });
+      } catch {
+        return new Response("Not found", { status: 404 });
+      }
     });
-    if (result.canceled || !result.filePath) return false;
-    const temp = path.join(
-      path.dirname(result.filePath),
-      `.${path.basename(result.filePath)}.${require("node:crypto").randomUUID()}.tmp`,
+    session.defaultSession.setPermissionRequestHandler(
+      (_wc, _permission, callback) => callback(false),
     );
-    try {
-      await fs.writeFile(temp, input.data, { flag: "wx" });
-      await fs.rename(temp, result.filePath);
-    } finally {
-      await fs.rm(temp, { force: true }).catch(() => {});
-    }
-    return true;
-  });
-  Menu.setApplicationMenu(
-    Menu.buildFromTemplate([
-      ...(process.platform === "darwin"
-        ? [
-            {
-              label: app.name,
-              submenu: [
-                { role: "about" },
-                { type: "separator" },
-                { role: "hide" },
-                { role: "hideOthers" },
-                { role: "unhide" },
-                { type: "separator" },
-                { role: "quit" },
-              ],
-            },
-          ]
-        : []),
-      { label: "File", submenu: [{ role: "close" }] },
-      {
-        label: "Edit",
-        submenu: [
-          { role: "undo" },
-          { role: "redo" },
-          { type: "separator" },
-          { role: "cut" },
-          { role: "copy" },
-          { role: "paste" },
-          { role: "selectAll" },
-        ],
-      },
-      {
-        label: "View",
-        submenu: [
-          { role: "togglefullscreen" },
-          ...(!app.isPackaged ? [{ role: "toggleDevTools" }] : []),
-        ],
-      },
-    ]),
+    session.defaultSession.setPermissionCheckHandler(() => false);
+    session.defaultSession.webRequest.onBeforeRequest((details, callback) =>
+      callback({
+        cancel: !["openplan:", "blob:", "data:", "devtools:"].includes(
+          new URL(details.url).protocol,
+        ),
+      }),
+    );
+    ipcMain.handle("save-file", async (event, input) => {
+      if (
+        event.sender !== main?.webContents ||
+        event.senderFrame !== main.webContents.mainFrame ||
+        event.senderFrame.url !== "openplan://app/index.html"
+      )
+        throw new Error("Untrusted save request");
+      if (
+        !input ||
+        typeof input.name !== "string" ||
+        !(input.data instanceof Uint8Array)
+      )
+        throw new Error("Invalid save request");
+      const name = path.basename(input.name);
+      const extension = path.extname(name).slice(1);
+      if (!["pdf", "ops", "csv"].includes(extension))
+        throw new Error("Unsupported export format");
+      const result = await dialog.showSaveDialog(main, {
+        defaultPath: name,
+        filters: [{ name: extension.toUpperCase(), extensions: [extension] }],
+      });
+      if (result.canceled || !result.filePath) return false;
+      const temp = path.join(
+        path.dirname(result.filePath),
+        `.${path.basename(result.filePath)}.${require("node:crypto").randomUUID()}.tmp`,
+      );
+      try {
+        await fs.writeFile(temp, input.data, { flag: "wx" });
+        await fs.rename(temp, result.filePath);
+      } finally {
+        await fs.rm(temp, { force: true }).catch(() => {});
+      }
+      return true;
+    });
+    Menu.setApplicationMenu(
+      Menu.buildFromTemplate([
+        ...(process.platform === "darwin"
+          ? [
+              {
+                label: app.name,
+                submenu: [
+                  { role: "about" },
+                  { type: "separator" },
+                  { role: "hide" },
+                  { role: "hideOthers" },
+                  { role: "unhide" },
+                  { type: "separator" },
+                  { role: "quit" },
+                ],
+              },
+            ]
+          : []),
+        { label: "File", submenu: [{ role: "close" }] },
+        {
+          label: "Edit",
+          submenu: [
+            { role: "undo" },
+            { role: "redo" },
+            { type: "separator" },
+            { role: "cut" },
+            { role: "copy" },
+            { role: "paste" },
+            { role: "selectAll" },
+          ],
+        },
+        {
+          label: "View",
+          submenu: [
+            { role: "togglefullscreen" },
+            ...(!app.isPackaged ? [{ role: "toggleDevTools" }] : []),
+          ],
+        },
+      ]),
+    );
+    await createWindow();
+    app.on("activate", () => {
+      if (BrowserWindow.getAllWindows().length === 0)
+        void createWindow().catch(reportStartupError);
+    });
+  })
+  .catch(reportStartupError);
+function reportStartupError(error) {
+  dialog.showErrorBox(
+    "OpenPlan Studio could not start",
+    error instanceof Error ? error.message : String(error),
   );
-  await createWindow();
-  app.on("activate", () => {
-    if (BrowserWindow.getAllWindows().length === 0) void createWindow();
-  });
-});
+  app.quit();
+}
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") app.quit();
 });

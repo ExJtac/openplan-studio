@@ -73,3 +73,46 @@ test("flattened export preserves crop offsets, UserUnit and all page rotations",
         .click();
   }
 });
+
+test("renders JPEG2000 image streams using bundled PDF codecs", async ({
+  page,
+}) => {
+  // Original 32x32 RGB control image, generated with Pillow/OpenJPEG.
+  const image = Buffer.from(
+    "AAAADGpQICANCocKAAAAFGZ0eXBqcDIgAAAAAGpwMiAAAAAtanAyaAAAABZpaGRyAAAAIAAAACAAAwcHAAAAAAAPY29scgEAAAAAABAAAACzanAyY/9P/1EALwAAAAAAIAAAACAAAAAAAAAAAAAAACAAAAAgAAAAAAAAAAAAAwcBAQcBAQcBAf9SAAwAAAABAAUEBAAB/1wAE0BASEhQSEhQSEhQSEhQSEhQ/2QAJQABQ3JlYXRlZCBieSBPcGVuSlBFRyB2ZXJzaW9uIDIuNS40/5AACgAAAAAALAAB/5PPtAgCt8+0CAbPz7QIBcmAgICAgICAgICAgICAgID/2Q==",
+    "base64",
+  );
+  const pdf = await PDFDocument.create();
+  const sheet = pdf.addPage([200, 200]);
+  const ref = pdf.context.register(
+    pdf.context.stream(image, {
+      Type: "XObject",
+      Subtype: "Image",
+      Width: 32,
+      Height: 32,
+      ColorSpace: "DeviceRGB",
+      BitsPerComponent: 8,
+      Filter: "JPXDecode",
+    }),
+  );
+  sheet.node.set(
+    PDFName.of("Resources"),
+    pdf.context.obj({ XObject: { Im1: ref } }),
+  );
+  sheet.node.addContentStream(
+    pdf.context.register(
+      pdf.context.flateStream("q 200 0 0 200 0 0 cm /Im1 Do Q"),
+    ),
+  );
+  await page.goto("/");
+  await page.getByLabel("Open PDF or project").setInputFiles({
+    name: "image-control.pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.from(await pdf.save()),
+  });
+  await expect(page.getByTestId("drawing-surface")).toBeVisible();
+  const png = PNG.sync.read(await page.getByTestId("sheet").screenshot());
+  const offset =
+    (Math.floor(png.height / 2) * png.width + Math.floor(png.width / 2)) * 4;
+  expect([...png.data.subarray(offset, offset + 3)]).toEqual([210, 50, 40]);
+});
