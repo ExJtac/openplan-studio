@@ -1,0 +1,95 @@
+import { renderToStaticMarkup } from "react-dom/server";
+import type { PageViewport } from "pdfjs-dist";
+import type { Markup, Scale } from "./model";
+import { MarkupShape } from "./MarkupShape";
+export type ViewBounds = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
+export function overlaySVG(
+  marks: Markup[],
+  view: PageViewport,
+  scale?: Scale,
+  bounds: ViewBounds = { x: 0, y: 0, width: view.width, height: view.height },
+) {
+  const projectPoint = (p: { x: number; y: number }) => {
+    const [x, y] = view.convertToViewportPoint(p.x, p.y);
+    return { x, y };
+  };
+  return renderToStaticMarkup(
+    <svg
+      xmlns="http://www.w3.org/2000/svg"
+      width={bounds.width}
+      height={bounds.height}
+      viewBox={`${bounds.x} ${bounds.y} ${bounds.width} ${bounds.height}`}
+      fontFamily="sans-serif"
+    >
+      {marks.map((m) => (
+        <MarkupShape
+          key={m.id}
+          markup={m}
+          projectPoint={projectPoint}
+          scale={scale}
+        />
+      ))}
+    </svg>,
+  );
+}
+export function appearanceBounds(
+  markup: Markup,
+  view: PageViewport,
+  scale?: Scale,
+): ViewBounds {
+  const host = document.createElement("div");
+  host.style.cssText =
+    "position:fixed;left:-100000px;top:0;visibility:hidden;pointer-events:none";
+  // The SVG is generated from React-escaped text and fixed element names, never caller HTML.
+  host.innerHTML = overlaySVG([markup], view, scale);
+  document.body.append(host);
+  try {
+    const svg = host.firstElementChild as SVGSVGElement;
+    const box = svg.getBBox();
+    const padding = Math.max(3, markup.width * 2);
+    return {
+      x: box.x - padding,
+      y: box.y - padding,
+      width: Math.max(1, box.width + 2 * padding),
+      height: Math.max(1, box.height + 2 * padding),
+    };
+  } finally {
+    host.remove();
+  }
+}
+export async function svgPNG(
+  svg: string,
+  width: number,
+  height: number,
+  pixelBudget = 16_000_000,
+) {
+  const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
+  try {
+    const img = new Image();
+    img.src = url;
+    await img.decode();
+    const canvas = document.createElement("canvas");
+    const factor = Math.min(2, Math.sqrt(pixelBudget / (width * height)));
+    canvas.width = Math.max(1, Math.floor(width * factor));
+    canvas.height = Math.max(1, Math.floor(height * factor));
+    const ctx = canvas.getContext("2d")!;
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    const blob = await new Promise<Blob>((resolve, reject) =>
+      canvas.toBlob(
+        (b) =>
+          b
+            ? resolve(b)
+            : reject(new Error("Could not render markup appearance.")),
+        "image/png",
+      ),
+    );
+    return new Uint8Array(await blob.arrayBuffer());
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}

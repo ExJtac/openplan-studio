@@ -2,6 +2,7 @@ import { _electron as electron } from "playwright";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
+import { PDFDocument, PDFName, PDFDict } from "pdf-lib";
 await fs.mkdir("test-results/desktop", { recursive: true });
 const app = await electron.launch({
   args: process.env.OPENPLAN_EXECUTABLE ? [] : ["."],
@@ -61,10 +62,29 @@ try {
   await page.getByText("Document opened locally", { exact: true }).waitFor();
   await page.getByTestId("drawing-surface").waitFor();
   assert.equal(await page.locator("tbody tr").count(), 1);
+  const pdfOutput = path.resolve("test-results/desktop/native.pdf");
+  await app.evaluate(({ dialog }, target) => {
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath: target });
+  }, pdfOutput);
+  await page.getByLabel("PDF export mode").selectOption("annotations");
+  await page.getByRole("button", { name: "Export PDF", exact: true }).click();
+  await page
+    .getByText(/^PDF exported with editable annotation objects/)
+    .waitFor();
+  const exported = await PDFDocument.load(await fs.readFile(pdfOutput));
+  const annotations = exported.getPage(0).node.Annots();
+  assert.equal(annotations?.size(), 1);
+  const annotation = exported.context.lookup(annotations.get(0), PDFDict);
+  assert.equal(annotation.lookup(PDFName.of("Subtype")).toString(), "/Stamp");
+  assert.ok(annotation.has(PDFName.of("AP")));
+  await page.getByLabel("Open PDF or project").setInputFiles(pdfOutput);
+  await page.getByText("Document opened locally", { exact: true }).waitFor();
+  await page.getByTestId("drawing-surface").waitFor();
+  assert.equal(await page.locator("tbody tr").count(), 1);
   await page.screenshot({ path: "test-results/desktop/app.png" });
   assert.deepEqual(errors, []);
   console.log(
-    "Desktop smoke passed: local PDF rendering, isolated renderer, sandbox and preload bridge.",
+    "Desktop smoke passed: sandboxed PDF viewing, native project save/reopen, cancellation, and editable PDF export/reopen.",
   );
 } finally {
   await app.close();

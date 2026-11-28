@@ -1,5 +1,5 @@
 import type { Markup, Point, Scale } from "./model";
-import { label } from "./model";
+import { label, appearanceStyle } from "./model";
 export function MarkupShape({
   markup: m,
   projectPoint,
@@ -13,6 +13,7 @@ export function MarkupShape({
   selected?: boolean;
   onSelect?: (event: React.PointerEvent<SVGGElement>) => void;
 }) {
+  const style = appearanceStyle(m);
   const p = m.points.map(projectPoint),
     a = p[0],
     b = p.at(-1)!;
@@ -31,8 +32,8 @@ export function MarkupShape({
           y={top}
           width={w}
           height={h}
-          fill={m.kind === "highlight" ? m.color : "none"}
-          fillOpacity={m.kind === "highlight" ? 0.25 : 0}
+          fill={style.fill ?? "none"}
+          fillOpacity={style.fillOpacity}
         />
       );
       break;
@@ -60,14 +61,22 @@ export function MarkupShape({
               .join(" ") +
             " Z"
           }
-          fill="none"
+          fill={style.fill ?? "none"}
+          fillOpacity={style.fillOpacity}
         />
       );
       break;
     }
     case "ellipse":
       shape = (
-        <ellipse cx={left + w / 2} cy={top + h / 2} rx={w / 2} ry={h / 2} />
+        <ellipse
+          cx={left + w / 2}
+          cy={top + h / 2}
+          rx={w / 2}
+          ry={h / 2}
+          fill={style.fill ?? "none"}
+          fillOpacity={style.fillOpacity}
+        />
       );
       break;
     case "text":
@@ -98,10 +107,17 @@ export function MarkupShape({
         </g>
       );
       break;
+    case "polygon":
     case "area":
     case "volume":
     case "perimeter":
-      shape = <polygon points={path} fill={m.color} fillOpacity="0.10" />;
+      shape = (
+        <polygon
+          points={path}
+          fill={style.fill ?? "none"}
+          fillOpacity={style.fillOpacity}
+        />
+      );
       break;
     case "arrow": {
       const angle = Math.atan2(b.y - a.y, b.x - a.x),
@@ -132,7 +148,9 @@ export function MarkupShape({
   return (
     <g
       stroke={m.color}
-      strokeWidth={m.width}
+      strokeWidth={style.width}
+      strokeDasharray={style.dash.length ? style.dash.join(" ") : undefined}
+      opacity={style.opacity}
       fill="none"
       strokeLinecap="round"
       strokeLinejoin="round"

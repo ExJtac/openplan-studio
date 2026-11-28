@@ -943,3 +943,22 @@ td:first-child {
   padding: 10px;
   border-radius: 5px;
 }
+.export-mode {
+  width: 142px;
+  font-size: 10px;
+  padding: 6px;
+  margin-left: 2px;
+}
+.annotation-coverage {
+  padding: 12px;
+  border-top: 1px solid #dce3df;
+  font-size: 9px;
+  color: #778c7d;
+  line-height: 1.6;
+}
+.annotation-coverage p {
+  margin: 5px 0;
+}
+.annotation-coverage b {
+  color: #43684d;
+}

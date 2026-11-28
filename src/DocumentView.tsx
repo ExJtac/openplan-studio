@@ -141,6 +141,8 @@ export default function DocumentView({
     "polyline",
     "angle",
     "volume",
+    "polygon",
+    "path",
   ].includes(tool);
   return (
     <div

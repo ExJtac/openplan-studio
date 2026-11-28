@@ -1,0 +1,367 @@
+import { test, expect, type Page } from "@playwright/test";
+import {
+  PDFDocument,
+  PDFDict,
+  PDFName,
+  PDFArray,
+  PDFStream,
+  PDFHexString,
+  PDFNumber,
+  degrees,
+} from "pdf-lib";
+import fs from "node:fs/promises";
+import { PNG } from "pngjs";
+import { emptyProject, kinds, ratioScale, type Markup } from "../../src/model";
+import { saveProject } from "../../src/project";
+async function exportFile(page: Page, path: string, mode = "annotations") {
+  await page.getByLabel("PDF export mode").selectOption(mode);
+  const event = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export PDF", exact: true }).click();
+  await (await event).saveAs(path);
+  return new Uint8Array(await fs.readFile(path));
+}
+function coloredPixels(bytes: Buffer) {
+  const img = PNG.sync.read(bytes);
+  let count = 0;
+  for (let i = 0; i < img.data.length; i += 4)
+    if (
+      img.data[i] > 125 &&
+      img.data[i] > img.data[i + 1] * 1.25 &&
+      img.data[i] > img.data[i + 2] * 1.25
+    )
+      count++;
+  return count;
+}
+function redBounds(bytes: Buffer) {
+  const image = PNG.sync.read(bytes);
+  let x0 = image.width,
+    y0 = image.height,
+    x1 = -1,
+    y1 = -1;
+  for (let y = 0; y < image.height; y++)
+    for (let x = 0; x < image.width; x++) {
+      const i = (y * image.width + x) * 4;
+      if (
+        image.data[i] > 150 &&
+        image.data[i + 1] < 125 &&
+        image.data[i + 2] < 125
+      ) {
+        x0 = Math.min(x0, x);
+        y0 = Math.min(y0, y);
+        x1 = Math.max(x1, x);
+        y1 = Math.max(y1, y);
+      }
+    }
+  expect(x1).toBeGreaterThan(x0);
+  return [x0, y0, x1, y1];
+}
+test("exports every markup kind as native annotations and reopens editable without duplication", async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 1440, height: 1400 });
+  const pdf = await PDFDocument.create();
+  const sheet = pdf.addPage([900, 850]);
+  sheet.node.addAnnot(
+    pdf.context.register(
+      pdf.context.obj({
+        Type: "Annot",
+        Subtype: "Text",
+        Rect: [10, 10, 30, 30],
+        Contents: PDFHexString.fromText("Preserve this foreign note"),
+      }),
+    ),
+  );
+  const source = await pdf.save();
+  const project = emptyProject("all-markups.pdf");
+  project.scales[0] = ratioScale(48, "ft");
+  project.markups = kinds.map((kind, i) => {
+    const x = 70 + (i % 3) * 280,
+      y = 770 - Math.floor(i / 3) * 145;
+    const p = { x, y };
+    let points = [p, { x: x + 90, y: y - 45 }];
+    if (["text", "count"].includes(kind)) points = [p];
+    if (["area", "volume", "perimeter", "polygon"].includes(kind))
+      points = [
+        p,
+        { x: x + 90, y },
+        { x: x + 90, y: y - 45 },
+        { x, y: y - 45 },
+      ];
+    if (
+      kind === "angle" ||
+      kind === "pen" ||
+      kind === "polyline" ||
+      kind === "path"
+    )
+      points = [p, { x: x + 90, y }, { x: x + 90, y: y - 45 }];
+    return {
+      id: `fixture-${kind}`,
+      page: 0,
+      kind,
+      points,
+      color: "#d94841",
+      width: 2,
+      text: kind === "text" ? "Check Ω — café" : kind,
+      author: "Reviewer Ω",
+      status: "Open",
+      layer: "General",
+      created: "2026-11-28T00:00:00.000Z",
+      depthMeters: 1,
+    } satisfies Markup;
+  });
+  await page.goto("/");
+  await page.getByLabel("Open PDF or project").setInputFiles({
+    name: "all-markups.ops",
+    mimeType: "application/zip",
+    buffer: Buffer.from(await saveProject(project, source)),
+  });
+  await expect(page.getByTestId("drawing-surface")).toBeVisible();
+  const originalAppearance = await page.getByTestId("sheet").screenshot();
+  const output = await exportFile(page, info.outputPath("native.pdf"));
+  const exported = await PDFDocument.load(output);
+  const annots = exported.getPage(0).node.Annots()!;
+  expect(annots.size()).toBe(kinds.length + 1);
+  const expected = [
+    "Line",
+    "Line",
+    "Square",
+    "Circle",
+    "Square",
+    "Ink",
+    "Square",
+    "FreeText",
+    "Line",
+    "PolyLine",
+    "Polygon",
+    "Polygon",
+    "PolyLine",
+    "Stamp",
+    "Polygon",
+    "Polygon",
+    "PolyLine",
+  ];
+  for (let i = 0; i < kinds.length; i++) {
+    const dict = exported.context.lookup(annots.get(i + 1), PDFDict);
+    expect(dict.lookup(PDFName.of("Subtype"), PDFName).asString()).toBe(
+      "/" + expected[i],
+    );
+    const ap = dict
+      .lookup(PDFName.of("AP"), PDFDict)
+      .lookup(PDFName.of("N"), PDFStream);
+    expect(ap.getContentsSize()).toBeGreaterThan(0);
+    expect(dict.lookup(PDFName.of("Rect"), PDFArray).size()).toBe(4);
+  }
+  // Remove only the private extension to force the real PDF renderer to display native AP streams.
+  for (let i = 1; i < annots.size(); i++)
+    exported.context
+      .lookup(annots.get(i), PDFDict)
+      .delete(PDFName.of("OpenPlan"));
+  await page.getByLabel("Open PDF or project").setInputFiles({
+    name: "native-only.pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.from(await exported.save()),
+  });
+  await expect(page.locator("tbody tr")).toHaveCount(0);
+  await expect(page.getByTestId("drawing-surface")).toBeVisible();
+  const nativeAppearance = await page.getByTestId("sheet").screenshot();
+  await fs.writeFile(
+    info.outputPath("native-appearance.png"),
+    nativeAppearance,
+  );
+  const ratio =
+    coloredPixels(nativeAppearance) / coloredPixels(originalAppearance);
+  expect(ratio).toBeGreaterThan(0.9);
+  expect(ratio).toBeLessThan(1.1);
+  await page
+    .getByLabel("Open PDF or project")
+    .setInputFiles(info.outputPath("native.pdf"));
+  await expect(page.locator("tbody tr")).toHaveCount(kinds.length);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(
+    page.locator("tbody tr").filter({ hasText: "Check Ω — café" }),
+  ).toHaveCount(1);
+  await page.locator("tbody tr").first().click();
+  await page
+    .getByRole("button", { name: "Delete markup", exact: true })
+    .click();
+  const next = await exportFile(page, info.outputPath("edited.pdf"));
+  const edited = await PDFDocument.load(next);
+  expect(edited.getPage(0).node.Annots()?.size()).toBe(kinds.length);
+  page.on("dialog", (d) => d.accept());
+  await page
+    .getByLabel("Open PDF or project")
+    .setInputFiles(info.outputPath("edited.pdf"));
+  await expect(page.locator("tbody tr")).toHaveCount(kinds.length - 1);
+  const flat = await PDFDocument.load(
+    await exportFile(page, info.outputPath("flattened.pdf"), "flattened"),
+  );
+  expect(flat.getPage(0).node.Annots()?.size()).toBe(1);
+  expect(
+    flat.context
+      .lookup(flat.getPage(0).node.Annots()!.get(0), PDFDict)
+      .lookup(PDFName.of("Contents"), PDFHexString)
+      .decodeText(),
+  ).toBe("Preserve this foreign note");
+});
+test("native appearances retain orientation on rotated and cropped pages", async ({
+  page,
+}, info) => {
+  const pdf = await PDFDocument.create();
+  for (const rotation of [0, 90, 180, 270]) {
+    const p = pdf.addPage([500, 400]);
+    p.setCropBox(40, 60, 300, 220);
+    p.setRotation(degrees(rotation));
+    p.node.set(PDFName.of("UserUnit"), PDFNumber.of(1.5));
+  }
+  const project = emptyProject("rotations.pdf");
+  project.markups = [0, 1, 2, 3].map((page) => ({
+    id: `r${page}`,
+    page,
+    kind: "arrow",
+    points: [
+      { x: 80, y: 100 },
+      { x: 240, y: 210 },
+    ],
+    color: "#d94841",
+    width: 3,
+    text: "Arrow",
+    author: "A",
+    status: "Open",
+    layer: "General",
+    created: "2026-11-28",
+    depthMeters: 1,
+  }));
+  await page.goto("/");
+  await page.getByLabel("Open PDF or project").setInputFiles({
+    name: "rotations.ops",
+    mimeType: "application/zip",
+    buffer: Buffer.from(await saveProject(project, await pdf.save())),
+  });
+  await expect(page.getByTestId("drawing-surface")).toBeVisible();
+  const before: number[][] = [];
+  for (let i = 0; i < 4; i++) {
+    await expect(page.getByTestId("drawing-surface")).toBeVisible();
+    before.push(redBounds(await page.getByTestId("sheet").screenshot()));
+    if (i < 3)
+      await page
+        .getByRole("button", { name: "Next page", exact: true })
+        .click();
+  }
+  const bytes = await exportFile(page, info.outputPath("rotations.pdf"));
+  const saved = await PDFDocument.load(bytes);
+  for (const p of saved.getPages()) {
+    const a = saved.context.lookup(p.node.Annots()!.get(0), PDFDict);
+    a.delete(PDFName.of("OpenPlan"));
+  }
+  await page.getByLabel("Open PDF or project").setInputFiles({
+    name: "render.pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.from(await saved.save()),
+  });
+  await expect(
+    page.getByText("Document opened locally", { exact: true }),
+  ).toBeVisible();
+  for (let i = 0; i < 4; i++) {
+    await expect(page.getByTestId("drawing-surface")).toBeVisible();
+    const after = redBounds(await page.getByTestId("sheet").screenshot());
+    for (let j = 0; j < 4; j++)
+      expect(Math.abs(before[i][j] - after[j])).toBeLessThanOrEqual(2);
+    if (i < 3)
+      await page
+        .getByRole("button", { name: "Next page", exact: true })
+        .click();
+  }
+});
+
+test("native conversion supports undo, project reopen, and preserved source bytes", async ({
+  page,
+}, info) => {
+  const pdf = await PDFDocument.create();
+  const p = pdf.addPage([500, 400]);
+  p.node.addAnnot(
+    pdf.context.register(
+      pdf.context.obj({
+        Type: "Annot",
+        Subtype: "Square",
+        Rect: [70, 90, 220, 200],
+        C: [1, 0, 0],
+        IC: [0, 0, 1],
+        CA: 0.5,
+        BS: { W: 2, S: "D", D: [3, 2] },
+        Contents: PDFHexString.fromText("External box"),
+        T: PDFHexString.fromText("Original author"),
+      }),
+    ),
+  );
+  p.node.addAnnot(
+    pdf.context.register(
+      pdf.context.obj({
+        Type: "Annot",
+        Subtype: "Text",
+        Rect: [20, 20, 40, 40],
+        Contents: PDFHexString.fromText("Keep native note"),
+      }),
+    ),
+  );
+  const source = await pdf.save();
+  await page.goto("/");
+  await page.getByLabel("Open PDF or project").setInputFiles({
+    name: "external.pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.from(source),
+  });
+  await expect(page.getByTestId("drawing-surface")).toBeVisible();
+  await page
+    .getByRole("button", { name: "Convert supported markups", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Convert supported annotations", exact: true })
+    .click();
+  await expect(page.locator("tbody tr")).toHaveCount(1);
+  await expect(page.locator("tbody tr")).toContainText("Original author");
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(page.locator("tbody tr")).toHaveCount(0);
+  await page.getByRole("button", { name: "Redo", exact: true }).click();
+  await expect(page.locator("tbody tr")).toHaveCount(1);
+  await expect(page.getByRole("alert")).toHaveCount(0);
+  const save = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Save project", exact: true }).click();
+  const archive = await save;
+  const file = info.outputPath("converted.ops");
+  await archive.saveAs(file);
+  const { loadProject } = await import("../../src/project");
+  const archiveBytes = await fs.readFile(file);
+  const saved = await loadProject(
+    archiveBytes.buffer.slice(
+      archiveBytes.byteOffset,
+      archiveBytes.byteOffset + archiveBytes.byteLength,
+    ) as ArrayBuffer,
+  );
+  expect([...saved.pdf]).toEqual([...source]);
+  expect(saved.project.markups[0]).toMatchObject({
+    fillColor: "#0000ff",
+    opacity: 0.5,
+    dash: [3, 2],
+  });
+  await page.getByRole("button", { name: "Open sample drawing" }).click();
+  await expect(page.locator("tbody tr")).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Open", exact: true }),
+  ).toBeEnabled();
+  await page.getByLabel("Open PDF or project").setInputFiles(file);
+  await expect(page.locator("tbody tr")).toHaveCount(1);
+  await expect(
+    page.getByRole("button", {
+      name: "Convert supported markups",
+      exact: true,
+    }),
+  ).toBeVisible();
+  await page.locator("tbody tr").click();
+  await page
+    .getByRole("button", { name: "Delete markup", exact: true })
+    .click();
+  const bytes = await exportFile(page, info.outputPath("native-deleted.pdf"));
+  expect((await PDFDocument.load(bytes)).getPage(0).node.Annots()?.size()).toBe(
+    1,
+  );
+});

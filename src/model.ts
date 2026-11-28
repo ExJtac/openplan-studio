@@ -20,6 +20,8 @@ export const kinds = [
   "angle",
   "count",
   "volume",
+  "polygon",
+  "path",
 ] as const;
 export type Kind = (typeof kinds)[number];
 export type Tool = Kind | "select" | "calibrate";
@@ -38,8 +40,22 @@ export const markupSchema = z
     kind: z.enum(kinds),
     points: z.array(pointSchema).min(1),
     color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
-    width: z.number().positive().max(100),
+    width: z.number().nonnegative().finite(),
+    opacity: z.number().min(0).max(1).optional(),
+    fillColor: z
+      .string()
+      .regex(/^#[0-9a-fA-F]{6}$/)
+      .optional(),
+    fillOpacity: z.number().min(0).max(1).optional(),
+    dash: z
+      .array(z.number().nonnegative().finite())
+      .refine(
+        (values) => values.length === 0 || values.some((v) => v > 0),
+        "Dash pattern must include a positive segment.",
+      )
+      .optional(),
     text: z.string(),
+    subject: z.string().optional(),
     author: z.string(),
     status: z.enum(["Open", "Accepted", "Rejected", "Resolved"]),
     layer: z.string(),
@@ -47,7 +63,9 @@ export const markupSchema = z
     depthMeters: z.number().nonnegative().finite(),
   })
   .superRefine((m, ctx) => {
-    const min = ["area", "perimeter", "angle", "volume"].includes(m.kind)
+    const min = ["area", "perimeter", "angle", "volume", "polygon"].includes(
+      m.kind,
+    )
       ? 3
       : ["text", "count"].includes(m.kind)
         ? 1
@@ -58,6 +76,8 @@ export const markupSchema = z
       "area",
       "perimeter",
       "volume",
+      "polygon",
+      "path",
     ].includes(m.kind);
     if (m.points.length < min || (!variable && m.points.length !== min))
       ctx.addIssue({
@@ -66,12 +86,20 @@ export const markupSchema = z
       });
   });
 export type Markup = z.infer<typeof markupSchema>;
-export const projectSchema = z
+export const annotationSourceSchema = z.object({
+  page: z.number().int().nonnegative(),
+  ref: z.string().regex(/^\d+ \d+ R$/),
+  digest: z.string().regex(/^[a-f0-9]{64}$/),
+  scope: z.enum(["annotation", "document"]).optional(),
+});
+export type AnnotationSource = z.infer<typeof annotationSourceSchema>;
+const currentProjectSchema = z
   .object({
     format: z.literal("openplan-studio"),
-    version: z.literal(1),
+    version: z.literal(2),
     name: z.string(),
     markups: z.array(markupSchema),
+    annotationSources: z.array(annotationSourceSchema).default([]),
     scales: z.record(z.string().regex(/^(0|[1-9]\d*)$/), scaleSchema),
     hiddenLayers: z.array(z.string()),
     rotations: z.record(
@@ -80,6 +108,17 @@ export const projectSchema = z
     ),
   })
   .superRefine((project, ctx) => {
+    const refs = new Set<string>();
+    project.annotationSources.forEach((source, index) => {
+      const key = source.page + ":" + source.ref;
+      if (refs.has(key))
+        ctx.addIssue({
+          code: "custom",
+          path: ["annotationSources", index],
+          message: "Imported annotation sources must be unique.",
+        });
+      refs.add(key);
+    });
     const ids = new Set<string>();
     project.markups.forEach((markup, index) => {
       if (ids.has(markup.id))
@@ -91,12 +130,30 @@ export const projectSchema = z
       ids.add(markup.id);
     });
   });
+export const projectSchema = z.preprocess((value) => {
+  if (
+    value &&
+    typeof value === "object" &&
+    "version" in value &&
+    value.version === 1
+  ) {
+    const legacy = value as Record<string, unknown>;
+    if (
+      legacy.annotationSources === undefined ||
+      (Array.isArray(legacy.annotationSources) &&
+        legacy.annotationSources.length === 0)
+    )
+      return { ...legacy, version: 2 };
+  }
+  return value;
+}, currentProjectSchema);
 export type Project = z.infer<typeof projectSchema>;
 export const emptyProject = (name: string): Project => ({
   format: "openplan-studio",
-  version: 1,
+  version: 2,
   name,
   markups: [],
+  annotationSources: [],
   scales: {},
   hiddenLayers: [],
   rotations: {},
@@ -217,6 +274,7 @@ export function markupCSV(project: Project): string {
       "Status",
       "Layer",
       "Created",
+      "Subject",
     ],
     ...project.markups.map((m) => {
       const v = measurement(m, project.scales[m.page]);
@@ -230,6 +288,7 @@ export function markupCSV(project: Project): string {
         m.status,
         m.layer,
         m.created,
+        m.subject ?? "",
       ];
     }),
   ];
@@ -294,4 +353,18 @@ export function quantityCSV(project: Project, markups = project.markups) {
       return [m.kind, m.layer, "", "", 1, id, "Missing page scale"];
     }),
   ]);
+}
+
+export function appearanceStyle(m: Markup) {
+  const filled = ["area", "perimeter", "volume"].includes(m.kind);
+  return {
+    stroke: m.color,
+    width: m.width,
+    opacity: m.opacity ?? 1,
+    dash: m.dash ?? [],
+    fill:
+      m.fillColor ?? (m.kind === "highlight" || filled ? m.color : undefined),
+    fillOpacity:
+      m.fillOpacity ?? (m.kind === "highlight" ? 0.25 : filled ? 0.1 : 1),
+  };
 }

@@ -20,21 +20,22 @@ For browser-based development, run `npm run dev` and open the local URL printed 
 ## Current features
 
 - Local PDF opening, real page thumbnails, sheet navigation, zoom, fit, rotation, and text search.
-- Lines, arrows, rectangles, ellipses, revision clouds, freehand pen, highlights, and text labels.
+- Lines, arrows, rectangles, ellipses, revision clouds, freehand pen, highlights, and text labels. The development branch also includes drawing polygons and paths.
 - Length, polyline, area, perimeter, angle, count, and volume measurements.
 - Per-page scale ratios and two-point calibration; feet, inches, meters, and millimeters.
-- Markup colors, line weights, comments, authors, review statuses, and layers.
+- Markup colors, line weights, subjects, comments, authors, review statuses, and layers. Imported styles can retain fill, opacity, and dash patterns.
 - Markup register with filtering, CSV export, direct dragging, vertex resizing, duplication, deletion, undo, and redo.
 - Quantity summaries grouped by measurement type, layer, and units, with CSV export and explicit missing-scale exclusions (development branch; not in v0.1.0).
 - Editable `.ops` project archives containing the original PDF and versioned markup data.
-- Separate PDF exports with visible markup layers flattened into transparent image overlays. Original PDF page content remains in the exported document.
+- Separate PDF exports with either flattened visible markups or standard editable PDF annotation objects (annotation mode is in the development branch).
+- Reopening unchanged OpenPlan annotation exports as editable markups, and explicit conversion of supported native PDF lines, shapes, paths, and single-stroke ink. Unsupported objects remain in the source PDF (development branch).
 - Isolated, sandboxed desktop renderer; narrow native Save As bridge; unsaved-change prompts.
 
 ### First review
 
 1. Open a PDF or choose **Open sample drawing**.
 2. Set the page scale or choose **Calibrate two points** and drag across a known dimension.
-3. Select a markup tool and draw. For area, perimeter, polyline, and volume, click vertices and press Enter or **Finish markup**. Angle finishes after three points.
+3. Select a markup tool and draw. For polygons, paths, area, perimeter, polyline, and volume, click vertices and press Enter or **Finish markup**. Angle finishes after three points.
 4. Select a markup on the drawing or in the register to edit its properties. Set text in **Label / comment** before placing a text markup.
 5. Save an editable `.ops` project. Export a marked PDF or CSV register when needed.
 
@@ -42,11 +43,15 @@ Escape cancels the active drawing. Delete removes a selected markup. Ctrl/Cmd+Z 
 
 ## File behavior and limitations
 
-Opening or marking a drawing does not modify the original file. `.ops` files are ZIP archives with `document.pdf` and `project.json`. Reopen the project to continue editing. PDF exports flatten **visible** OpenPlan markups; exported markups are not standard editable PDF annotations. Hidden layers stay in the project and CSV register but are omitted from the PDF export.
+Opening or marking a drawing does not modify the original file. `.ops` files are ZIP archives with the original `document.pdf` and versioned `project.json`. Current development writes project format 2 and migrates format 1 files on opening; older app versions reject format 2 instead of ignoring imported-annotation records. Undo history is session-only and is not stored in the project.
+
+Choose **Flattened** or **Editable annotations** beside Export PDF. Flattened exports paint visible OpenPlan markups into transparent image overlays. Annotation exports contain standard PDF geometry, comments and appearance streams, plus bound OpenPlan data for editing on reopen. Annotation appearances currently use raster images; other editors may regenerate their appearance differently. Highlights are rectangular Square annotations, and count marks are Stamps. Hidden OpenPlan layers remain in `.ops` projects and CSV registers but are omitted from PDF exports.
+
+Unchanged OpenPlan annotation exports reopen as editable markups. If another editor changes an annotation's PDF fields or appearance, its private OpenPlan data is not reused. The annotation remains in the original PDF. Use **Convert supported markups** in the Sheets sidebar to explicitly convert supported native lines, open arrows, squares, circles, polygons, polylines and single-stroke ink. Conversion reads standard geometry and style fields; custom appearances can change. It retains the original PDF bytes, supports undo/redo, and preserves unsupported annotations. Linked reply threads, native measurement dictionaries, native optional-content layers, custom review states, complex line endings, free text from other editors, and multi-stroke ink are not yet converted. The sidebar reports retained objects and incomplete inventory.
 
 Measurements depend on the supplied scale and source drawing. Verify a known dimension before relying on quantities. Scale applies to an entire page; separate scale viewports and independent X/Y scales are not implemented. Volume uses polygon area times the entered depth, stored in meters so changing display units preserves physical depth. Area uses a simple polygon without holes; self-intersecting boundaries are not supported.
 
-Text search searches embedded PDF text; it does not perform OCR. Existing PDF annotations may be rendered by PDF.js but are not imported into the editable OpenPlan register. Password entry, form editing, signatures, redaction, page insertion/deletion/reordering, multi-document tabs, comparison/overlay, tool-chest libraries, batch workflows, OCR, 3D/CAD integrations, and shared collaboration are not yet implemented. See the [feature coverage tracking issue](https://github.com/ExJtac/openplan-studio/issues/1) for further work.
+Text search searches embedded PDF text; it does not perform OCR. Password entry, form editing, signatures, redaction, page insertion/deletion/reordering, multi-document tabs, comparison/overlay, tool-chest libraries, batch workflows, OCR, 3D/CAD integrations, and shared collaboration are not yet implemented. See the [feature coverage tracking issue](https://github.com/ExJtac/openplan-studio/issues/1) for further work.
 
 Large pages use a bounded canvas resolution (16 million pixels); project archives and document data currently reside in memory. This alpha is not yet qualified for large production drawing sets. Desktop installers are unsigned; a signed and notarized distribution pipeline is not configured.
 
@@ -63,7 +68,7 @@ npm run package -- --publish never
 
 On Linux, the desktop smoke check needs a display (for example `xvfb-run -a node scripts/desktop-smoke.mjs`). GitHub Actions builds and tests on all three desktop operating systems and retains installer artifacts. An OS target in the configuration does not establish a verified release: use the result of the matching CI job.
 
-`src/model.ts` owns persisted markup geometry and measurement semantics. `src/project.ts` owns versioned project serialization. `src/pdf.tsx` owns source PDF loading and flattened export. `src/MarkupShape.tsx` is shared by the display and PDF export so appearance logic has one owner. The desktop process owns native file dialogs and disk writes; PDF parsing happens in the sandboxed renderer/worker.
+`src/model.ts` owns persisted markup geometry and measurement semantics. `src/project.ts` owns versioned project serialization. `src/pdf.tsx` owns PDF loading and export orchestration. Annotation inventory, source binding, explicit native conversion and export live in the corresponding `src/annotation-*` and `src/native-import.ts` modules. `src/MarkupShape.tsx` is shared by the display and PDF export so appearance logic has one owner. The desktop process owns native file dialogs and disk writes; PDF parsing happens in the sandboxed renderer/worker.
 
 ## Contributing and license
 

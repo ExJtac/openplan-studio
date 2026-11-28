@@ -102,7 +102,7 @@ describe("editable project boundary", () => {
   });
   it("rejects unknown versions and malformed geometry", () => {
     const p = emptyProject("test.pdf");
-    expect(projectSchema.safeParse({ ...p, version: 2 }).success).toBe(false);
+    expect(projectSchema.safeParse({ ...p, version: 999 }).success).toBe(false);
     expect(
       projectSchema.safeParse({ ...p, markups: [m("area", [{ x: 0, y: 0 }])] })
         .success,

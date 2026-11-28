@@ -58,6 +58,12 @@ import { loadProject, saveProject, download } from "./project";
 import DocumentView from "./DocumentView";
 import PageThumbnail from "./PageThumbnail";
 import QuantitySummary from "./QuantitySummary";
+import { convertNativeAnnotations } from "./native-import";
+import {
+  inspectAnnotations,
+  prepareRenderingSource,
+  type AnnotationCoverage,
+} from "./annotation-data";
 const tools = [
   ["select", "Select", MousePointer2],
   ["line", "Line", Minus],
@@ -68,6 +74,8 @@ const tools = [
   ["pen", "Pen", Pencil],
   ["highlight", "Highlight", Highlighter],
   ["text", "Text", Type],
+  ["polygon", "Polygon", Pentagon],
+  ["path", "Path", Spline],
   ["length", "Length", Ruler],
   ["polyline", "Polyline", Spline],
   ["area", "Area", Pentagon],
@@ -77,6 +85,8 @@ const tools = [
   ["volume", "Volume", Box],
 ] as const;
 const multiTools = new Set<Tool>([
+  "polygon",
+  "path",
   "area",
   "perimeter",
   "polyline",
@@ -92,6 +102,12 @@ const colors = [
   "#253c45",
 ];
 export default function App() {
+  const [exportMode, setExportMode] = useState<"flattened" | "annotations">(
+    "flattened",
+  );
+  const [nativeConversionOpen, setNativeConversionOpen] = useState(false);
+  const [annotationCoverage, setAnnotationCoverage] =
+    useState<AnnotationCoverage | null>(null);
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null),
     [bytes, setBytes] = useState<Uint8Array | null>(null);
@@ -108,6 +124,7 @@ export default function App() {
   const [color, setColor] = useState(colors[0]),
     [width, setWidth] = useState(2),
     [comment, setComment] = useState("Review note"),
+    [subject, setSubject] = useState(""),
     [author, setAuthor] = useState("Reviewer"),
     [layer, setLayer] = useState("General"),
     [depth, setDepth] = useState(1);
@@ -143,7 +160,10 @@ export default function App() {
     draftRef.current = m;
     setDraft(m);
   };
+  const busyRef = useRef(false);
   const run = async (title: string, fn: () => Promise<void>) => {
+    if (busyRef.current) return;
+    busyRef.current = true;
     setBusy(title);
     setError("");
     try {
@@ -151,13 +171,20 @@ export default function App() {
     } catch (e) {
       reportError(e);
     } finally {
+      busyRef.current = false;
       setBusy("");
     }
   };
-  const replace = async (data: Uint8Array, next: Project) => {
-    const opened = await openPDF(data);
+  const replace = async (
+    data: Uint8Array,
+    next: Project,
+    coverage: AnnotationCoverage | null = null,
+  ) => {
+    const prepared = await prepareRenderingSource(data, next);
+    const opened = await openPDF(prepared.bytes);
     if (
       next.markups.some((m) => m.page >= opened.numPages) ||
+      next.annotationSources.some((s) => s.page >= opened.numPages) ||
       [...Object.keys(next.scales), ...Object.keys(next.rotations)].some(
         (k) => Number(k) >= opened.numPages,
       )
@@ -169,6 +196,14 @@ export default function App() {
     setDoc(opened);
     setBytes(data);
     setProject(next);
+    setAnnotationCoverage({
+      editable: next.markups.length,
+      preserved: prepared.nativeCount ?? 0,
+      incomplete: prepared.nativeCount === null,
+      reasons: [
+        ...new Set([...(coverage?.reasons ?? []), ...prepared.reasons]),
+      ],
+    });
     setSaved(JSON.stringify(next));
     past.current = [];
     future.current = [];
@@ -180,6 +215,55 @@ export default function App() {
     setNotice("Document opened locally");
     if (old) await old.loadingTask.destroy();
   };
+  const applySnapshot = async (next: Project, onCommit: () => void) => {
+    const changedSources =
+      JSON.stringify(project.annotationSources) !==
+      JSON.stringify(next.annotationSources);
+    const prepared =
+      changedSources && bytes
+        ? await prepareRenderingSource(bytes, next)
+        : null;
+    const opened = prepared ? await openPDF(prepared.bytes) : null;
+    onCommit();
+    setProject(next);
+    setSelected(null);
+    setWorkingDraft(null);
+    setAnnotationCoverage((current) =>
+      current
+        ? {
+            ...current,
+            editable: next.markups.length,
+            preserved: prepared
+              ? (prepared.nativeCount ?? 0)
+              : current.preserved,
+            incomplete: prepared
+              ? prepared.nativeCount === null
+              : current.incomplete,
+            reasons: prepared ? prepared.reasons : current.reasons,
+          }
+        : null,
+    );
+    if (opened) {
+      const old = doc;
+      setDoc(opened);
+      if (old) await old.loadingTask.destroy();
+    }
+  };
+  const convertNative = () =>
+    void run("Converting native annotations…", async () => {
+      if (!bytes) return;
+      const result = await convertNativeAnnotations(bytes, project);
+      if (result.converted)
+        await applySnapshot(result.project, () => {
+          past.current.push(project);
+          future.current = [];
+        });
+      setAnnotationCoverage(result.coverage);
+      setNativeConversionOpen(false);
+      setNotice(
+        `${result.converted} native annotations converted. Originals remain in the .ops source PDF.`,
+      );
+    });
   const confirmReplace = () =>
     !dirty ||
     window.confirm(
@@ -192,7 +276,11 @@ export default function App() {
       if (file.name.toLowerCase().endsWith(".ops")) {
         const loaded = await loadProject(raw);
         await replace(loaded.pdf, loaded.project);
-      } else await replace(new Uint8Array(raw), emptyProject(file.name));
+      } else {
+        const original = new Uint8Array(raw);
+        const imported = await inspectAnnotations(original, file.name);
+        await replace(original, imported.project, imported.coverage);
+      }
     });
   };
   const openDemo = () => {
@@ -204,22 +292,24 @@ export default function App() {
     });
   };
   const undo = () => {
-    const p = past.current.pop();
-    if (p) {
-      future.current.push(project);
-      setProject(p);
-      setSelected(null);
-      setWorkingDraft(null);
-    }
+    const previous = past.current.at(-1);
+    if (previous)
+      void run("Undoing…", () =>
+        applySnapshot(previous, () => {
+          past.current.pop();
+          future.current.push(project);
+        }),
+      );
   };
   const redo = () => {
-    const p = future.current.pop();
-    if (p) {
-      past.current.push(project);
-      setProject(p);
-      setSelected(null);
-      setWorkingDraft(null);
-    }
+    const next = future.current.at(-1);
+    if (next)
+      void run("Redoing…", () =>
+        applySnapshot(next, () => {
+          future.current.pop();
+          past.current.push(project);
+        }),
+      );
   };
   const remove = () => {
     if (selected) {
@@ -262,13 +352,15 @@ export default function App() {
       if (!bytes || !doc) return;
       if (
         await saveFile(
-          await exportPDF(bytes, project, doc),
+          await exportPDF(bytes, project, doc, exportMode),
           project.name.replace(/\.[^.]+$/, "") + "-marked.pdf",
           "application/pdf",
         )
       )
         setNotice(
-          "PDF exported with visible markups flattened. Keep your .ops project for editing.",
+          exportMode === "annotations"
+            ? "PDF exported with editable annotation objects. Keep an .ops project for hidden layers and all editable project data."
+            : "PDF exported with visible markups flattened. Keep your .ops project for editing.",
         );
     });
   const exportCSV = () =>
@@ -283,6 +375,7 @@ export default function App() {
     color,
     width,
     text: comment,
+    subject,
     author,
     status: "Open",
     layer,
@@ -425,7 +518,7 @@ export default function App() {
     ...new Set(["General", layer, ...project.markups.map((m) => m.layer)]),
   ];
   const visibleRows = project.markups.filter((m) =>
-    `${m.text} ${m.kind} ${m.status} ${m.author} ${m.layer}`
+    `${m.text} ${m.subject ?? ""} ${m.kind} ${m.status} ${m.author} ${m.layer}`
       .toLowerCase()
       .includes(filter.toLowerCase()),
   );
@@ -515,6 +608,18 @@ export default function App() {
             <Download size={16} />
             Export PDF
           </button>
+          <select
+            className="export-mode"
+            aria-label="PDF export mode"
+            value={exportMode}
+            onChange={(e) =>
+              setExportMode(e.target.value as "flattened" | "annotations")
+            }
+            disabled={!doc || !!busy}
+          >
+            <option value="flattened">Flattened</option>
+            <option value="annotations">Editable annotations</option>
+          </select>
         </div>
         <div className="command-group">
           <button
@@ -660,6 +765,38 @@ export default function App() {
               ))}
             </div>
           )}
+          {annotationCoverage &&
+            (project.markups.length > 0 ||
+              annotationCoverage.preserved > 0 ||
+              annotationCoverage.reasons.length > 0 ||
+              annotationCoverage.incomplete) && (
+              <div className="annotation-coverage">
+                <b>PDF annotations</b>
+                {annotationCoverage.preserved > 0 && (
+                  <button
+                    onClick={() => setNativeConversionOpen(true)}
+                    disabled={!!busy}
+                  >
+                    Convert supported markups
+                  </button>
+                )}
+                <p>
+                  {project.markups.length} editable ·{" "}
+                  {annotationCoverage.incomplete
+                    ? "Native annotation count unavailable"
+                    : `${annotationCoverage.preserved} retained in original PDF`}
+                </p>
+                {annotationCoverage.preserved > 0 && (
+                  <p>
+                    Retained native annotations are shown by the PDF renderer
+                    and are not editable in the markup register yet.
+                  </p>
+                )}
+                {annotationCoverage.reasons.map((reason) => (
+                  <p key={reason}>{reason}</p>
+                ))}
+              </div>
+            )}
           <div className="sidebar-footer">
             <span className="local-dot" />
             Files stay on your device
@@ -845,6 +982,12 @@ export default function App() {
                     edit({ width: Number(e.target.value) });
                   }}
                 >
+                  {selectedMarkup &&
+                    ![1, 2, 3, 4, 6].includes(selectedMarkup.width) && (
+                      <option value={selectedMarkup.width}>
+                        {selectedMarkup.width} pt
+                      </option>
+                    )}
                   {[1, 2, 3, 4, 6].map((n) => (
                     <option key={n} value={n}>
                       {n} pt
@@ -867,6 +1010,16 @@ export default function App() {
                 </select>
               </label>
             </div>
+            <label>
+              Subject
+              <input
+                value={selectedMarkup?.subject ?? subject}
+                onChange={(e) => {
+                  setSubject(e.target.value);
+                  edit({ subject: e.target.value });
+                }}
+              />
+            </label>
             <label>
               Label / comment
               <textarea
@@ -1050,7 +1203,7 @@ export default function App() {
                       className="markup-dot"
                       style={{ background: m.color }}
                     />
-                    {m.kind}
+                    {m.subject || m.kind}
                   </td>
                   <td>{m.page + 1}</td>
                   <td>
@@ -1098,6 +1251,43 @@ export default function App() {
           <button aria-label="Dismiss error" onClick={() => setError("")}>
             <X size={16} />
           </button>
+        </div>
+      )}
+      {nativeConversionOpen && (
+        <div className="modal-backdrop">
+          <section
+            className="modal"
+            role="dialog"
+            aria-label="Convert native annotations"
+          >
+            <div className="modal-heading">
+              <h2>Convert native markups</h2>
+              <button
+                aria-label="Close native conversion"
+                onClick={() => setNativeConversionOpen(false)}
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <p>
+              Supported lines, arrows, shapes and single-stroke ink will become
+              editable OpenPlan markups. Their geometry, colors, opacity and
+              dash styles are read from PDF fields; custom appearances may
+              change.
+            </p>
+            <p>
+              Unsupported annotations remain in the PDF. The original file is
+              retained in your .ops project. You can undo the conversion or save
+              an editable .ops project.
+            </p>
+            <button
+              className="primary"
+              onClick={convertNative}
+              disabled={!!busy}
+            >
+              Convert supported annotations
+            </button>
+          </section>
         </div>
       )}
       {summaryOpen && (

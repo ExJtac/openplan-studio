@@ -5,9 +5,10 @@ import {
 } from "pdfjs-dist";
 import worker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { PDFDocument, StandardFonts, rgb, degrees } from "pdf-lib";
-import { renderToStaticMarkup } from "react-dom/server";
 import type { Project } from "./model";
-import { MarkupShape } from "./MarkupShape";
+import { overlaySVG, svgPNG } from "./appearance";
+import { appendAnnotations } from "./annotation-export";
+import { removeImportedAnnotations } from "./annotation-data";
 GlobalWorkerOptions.workerSrc = worker;
 export async function openPDF(bytes: Uint8Array) {
   const task = getDocument({
@@ -133,38 +134,14 @@ export async function demoPDF() {
   );
   return pdf.save();
 }
-async function svgPNG(svg: string, width: number, height: number) {
-  const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
-  try {
-    const img = new Image();
-    img.src = url;
-    await img.decode();
-    const canvas = document.createElement("canvas");
-    const factor = Math.min(2, Math.sqrt(16_000_000 / (width * height)));
-    canvas.width = Math.ceil(width * factor);
-    canvas.height = Math.ceil(height * factor);
-    const ctx = canvas.getContext("2d")!;
-    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-    const blob = await new Promise<Blob>((resolve, reject) =>
-      canvas.toBlob(
-        (b) =>
-          b
-            ? resolve(b)
-            : reject(new Error("Could not render markup overlay.")),
-        "image/png",
-      ),
-    );
-    return new Uint8Array(await blob.arrayBuffer());
-  } finally {
-    URL.revokeObjectURL(url);
-  }
-}
 export async function exportPDF(
   source: Uint8Array,
   project: Project,
   renderDoc: PDFDocumentProxy,
+  mode: "flattened" | "annotations" = "flattened",
 ) {
   const pdf = await PDFDocument.load(source);
+  await removeImportedAnnotations(pdf, project.annotationSources, source);
   for (let i = 0; i < pdf.getPageCount(); i++) {
     const page = pdf.getPage(i),
       viewPage = await renderDoc.getPage(i + 1);
@@ -175,28 +152,18 @@ export async function exportPDF(
     );
     if (!marks.length) continue;
     const view = viewPage.getViewport({ scale: 1, rotation });
-    const projectPoint = (p: { x: number; y: number }) => {
-      const [x, y] = view.convertToViewportPoint(p.x, p.y);
-      return { x, y };
-    };
-    const svg = renderToStaticMarkup(
-      <svg
-        xmlns="http://www.w3.org/2000/svg"
-        width={view.width}
-        height={view.height}
-        viewBox={`0 0 ${view.width} ${view.height}`}
-        fontFamily="sans-serif"
-      >
-        {marks.map((m) => (
-          <MarkupShape
-            key={m.id}
-            markup={m}
-            projectPoint={projectPoint}
-            scale={project.scales[i]}
-          />
-        ))}
-      </svg>,
-    );
+    if (mode === "annotations") {
+      await appendAnnotations(
+        pdf,
+        page,
+        marks,
+        view,
+        viewPage.userUnit,
+        project.scales[i],
+      );
+      continue;
+    }
+    const svg = overlaySVG(marks, view, project.scales[i]);
     const png = await pdf.embedPng(await svgPNG(svg, view.width, view.height));
     const origin = view.convertToPdfPoint(0, view.height);
     const next = view.convertToPdfPoint(view.width, view.height);
