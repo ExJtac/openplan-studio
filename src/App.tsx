@@ -38,6 +38,10 @@ import {
 } from "lucide-react";
 import {
   emptyProject,
+  orderedPages,
+  includesPage,
+  includedMarkups,
+  pageNumber,
   markupSchema,
   calibrate,
   ratioScale,
@@ -57,6 +61,7 @@ import { demoPDF, openPDF, exportPDF } from "./pdf";
 import { loadProject, saveProject, download } from "./project";
 import DocumentView from "./DocumentView";
 import PageThumbnail from "./PageThumbnail";
+import SheetOrganizer from "./SheetOrganizer";
 import QuantitySummary from "./QuantitySummary";
 import { convertNativeAnnotations } from "./native-import";
 import {
@@ -109,6 +114,7 @@ export default function App() {
   const [annotationCoverage, setAnnotationCoverage] =
     useState<AnnotationCoverage | null>(null);
   const [summaryOpen, setSummaryOpen] = useState(false);
+  const [organizerOpen, setOrganizerOpen] = useState(false);
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null),
     [bytes, setBytes] = useState<Uint8Array | null>(null);
   const [project, setProject] = useState<Project>(emptyProject("Untitled")),
@@ -144,14 +150,22 @@ export default function App() {
     >([]);
   const input = useRef<HTMLInputElement>(null),
     workspace = useRef<HTMLDivElement>(null);
+  const pages = doc ? orderedPages(project, doc.numPages) : [];
+  const pagePosition = pages.indexOf(page);
   const dirty = !!doc && JSON.stringify(project) !== saved;
   const change = useCallback(
     (next: Project) => {
       past.current.push(project);
       future.current = [];
       setProject(next);
+      if (next.pageOrder && !next.pageOrder.includes(page)) {
+        setPage(next.pageOrder[0]);
+        setSelected(null);
+        draftRef.current = null;
+        setDraft(null);
+      }
     },
-    [project],
+    [project, page],
   );
   const reportError = useCallback((e: unknown) => {
     setError(e instanceof Error ? e.message : String(e));
@@ -183,6 +197,7 @@ export default function App() {
     const prepared = await prepareRenderingSource(data, next);
     const opened = await openPDF(prepared.bytes);
     if (
+      next.pageOrder?.some((i) => i >= opened.numPages) ||
       next.markups.some((m) => m.page >= opened.numPages) ||
       next.annotationSources.some((s) => s.page >= opened.numPages) ||
       [...Object.keys(next.scales), ...Object.keys(next.rotations)].some(
@@ -207,7 +222,8 @@ export default function App() {
     setSaved(JSON.stringify(next));
     past.current = [];
     future.current = [];
-    setPage(0);
+    setPage(orderedPages(next, opened.numPages)[0]);
+    setOrganizerOpen(false);
     setSelected(null);
     setWorkingDraft(null);
     setSearchResults([]);
@@ -226,6 +242,8 @@ export default function App() {
     const opened = prepared ? await openPDF(prepared.bytes) : null;
     onCommit();
     setProject(next);
+    if (doc && !orderedPages(next, doc.numPages).includes(page))
+      setPage(orderedPages(next, doc.numPages)[0]);
     setSelected(null);
     setWorkingDraft(null);
     setAnnotationCoverage((current) =>
@@ -347,21 +365,42 @@ export default function App() {
         setNotice("Editable project saved");
       }
     });
-  const exportDocument = () =>
+  const exportDocument = (selection?: number[]) =>
     void run("Exporting PDF…", async () => {
       if (!bytes || !doc) return;
+      const result = await exportPDF(
+        bytes,
+        project,
+        doc,
+        exportMode,
+        selection,
+      );
       if (
         await saveFile(
-          await exportPDF(bytes, project, doc, exportMode),
-          project.name.replace(/\.[^.]+$/, "") + "-marked.pdf",
+          result.bytes,
+          project.name.replace(/\.[^.]+$/, "") +
+            (selection ? "-extracted.pdf" : "-marked.pdf"),
           "application/pdf",
         )
-      )
+      ) {
+        const report = result.pageReport;
+        const details = [
+          report.disabledDestinations
+            ? `${report.disabledDestinations} destinations to excluded sheets disabled.`
+            : "",
+          report.unresolvedDestinations
+            ? `${report.unresolvedDestinations} unresolved native destinations retained; review their links.`
+            : "",
+        ]
+          .filter(Boolean)
+          .join(" ");
         setNotice(
-          exportMode === "annotations"
+          (exportMode === "annotations"
             ? "PDF exported with editable annotation objects. Keep an .ops project for hidden layers and all editable project data."
-            : "PDF exported with visible markups flattened. Keep your .ops project for editing.",
+            : "PDF exported with visible markups flattened. Keep your .ops project for editing.") +
+            (details ? " " + details : ""),
         );
+      }
     });
   const exportCSV = () =>
     void run("Exporting markup register…", async () => {
@@ -468,6 +507,7 @@ export default function App() {
       }
       if (input || busy) return;
       if (e.key === "Escape") {
+        setOrganizerOpen(false);
         setWorkingDraft(null);
         setSelected(null);
         setTool("select");
@@ -517,7 +557,7 @@ export default function App() {
   const layers = [
     ...new Set(["General", layer, ...project.markups.map((m) => m.layer)]),
   ];
-  const visibleRows = project.markups.filter((m) =>
+  const visibleRows = includedMarkups(project).filter((m) =>
     `${m.text} ${m.subject ?? ""} ${m.kind} ${m.status} ${m.author} ${m.layer}`
       .toLowerCase()
       .includes(filter.toLowerCase()),
@@ -527,7 +567,7 @@ export default function App() {
       if (!doc) return;
       const results = [];
       if (search.trim())
-        for (let i = 0; i < doc.numPages; i++) {
+        for (const i of pages) {
           const p = await doc.getPage(i + 1);
           const content = await p.getTextContent();
           const text = content.items
@@ -604,7 +644,7 @@ export default function App() {
             <Save size={16} />
             Save project
           </button>
-          <button onClick={exportDocument} disabled={!doc || !!busy}>
+          <button onClick={() => exportDocument()} disabled={!doc || !!busy}>
             <Download size={16} />
             Export PDF
           </button>
@@ -676,11 +716,24 @@ export default function App() {
           {tab === "pages" ? (
             <>
               <div className="panel-heading">
-                DOCUMENT <span>{doc?.numPages ?? 0} pages</span>
+                DOCUMENT <span>{pages.length} pages</span>
               </div>
+              {doc && (
+                <button
+                  className="organize-button"
+                  disabled={!!busy}
+                  onClick={() => {
+                    setSelected(null);
+                    setWorkingDraft(null);
+                    setOrganizerOpen(true);
+                  }}
+                >
+                  Organize sheets
+                </button>
+              )}
               <div className="page-list">
                 {doc ? (
-                  Array.from({ length: doc.numPages }, (_, i) => (
+                  pages.map((i, position) => (
                     <button
                       key={i}
                       className={"page-card " + (page === i ? "selected" : "")}
@@ -691,7 +744,7 @@ export default function App() {
                         index={i}
                         rotation={project.rotations[i] ?? 0}
                       />
-                      <span>Sheet {String(i + 1).padStart(2, "0")}</span>
+                      <span>Sheet {String(position + 1).padStart(2, "0")}</span>
                       <small>
                         {project.markups.filter((m) => m.page === i).length}{" "}
                         markups
@@ -727,16 +780,21 @@ export default function App() {
                       <Search size={15} />
                     </button>
                   </div>
-                  {searchResults.map((r) => (
-                    <button
-                      className="search-result"
-                      key={r.page}
-                      onClick={() => switchPage(r.page)}
-                    >
-                      Page {r.page + 1}
-                      <small>{r.text}</small>
-                    </button>
-                  ))}
+                  {searchResults
+                    .filter((r) => includesPage(project, r.page))
+                    .sort(
+                      (a, b) => pages.indexOf(a.page) - pages.indexOf(b.page),
+                    )
+                    .map((r) => (
+                      <button
+                        className="search-result"
+                        key={r.page}
+                        onClick={() => switchPage(r.page)}
+                      >
+                        Page {pageNumber(project, r.page)}
+                        <small>{r.text}</small>
+                      </button>
+                    ))}
                 </div>
               )}
             </>
@@ -781,7 +839,8 @@ export default function App() {
                   </button>
                 )}
                 <p>
-                  {project.markups.length} editable ·{" "}
+                  {includedMarkups(project).length} editable on included sheets
+                  ·{" "}
                   {annotationCoverage.incomplete
                     ? "Native annotation count unavailable"
                     : `${annotationCoverage.preserved} retained in original PDF`}
@@ -886,18 +945,18 @@ export default function App() {
               <div>
                 <button
                   aria-label="Previous page"
-                  disabled={page === 0}
-                  onClick={() => switchPage(page - 1)}
+                  disabled={pagePosition === 0}
+                  onClick={() => switchPage(pages[pagePosition - 1])}
                 >
                   <ChevronLeft size={16} />
                 </button>
                 <span>
-                  Page <b>{page + 1}</b> / {doc.numPages}
+                  Page <b>{pagePosition + 1}</b> / {pages.length}
                 </span>
                 <button
                   aria-label="Next page"
-                  disabled={page === doc.numPages - 1}
-                  onClick={() => switchPage(page + 1)}
+                  disabled={pagePosition === pages.length - 1}
+                  onClick={() => switchPage(pages[pagePosition + 1])}
                 >
                   <ChevronRight size={16} />
                 </button>
@@ -1147,7 +1206,9 @@ export default function App() {
         <div className="register-header">
           <div>
             <b>Markups</b>
-            <span className="count-badge">{project.markups.length}</span>
+            <span className="count-badge">
+              {includedMarkups(project).length}
+            </span>
             <span className="register-caption">
               Every detail, accounted for.
             </span>
@@ -1205,7 +1266,7 @@ export default function App() {
                     />
                     {m.subject || m.kind}
                   </td>
-                  <td>{m.page + 1}</td>
+                  <td>{pageNumber(project, m.page)}</td>
                   <td>
                     {measurementKinds.has(m.kind)
                       ? label(m, project.scales[m.page])
@@ -1225,7 +1286,7 @@ export default function App() {
           </table>
           {!visibleRows.length && (
             <div className="empty-register">
-              {project.markups.length
+              {includedMarkups(project).length
                 ? "No markups match your filter."
                 : "Your markups and measurements will appear here."}
             </div>
@@ -1252,6 +1313,16 @@ export default function App() {
             <X size={16} />
           </button>
         </div>
+      )}
+      {organizerOpen && doc && (
+        <SheetOrganizer
+          project={project}
+          pageCount={doc.numPages}
+          busy={!!busy}
+          onChange={(order) => change({ ...project, pageOrder: order })}
+          onExtract={exportDocument}
+          onClose={() => setOrganizerOpen(false)}
+        />
       )}
       {nativeConversionOpen && (
         <div className="modal-backdrop">

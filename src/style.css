@@ -962,3 +962,63 @@ td:first-child {
 .annotation-coverage b {
   color: #43684d;
 }
+
+.organize-button {
+  margin: 0 14px 12px;
+  border: 1px solid var(--border);
+  justify-content: center;
+  padding: 7px;
+}
+.sheet-organizer {
+  width: min(680px, 95vw);
+  max-height: 90vh;
+  overflow: auto;
+}
+.sheet-order-list {
+  max-height: 42vh;
+  overflow: auto;
+  border: 1px solid #dce4df;
+}
+.sheet-order-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px;
+  border-bottom: 1px solid #e7ece9;
+}
+.sheet-order-row label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex: 1;
+}
+.sheet-order-row input {
+  width: auto;
+}
+.sheet-order-row small {
+  display: block;
+  font-size: 11px;
+  color: #688075;
+  margin-top: 3px;
+}
+.sheet-order-row > span {
+  flex: 1;
+}
+.sheet-order-row button {
+  padding: 6px 9px;
+  background: #eef4f0;
+  border-radius: 4px;
+}
+.sheet-organizer details {
+  padding: 12px 0;
+}
+
+.sheet-organizer .modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 12px;
+}
+.sheet-organizer .modal-actions button {
+  padding: 10px 16px;
+  border-radius: 5px;
+}

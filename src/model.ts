@@ -96,7 +96,8 @@ export type AnnotationSource = z.infer<typeof annotationSourceSchema>;
 const currentProjectSchema = z
   .object({
     format: z.literal("openplan-studio"),
-    version: z.literal(2),
+    version: z.literal(3),
+    pageOrder: z.array(z.number().int().nonnegative()).min(1).optional(),
     name: z.string(),
     markups: z.array(markupSchema),
     annotationSources: z.array(annotationSourceSchema).default([]),
@@ -108,6 +109,15 @@ const currentProjectSchema = z
     ),
   })
   .superRefine((project, ctx) => {
+    if (
+      project.pageOrder &&
+      new Set(project.pageOrder).size !== project.pageOrder.length
+    )
+      ctx.addIssue({
+        code: "custom",
+        path: ["pageOrder"],
+        message: "Each source page may appear only once in the sheet order.",
+      });
     const refs = new Set<string>();
     project.annotationSources.forEach((source, index) => {
       const key = source.page + ":" + source.ref;
@@ -131,26 +141,24 @@ const currentProjectSchema = z
     });
   });
 export const projectSchema = z.preprocess((value) => {
-  if (
-    value &&
-    typeof value === "object" &&
-    "version" in value &&
-    value.version === 1
-  ) {
+  if (value && typeof value === "object" && "version" in value) {
     const legacy = value as Record<string, unknown>;
+    if (legacy.pageOrder !== undefined) return value;
     if (
-      legacy.annotationSources === undefined ||
-      (Array.isArray(legacy.annotationSources) &&
-        legacy.annotationSources.length === 0)
+      legacy.version === 2 ||
+      (legacy.version === 1 &&
+        (legacy.annotationSources === undefined ||
+          (Array.isArray(legacy.annotationSources) &&
+            legacy.annotationSources.length === 0)))
     )
-      return { ...legacy, version: 2 };
+      return { ...legacy, version: 3 };
   }
   return value;
 }, currentProjectSchema);
 export type Project = z.infer<typeof projectSchema>;
 export const emptyProject = (name: string): Project => ({
   format: "openplan-studio",
-  version: 2,
+  version: 3,
   name,
   markups: [],
   annotationSources: [],
@@ -158,6 +166,30 @@ export const emptyProject = (name: string): Project => ({
   hiddenLayers: [],
   rotations: {},
 });
+// Source page indices remain stable; pageOrder only selects and orders the working sheets.
+export function orderedPages(project: Project, pageCount: number): number[] {
+  const order =
+    project.pageOrder ?? Array.from({ length: pageCount }, (_, i) => i);
+  if (!order.length || order.some((i) => i >= pageCount))
+    throw new Error(
+      "Project sheet order references a page outside its source PDF.",
+    );
+  return order;
+}
+export function includesPage(project: Project, sourcePage: number) {
+  return !project.pageOrder || project.pageOrder.includes(sourcePage);
+}
+export function pageNumber(
+  project: Project,
+  sourcePage: number,
+): number | null {
+  if (!project.pageOrder) return sourcePage + 1;
+  const index = project.pageOrder.indexOf(sourcePage);
+  return index < 0 ? null : index + 1;
+}
+export function includedMarkups(project: Project) {
+  return project.markups.filter((m) => includesPage(project, m.page));
+}
 export const distance = (a: Point, b: Point) =>
   Math.hypot(a.x - b.x, a.y - b.y);
 export function pathLength(points: Point[], closed = false) {
@@ -276,10 +308,10 @@ export function markupCSV(project: Project): string {
       "Created",
       "Subject",
     ],
-    ...project.markups.map((m) => {
+    ...includedMarkups(project).map((m) => {
       const v = measurement(m, project.scales[m.page]);
       return [
-        m.page + 1,
+        pageNumber(project, m.page),
         m.kind,
         m.text,
         v?.value ?? "",
@@ -306,6 +338,7 @@ export function quantitySummary(project: Project, markups = project.markups) {
   const groups = new Map<string, QuantityTotal>();
   const unscaled: string[] = [];
   for (const markup of markups) {
+    if (!includesPage(project, markup.page)) continue;
     if (!measurementKinds.has(markup.kind) || markup.kind === "angle") continue;
     const result = measurement(markup, project.scales[markup.page]);
     if (!result) {

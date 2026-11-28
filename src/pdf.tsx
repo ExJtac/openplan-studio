@@ -5,7 +5,8 @@ import {
 } from "pdfjs-dist";
 import worker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { PDFDocument, StandardFonts, rgb, degrees } from "pdf-lib";
-import type { Project } from "./model";
+import { orderedPages, type Project } from "./model";
+import { organizePDFPages } from "./page-export";
 import { overlaySVG, svgPNG } from "./appearance";
 import { appendAnnotations } from "./annotation-export";
 import { removeImportedAnnotations } from "./annotation-data";
@@ -139,10 +140,17 @@ export async function exportPDF(
   project: Project,
   renderDoc: PDFDocumentProxy,
   mode: "flattened" | "annotations" = "flattened",
+  selection?: number[],
 ) {
   const pdf = await PDFDocument.load(source);
   await removeImportedAnnotations(pdf, project.annotationSources, source);
-  for (let i = 0; i < pdf.getPageCount(); i++) {
+  const activePages = orderedPages(project, pdf.getPageCount());
+  const order = selection ?? activePages;
+  if (order.some((i) => !activePages.includes(i)))
+    throw new Error(
+      "Only included sheets can be exported. Restore an excluded sheet first.",
+    );
+  for (const i of order) {
     const page = pdf.getPage(i),
       viewPage = await renderDoc.getPage(i + 1);
     const rotation = (viewPage.rotate + (project.rotations[i] ?? 0)) % 360;
@@ -176,5 +184,10 @@ export async function exportPDF(
       rotate: degrees((rad * 180) / Math.PI),
     });
   }
-  return pdf.save();
+  const pageReport = organizePDFPages(
+    pdf,
+    order,
+    await renderDoc.getPageLabels(),
+  );
+  return { bytes: await pdf.save(), pageReport };
 }

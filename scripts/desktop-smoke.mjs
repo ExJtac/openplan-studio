@@ -81,10 +81,34 @@ try {
   await page.getByText("Document opened locally", { exact: true }).waitFor();
   await page.getByTestId("drawing-surface").waitFor();
   assert.equal(await page.locator("tbody tr").count(), 1);
+  await page
+    .getByRole("button", { name: "Organize sheets", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Move source page 2 up", exact: true })
+    .click();
+  await page.getByLabel("Select source page 1").check();
+  const extractOutput = path.resolve("test-results/desktop/extracted.pdf");
+  await app.evaluate(({ dialog }, target) => {
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath: target });
+  }, extractOutput);
+  await page
+    .getByRole("button", { name: "Extract 1 selected sheet", exact: true })
+    .click();
+  await page.locator(".busy-shield").waitFor({ state: "hidden" });
+  const extracted = await PDFDocument.load(await fs.readFile(extractOutput));
+  assert.equal(extracted.getPageCount(), 1);
+  assert.equal(extracted.getPage(0).node.Annots()?.size(), 1);
+  await page.getByRole("button", { name: "Done", exact: true }).click();
+  await app.evaluate(({ dialog }, target) => {
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath: target });
+  }, output);
+  await page.getByRole("button", { name: "Save project", exact: true }).click();
+  await page.getByText("Editable project saved", { exact: true }).waitFor();
   await page.screenshot({ path: "test-results/desktop/app.png" });
   assert.deepEqual(errors, []);
   console.log(
-    "Desktop smoke passed: sandboxed PDF viewing, native project save/reopen, cancellation, and editable PDF export/reopen.",
+    "Desktop smoke passed: sandboxed PDF viewing, native project save/reopen, cancellation, editable PDF export/reopen, and native sheet extraction.",
   );
 } finally {
   await app.close();
