@@ -6,7 +6,7 @@ import {
   calibrationForMarkup,
   axisRatioScale,
   calibrateAxis,
-  updatePageScale,
+  updatePageScales,
   updateScaleRegion,
   projectSchema,
   quantityCSV,
@@ -224,15 +224,15 @@ test("scale edits freeze legacy and new measurements unless explicit recalculati
     [55, 25],
   ]);
   p.markups = [m];
-  let next = updatePageScale(p, 0, { ...scale, metersPerPoint: 1 }, false);
+  let next = updatePageScales(p, { 0: { ...scale, metersPerPoint: 1 } }, false);
   expect(measurement(next.markups[0], next.scales[0])?.value).toBe(3);
-  next = updatePageScale(next, 0, { ...scale, metersPerPoint: 2 }, true);
+  next = updatePageScales(next, { 0: { ...scale, metersPerPoint: 2 } }, true);
   expect(measurement(next.markups[0], next.scales[0])?.value).toBe(60);
   next = updateScaleRegion(next, region, false);
   expect(measurement(next.markups[0], next.scales[0])?.value).toBe(60);
   next = updateScaleRegion(next, region, true);
   expect(measurement(next.markups[0], next.scales[0])?.value).toBe(3);
-  next = updatePageScale(next, 0, { ...scale, metersPerPoint: 10 }, true);
+  next = updatePageScales(next, { 0: { ...scale, metersPerPoint: 10 } }, true);
   expect(measurement(next.markups[0], next.scales[0])?.value).toBe(3);
   next = updateScaleRegion(
     next,
@@ -354,4 +354,129 @@ test("old and current PDF metadata retain different annotation calibrations on t
   expect(r.project.markups[1]).toEqual(current);
   expect(r.project.markups.map((m) => measurement(m)?.value)).toEqual([3, 3]);
   expect(r.coverage.reasons.join(" ")).toContain("retained per markup");
+});
+
+test("batch scales preserve displayed physical ratios while mapping each sheet's axes and UserUnit", async () => {
+  const { scaleForPage, scaleRatios } = await import("../src/model");
+  const source = { userUnit: 1.5, rotation: 90 };
+  const original = axisRatioScale(
+    48,
+    96,
+    "ft",
+    source.userUnit,
+    source.rotation,
+  );
+  for (const rotation of [0, 90, 180, 270])
+    for (const userUnit of [0.5, 1, 2]) {
+      const target = { userUnit, rotation };
+      const transferred = scaleForPage(original, source, target);
+      const ratios = scaleRatios(transferred, userUnit, rotation);
+      expect(ratios.horizontal).toBeCloseTo(48);
+      expect(ratios.vertical).toBeCloseTo(96);
+      const horizontal =
+        rotation % 180 === 0
+          ? [
+              [0, 0],
+              [72 / userUnit, 0],
+            ]
+          : [
+              [0, 0],
+              [0, 72 / userUnit],
+            ];
+      expect(
+        measurement(
+          mark("length", horizontal as [number, number][]),
+          transferred,
+        )?.value,
+      ).toBeCloseTo(4);
+    }
+  const p = emptyProject("batch.pdf");
+  p.scales = { 0: scale, 1: scale, 2: scale };
+  p.markups = [0, 1, 2].map((page) => ({
+    ...mark("length", [
+      [0, 0],
+      [10, 0],
+    ]),
+    id: `page-${page}`,
+    page,
+  }));
+  p.markups.push({
+    ...p.markups[0],
+    id: "region",
+    calibration: { kind: "region", id: region.id, name: region.name, scale },
+  });
+  const next = updatePageScales(
+    p,
+    { 0: { ...scale, metersPerPoint: 1 }, 2: { ...scale, metersPerPoint: 2 } },
+    true,
+  );
+  expect(
+    next.markups.map((m) => measurement(m, next.scales[m.page])?.value),
+  ).toEqual([10, 1, 20, 1]);
+  expect(p.markups.map((m) => measurement(m, p.scales[m.page])?.value)).toEqual(
+    [1, 1, 1, 1],
+  );
+  const frozen = updatePageScales(
+    p,
+    { 0: { ...scale, metersPerPoint: 1 }, 2: { ...scale, metersPerPoint: 2 } },
+    false,
+  );
+  expect(
+    frozen.markups.map((m) => measurement(m, frozen.scales[m.page])?.value),
+  ).toEqual([1, 1, 1, 1]);
+});
+
+test("preset storage validates its boundary and round-trips physical ratios independently of source sheets", async () => {
+  const {
+    readScalePresets,
+    writeScalePresets,
+    presetFromScale,
+    builtinScalePresets,
+  } = await import("../src/scale-presets");
+  let stored: string | null = null;
+  const storage = {
+    getItem: () => stored,
+    setItem: (_key: string, value: string) => {
+      stored = value;
+    },
+  };
+  expect(readScalePresets(storage)).toEqual([]);
+  const preset = presetFromScale(
+    " Custom detail ",
+    axisRatioScale(48, 96, "ft", 2, 90),
+    2,
+    90,
+  );
+  expect(preset.name).toBe("Custom detail");
+  expect(preset.horizontal).toBeCloseTo(48);
+  expect(preset.vertical).toBeCloseTo(96);
+  writeScalePresets(storage, [preset]);
+  expect(readScalePresets(storage)).toEqual([preset]);
+  expect(builtinScalePresets.find((p) => p.id === "arch-48")).toMatchObject({
+    horizontal: 48,
+    vertical: 48,
+    unit: "ft",
+  });
+  const original = stored;
+  expect(() => writeScalePresets(storage, [preset, preset])).toThrow();
+  expect(stored).toBe(original);
+  for (const bad of [
+    "{",
+    JSON.stringify({ version: 2, presets: [] }),
+    JSON.stringify({ version: 1, presets: [{ ...preset, vertical: 0 }] }),
+  ]) {
+    stored = bad;
+    expect(() => readScalePresets(storage)).toThrow();
+    expect(stored).toBe(bad);
+  }
+  expect(() =>
+    writeScalePresets(
+      {
+        setItem: () => {
+          throw new Error("Storage unavailable");
+        },
+      },
+      [preset],
+    ),
+  ).toThrow("Storage unavailable");
 });

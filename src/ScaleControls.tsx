@@ -23,6 +23,7 @@ export default function ScaleControls({
   onEdit,
   onCalibrate,
   onDelete,
+  onRedraw,
 }: {
   project: Project;
   page: number;
@@ -41,6 +42,7 @@ export default function ScaleControls({
     axis: "both" | "horizontal" | "vertical",
   ) => void;
   onDelete: (region: ScaleRegion) => void;
+  onRedraw: (region: ScaleRegion) => void;
 }) {
   const regions = project.scaleRegions.filter((r) => r.page === page),
     scale = project.scales[page];
@@ -167,6 +169,13 @@ export default function ScaleControls({
               Delete
             </button>
           </div>
+          <button
+            aria-label={`Redraw boundary of ${r.name}`}
+            disabled={disabled}
+            onClick={() => onRedraw(r)}
+          >
+            Redraw boundary
+          </button>
           <button
             aria-label={`Calibrate scale region ${r.name}`}
             disabled={disabled}

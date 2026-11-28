@@ -47,7 +47,9 @@ import {
   markupSchema,
   calibrationForMarkup,
   markupScale,
-  updatePageScale,
+  updatePageScales,
+  scaleForPage,
+  type ScalePage,
   updateScaleRegion,
   type Scale,
   type ScaleRegion,
@@ -169,12 +171,14 @@ export default function App() {
   const [scaleSession, setScaleSession] = useState<{
     base: Project;
     page: number;
+    pages: ScalePage[];
     region?: ScaleRegion;
     points?: Point[];
     axis: "both" | "horizontal" | "vertical";
     userUnit: number;
     rotation: number;
   } | null>(null);
+  const [regionToRedraw, setRegionToRedraw] = useState<string | null>(null);
   const [calibrationTarget, setCalibrationTarget] = useState<{
     regionId?: string;
     axis: "both" | "horizontal" | "vertical";
@@ -265,6 +269,7 @@ export default function App() {
     setScaleSession(null);
     setCalibrationTarget(null);
     setScaleScopeValue("auto");
+    setRegionToRedraw(null);
     setProject(next);
     setAnnotationCoverage({
       editable: next.markups.length,
@@ -349,7 +354,12 @@ export default function App() {
       if (!doc) return;
       const pdfPage = await doc.getPage(page + 1);
       const region =
-        options.region ??
+        (options.region
+          ? {
+              ...options.region,
+              bounds: options.bounds ?? options.region.bounds,
+            }
+          : undefined) ??
         (options.bounds
           ? {
               id: crypto.randomUUID(),
@@ -360,7 +370,26 @@ export default function App() {
                 project.scales[page] ?? ratioScale(48, "ft", pdfPage.userUnit),
             }
           : undefined);
+      const scalePages: ScalePage[] = [];
+      // Fetch each selected document page's own transform once; batch application
+      // must never copy raw PDF-point factors between different UserUnit values.
+      if (!region)
+        for (const [index, sourcePage] of orderedPages(
+          project,
+          doc.numPages,
+        ).entries()) {
+          const target =
+            sourcePage === page ? pdfPage : await doc.getPage(sourcePage + 1);
+          scalePages.push({
+            page: sourcePage,
+            label: `Sheet ${index + 1} · ${sourcePageDescription(project, sourcePage)}`,
+            userUnit: target.userUnit,
+            rotation:
+              (target.rotate + (project.rotations[sourcePage] ?? 0)) % 360,
+          });
+        }
       setScaleSession({
+        pages: scalePages,
         base: project,
         page,
         region,
@@ -370,7 +399,12 @@ export default function App() {
         rotation: (pdfPage.rotate + (project.rotations[page] ?? 0)) % 360,
       });
     });
-  const applyScale = (scale: Scale, name: string, recalculate: boolean) => {
+  const applyScale = (
+    scale: Scale,
+    name: string,
+    recalculate: boolean,
+    selectedPages: number[],
+  ) => {
     if (!scaleSession) return;
     if (scaleSession.base !== project)
       throw new Error(
@@ -382,7 +416,20 @@ export default function App() {
           { ...scaleSession.region, name, scale },
           recalculate,
         )
-      : updatePageScale(project, scaleSession.page, scale, recalculate);
+      : updatePageScales(
+          project,
+          Object.fromEntries(
+            selectedPages.map((p) => {
+              const target = scaleSession.pages.find((t) => t.page === p);
+              if (!target)
+                throw new Error(
+                  "A selected sheet is unavailable. Reopen the scale editor.",
+                );
+              return [p, scaleForPage(scale, scaleSession, target)];
+            }),
+          ),
+          recalculate,
+        );
     change(next);
     setScaleSession(null);
     setNotice(
@@ -697,7 +744,15 @@ export default function App() {
         setNotice("Draw a region with a positive width and height.");
         return;
       }
-      openScaleEditor({ bounds });
+      const region = regionToRedraw
+        ? project.scaleRegions.find(
+            (r) => r.id === regionToRedraw && r.page === page,
+          )
+        : undefined;
+      if (regionToRedraw && !region)
+        reportError(new Error("The region is unavailable. Select it again."));
+      else openScaleEditor({ bounds, region });
+      setRegionToRedraw(null);
       setWorkingDraft(null);
       setTool("select");
       return;
@@ -707,11 +762,13 @@ export default function App() {
   const pickTool = (t: Tool) => {
     setWorkingDraft(null);
     setTool(t);
+    setRegionToRedraw(null);
     setSelected(null);
   };
   const switchPage = (p: number) => {
     setPage(p);
     setScaleScopeValue("auto");
+    setRegionToRedraw(null);
     setCalibrationTarget(null);
     setWorkingDraft(null);
     setSelected(null);
@@ -756,6 +813,7 @@ export default function App() {
         setWorkingDraft(null);
         setSelected(null);
         setTool("select");
+        setRegionToRedraw(null);
       }
       if (e.key === "Enter") finish();
       if (e.key === "Delete" || e.key === "Backspace") {
@@ -1521,6 +1579,13 @@ export default function App() {
                 `Drag between two points of a known ${axis === "both" ? "" : axis + " "}dimension.`,
               );
             }}
+            onRedraw={(region) => {
+              pickTool("region");
+              setRegionToRedraw(region.id);
+              setNotice(
+                `Drag a new rectangle for ${region.name}. Review and apply the change in the scale editor, or press Escape to cancel.`,
+              );
+            }}
             onDelete={(region) => {
               change({
                 ...project,
@@ -1784,6 +1849,8 @@ export default function App() {
           rotation={scaleSession.rotation}
           points={scaleSession.points}
           axis={scaleSession.axis}
+          pages={scaleSession.pages}
+          currentPage={scaleSession.page}
           onApply={applyScale}
           onClose={() => setScaleSession(null)}
         />

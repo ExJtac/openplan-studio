@@ -634,6 +634,27 @@ label.checkbox-label input {
   max-height: calc(100vh - 40px);
   overflow: auto;
 }
+.scale-presets,
+.scale-page-selection {
+  border: 1px solid #d4dfd4;
+  border-radius: 5px;
+  padding: 10px;
+  margin: 14px 0;
+  font-size: 12px;
+}
+.scale-editor summary {
+  cursor: pointer;
+  color: #345f45;
+}
+.scale-editor details button {
+  padding: 7px;
+  border: 1px solid #d4dfd4;
+  margin: 4px 4px 0 0;
+}
+.scale-page-list {
+  max-height: 180px;
+  overflow: auto;
+}
 .tool-hint {
   margin: 0 17px 17px;
   border-radius: 5px;

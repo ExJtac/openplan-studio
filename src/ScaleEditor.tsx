@@ -4,10 +4,13 @@ import {
   calibrate,
   calibrateAxis,
   ratioScale,
+  scaleRatios,
+  type ScalePage,
   type Point,
   type Scale,
   type Unit,
 } from "./model";
+import ScalePresets from "./ScalePresets";
 export default function ScaleEditor({
   scale,
   regionName,
@@ -15,6 +18,8 @@ export default function ScaleEditor({
   rotation,
   points,
   axis,
+  pages,
+  currentPage,
   onApply,
   onClose,
 }: {
@@ -24,16 +29,25 @@ export default function ScaleEditor({
   rotation: number;
   points?: Point[];
   axis: "both" | "horizontal" | "vertical";
-  onApply: (scale: Scale, name: string, recalculate: boolean) => void;
+  pages: ScalePage[];
+  currentPage: number;
+  onApply: (
+    scale: Scale,
+    name: string,
+    recalculate: boolean,
+    pages: number[],
+  ) => void;
   onClose: () => void;
 }) {
-  const swapped = Math.abs(rotation % 180) === 90;
-  const paper = (0.0254 / 72) * userUnit;
-  const x = scale?.metersPerPoint ?? paper * 48,
-    y = scale?.metersPerPointY ?? x;
-  const initialH = String(Number(((swapped ? y : x) / paper).toPrecision(12))),
-    initialV = String(Number(((swapped ? x : y) / paper).toPrecision(12)));
-  const initialSeparate = x !== y;
+  const ratios = scaleRatios(
+    scale ?? ratioScale(48, "ft", userUnit),
+    userUnit,
+    rotation,
+  );
+  const initialH = String(Number(ratios.horizontal.toPrecision(12))),
+    initialV = String(Number(ratios.vertical.toPrecision(12)));
+  const initialSeparate = ratios.horizontal !== ratios.vertical;
+  const [selectedPages, setSelectedPages] = useState([currentPage]);
   const [horizontal, setHorizontal] = useState(initialH),
     [vertical, setVertical] = useState(initialV);
   const [separate, setSeparate] = useState(initialSeparate),
@@ -42,6 +56,43 @@ export default function ScaleEditor({
     [known, setKnown] = useState("");
   const [recalculate, setRecalculate] = useState(!scale),
     [error, setError] = useState("");
+  const selectedScale = (): Scale => {
+    let next: Scale;
+    if (points) {
+      if (axis === "both")
+        next = calibrate(points[0], points.at(-1)!, Number(known), unit);
+      else {
+        if (!scale)
+          throw new Error("Set an initial scale before calibrating one axis.");
+        next = calibrateAxis(
+          scale,
+          points[0],
+          points.at(-1)!,
+          Number(known),
+          unit,
+          axis,
+          rotation,
+        );
+      }
+    } else if (
+      scale &&
+      horizontal === initialH &&
+      vertical === initialV &&
+      separate === initialSeparate
+    )
+      next = { ...scale, unit };
+    else
+      next = separate
+        ? axisRatioScale(
+            Number(horizontal),
+            Number(vertical),
+            unit,
+            userUnit,
+            rotation,
+          )
+        : ratioScale(Number(horizontal), unit, userUnit);
+    return next;
+  };
   return (
     <div className="modal-backdrop">
       <form
@@ -53,50 +104,12 @@ export default function ScaleEditor({
           e.preventDefault();
           setError("");
           try {
-            let next: Scale;
-            if (points) {
-              if (axis === "both")
-                next = calibrate(
-                  points[0],
-                  points.at(-1)!,
-                  Number(known),
-                  unit,
-                );
-              else {
-                if (!scale)
-                  throw new Error(
-                    "Set an initial scale before calibrating one axis.",
-                  );
-                next = calibrateAxis(
-                  scale,
-                  points[0],
-                  points.at(-1)!,
-                  Number(known),
-                  unit,
-                  axis,
-                  rotation,
-                );
-              }
-            } else if (
-              scale &&
-              horizontal === initialH &&
-              vertical === initialV &&
-              separate === initialSeparate
-            )
-              next = { ...scale, unit };
-            else
-              next = separate
-                ? axisRatioScale(
-                    Number(horizontal),
-                    Number(vertical),
-                    unit,
-                    userUnit,
-                    rotation,
-                  )
-                : ratioScale(Number(horizontal), unit, userUnit);
+            const next = selectedScale();
             if (regionName !== undefined && !name.trim())
               throw new Error("Enter a name for the scale region.");
-            onApply(next, name.trim(), recalculate);
+            if (!selectedPages.length && regionName === undefined)
+              throw new Error("Select at least one sheet.");
+            onApply(next, name.trim(), recalculate, selectedPages);
           } catch (e) {
             setError(e instanceof Error ? e.message : String(e));
           }
@@ -191,6 +204,64 @@ export default function ScaleEditor({
             )}
           </>
         )}
+        {!points && (
+          <ScalePresets
+            current={selectedScale}
+            userUnit={userUnit}
+            rotation={rotation}
+            onSelect={(preset) => {
+              setHorizontal(String(preset.horizontal));
+              setVertical(String(preset.vertical));
+              setSeparate(preset.horizontal !== preset.vertical);
+              setUnit(preset.unit);
+            }}
+          />
+        )}
+        {regionName === undefined && pages.length > 1 && (
+          <details className="scale-page-selection">
+            <summary>
+              Apply to other sheets ({selectedPages.length} selected)
+            </summary>
+            <p>
+              The same physical drawing ratio is applied along each selected
+              sheet's displayed axes, accounting for its rotation and PDF units.
+              Region scales are unchanged.
+            </p>
+            <div className="scale-axis-actions">
+              <button
+                type="button"
+                onClick={() => setSelectedPages(pages.map((p) => p.page))}
+              >
+                Select all included sheets
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedPages([currentPage])}
+              >
+                Current sheet only
+              </button>
+            </div>
+            <div className="scale-page-list">
+              {pages.map((p) => (
+                <label className="checkbox-label" key={p.page}>
+                  <input
+                    type="checkbox"
+                    aria-label={`Apply scale to ${p.label}`}
+                    checked={selectedPages.includes(p.page)}
+                    onChange={(e) =>
+                      setSelectedPages(
+                        e.target.checked
+                          ? [...selectedPages, p.page]
+                          : selectedPages.filter((n) => n !== p.page),
+                      )
+                    }
+                  />
+                  {p.label}
+                </label>
+              ))}
+            </div>
+          </details>
+        )}
         <label>
           Display units
           <select
@@ -226,7 +297,9 @@ export default function ScaleEditor({
         <button className="primary" type="submit">
           {regionName !== undefined
             ? "Apply region scale"
-            : "Apply to this page"}
+            : selectedPages.length === 1 && selectedPages[0] === currentPage
+              ? "Apply to this page"
+              : `Apply to ${selectedPages.length} sheets`}
         </button>
       </form>
     </div>

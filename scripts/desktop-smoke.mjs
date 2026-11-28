@@ -273,9 +273,56 @@ try {
     })
     .waitFor();
   assert.match(await page.locator("tbody tr").innerText(), /33\.3[0-9] m/);
+  const retainedCalibration = regionProject.markups[0].calibration;
+  await page
+    .getByRole("button", { name: "Set drawing scale", exact: true })
+    .click();
+  await page.getByText("Scale presets", { exact: true }).click();
+  await page
+    .getByLabel("Scale preset", { exact: true })
+    .selectOption("arch-48");
+  await page
+    .getByText("Apply to other sheets (1 selected)", { exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Select all included sheets" })
+    .click();
+  await page
+    .getByRole("button", { name: "Apply to 2 sheets", exact: true })
+    .click();
+  await page
+    .getByRole("button", {
+      name: "Redraw boundary of Native detail",
+      exact: true,
+    })
+    .click();
+  await draw(0.15, 0.15, 0.85, 0.85);
+  await page
+    .getByRole("button", { name: "Apply region scale", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Save project", exact: true }).click();
+  await page.getByText("Editable project saved", { exact: true }).waitFor();
+  const batchArchive = await JSZip.loadAsync(await fs.readFile(output));
+  const batchProject = JSON.parse(
+    await batchArchive.file("project.json").async("string"),
+  );
+  assert.equal(Object.keys(batchProject.scales).length, 2);
+  for (const scale of Object.values(batchProject.scales)) {
+    assert.equal(scale.unit, "ft");
+    assert.ok(Math.abs(scale.metersPerPoint - (0.0254 * 48) / 72) < 1e-10);
+  }
+  assert.equal(
+    batchProject.scaleRegions[0].id,
+    regionProject.scaleRegions[0].id,
+  );
+  assert.notDeepEqual(
+    batchProject.scaleRegions[0].bounds,
+    regionProject.scaleRegions[0].bounds,
+  );
+  assert.deepEqual(batchProject.markups[0].calibration, retainedCalibration);
   assert.deepEqual(errors, []);
   console.log(
-    "Desktop smoke passed: sandboxed PDF viewing, native project save/reopen, cancellation, editable PDF export/reopen, native sheet extraction, PDF insertion, original-file recovery, bookmark navigation and non-destructive crop save/export/reopen, and fixed scale-region measurements.",
+    "Desktop smoke passed: sandboxed PDF viewing, native project save/reopen, cancellation, editable PDF export/reopen, native sheet extraction, PDF insertion, original-file recovery, bookmark navigation and non-destructive crop save/export/reopen, fixed scale-region measurements, scale presets, batch assignment and region boundary redraw.",
   );
 } finally {
   await app.close();

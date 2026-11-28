@@ -580,6 +580,39 @@ export function axisRatioScale(
     label: "Separate X/Y scales",
   };
 }
+export type ScalePage = {
+  page: number;
+  label: string;
+  userUnit: number;
+  rotation: number;
+};
+export function scaleRatios(scale: Scale, userUnit: number, rotation: number) {
+  const swapped = Math.abs(rotation % 180) === 90;
+  const paper = (0.0254 / 72) * userUnit;
+  const x = scale.metersPerPoint,
+    y = scale.metersPerPointY ?? x;
+  return {
+    horizontal: (swapped ? y : x) / paper,
+    vertical: (swapped ? x : y) / paper,
+  };
+}
+export function scaleForPage(
+  scale: Scale,
+  source: Pick<ScalePage, "userUnit" | "rotation">,
+  target: Pick<ScalePage, "userUnit" | "rotation">,
+): Scale {
+  const swapped = Math.abs((source.rotation - target.rotation) % 180) === 90;
+  const factor = target.userUnit / source.userUnit;
+  const x = scale.metersPerPoint,
+    y = scale.metersPerPointY ?? x;
+  return {
+    ...scale,
+    metersPerPoint: (swapped ? y : x) * factor,
+    ...(scale.metersPerPointY !== undefined
+      ? { metersPerPointY: (swapped ? x : y) * factor }
+      : {}),
+  };
+}
 export function calibrateAxis(
   base: Scale,
   a: Point,
@@ -604,25 +637,24 @@ export function calibrateAxis(
     label: "Calibrated X/Y scales",
   };
 }
-export function updatePageScale(
+export function updatePageScales(
   project: Project,
-  page: number,
-  scale: Scale,
+  scales: Record<number, Scale>,
   recalculate: boolean,
 ): Project {
   return {
     ...project,
-    scales: { ...project.scales, [page]: scale },
+    scales: { ...project.scales, ...scales },
     markups: project.markups.map((m) => {
       if (
-        m.page !== page ||
+        !Object.hasOwn(scales, m.page) ||
         !measurementKinds.has(m.kind) ||
         m.kind === "count"
       )
         return m;
       const frozen = freezeCalibration(m, project);
       return recalculate && (!m.calibration || m.calibration.kind === "page")
-        ? { ...frozen, calibration: { kind: "page", scale } }
+        ? { ...frozen, calibration: { kind: "page", scale: scales[m.page] } }
         : frozen;
     }),
   };

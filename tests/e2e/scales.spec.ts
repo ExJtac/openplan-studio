@@ -6,9 +6,10 @@ import {
   PDFName,
   PDFNumber,
   PDFHexString,
+  degrees,
 } from "pdf-lib";
 import fs from "node:fs/promises";
-import { emptyProject } from "../../src/model";
+import { emptyProject, type Markup } from "../../src/model";
 import { saveProject, loadProject } from "../../src/project";
 import { inspectAnnotations } from "../../src/annotation-data";
 async function drag(
@@ -257,4 +258,231 @@ test("axis calibration follows rotated display and preserves the other axis", as
   await page.getByRole("button", { name: "Apply to this page" }).click();
   await expect(page.locator(".register tbody tr").nth(0)).toContainText("16 m");
   await expect(page.locator(".register tbody tr").nth(1)).toContainText("48 m");
+});
+
+test("batch assignment respects source-sheet transforms, exclusions, fixed quantities and reusable presets", async ({
+  page,
+}, info) => {
+  const pdf = await PDFDocument.create();
+  for (const [i, userUnit] of [1, 2, 0.5].entries()) {
+    const p = pdf.addPage([600, 400]);
+    p.setRotation(degrees(i * 90));
+    p.node.set(PDFName.of("UserUnit"), PDFNumber.of(userUnit));
+  }
+  const source = await pdf.save(),
+    project = emptyProject("batch.pdf");
+  project.pageOrder = [1, 0];
+  project.markups = [0, 1, 2].map(
+    (i) =>
+      ({
+        id: `page-${i}`,
+        page: i,
+        kind: "length",
+        points: [
+          { x: 100, y: 100 },
+          { x: 200, y: 100 },
+        ],
+        color: "#d94841",
+        width: 2,
+        text: `Source ${i + 1}`,
+        author: "Reviewer",
+        status: "Open",
+        layer: "General",
+        created: "2026-11-28",
+        depthMeters: 1,
+      }) satisfies Markup,
+  );
+  for (const i of [0, 1, 2])
+    project.scales[i] = { metersPerPoint: 0.01, unit: "m", label: "Initial" };
+  await page.goto("/");
+  await page.getByLabel("Open PDF or project").setInputFiles({
+    name: "batch.ops",
+    mimeType: "application/zip",
+    buffer: Buffer.from(await saveProject(project, source)),
+  });
+  await expect(page.getByTestId("drawing-surface")).toBeVisible();
+  const rows = page.locator(".register tbody tr");
+  await expect(rows).toHaveCount(2);
+  await page
+    .getByRole("button", { name: "Set drawing scale", exact: true })
+    .click();
+  await page.getByLabel("Separate horizontal and vertical scales").check();
+  await page
+    .getByLabel("Horizontal scale denominator", { exact: true })
+    .fill("720");
+  await page
+    .getByLabel("Vertical scale denominator", { exact: true })
+    .fill("1440");
+  await page.getByText("Scale presets", { exact: true }).click();
+  await page.getByLabel("Preset name", { exact: true }).fill("Batch detail");
+  await page
+    .getByRole("button", { name: "Save current scale as preset" })
+    .click();
+  await expect(
+    page.getByLabel("Scale preset", { exact: true }).locator("option:checked"),
+  ).toHaveText("Batch detail");
+  await page
+    .getByText("Apply to other sheets (1 selected)", { exact: true })
+    .click();
+  await expect(page.getByLabel(/Apply scale to Sheet/)).toHaveCount(2);
+  await page
+    .getByRole("button", { name: "Select all included sheets" })
+    .click();
+  await page
+    .getByRole("button", { name: "Apply to 2 sheets", exact: true })
+    .click();
+  await expect(rows.nth(0)).toContainText("1 m");
+  await expect(rows.nth(1)).toContainText("1 m");
+  const first = await loadProject(
+    new Uint8Array(
+      await download(page, "Save project", info.outputPath("batch-fixed.ops")),
+    ).buffer,
+  );
+  expect(first.project.scales[0].metersPerPoint).toBeCloseTo(0.254);
+  expect(first.project.scales[0].metersPerPointY).toBeCloseTo(0.508);
+  expect(first.project.scales[1].metersPerPoint).toBeCloseTo(1.016);
+  expect(first.project.scales[1].metersPerPointY).toBeCloseTo(0.508);
+  expect(first.project.scales[2]).toEqual(project.scales[2]);
+  await page
+    .getByRole("button", { name: "Set drawing scale", exact: true })
+    .click();
+  await page
+    .getByLabel("Recalculate measurements using the page scale")
+    .check();
+  await page
+    .getByText("Apply to other sheets (1 selected)", { exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Select all included sheets" })
+    .click();
+  await page
+    .getByRole("button", { name: "Apply to 2 sheets", exact: true })
+    .click();
+  await expect(rows.nth(0)).toContainText("25.4 m");
+  await expect(rows.nth(1)).toContainText("101.6 m");
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(rows.nth(0)).toContainText("1 m");
+  await expect(rows.nth(1)).toContainText("1 m");
+  await page.getByRole("button", { name: "Redo", exact: true }).click();
+  await expect(rows.nth(1)).toContainText("101.6 m");
+  await download(page, "Save project", info.outputPath("batch-applied.ops"));
+  await page.reload();
+  await open(page);
+  await page
+    .getByRole("button", { name: "Set drawing scale", exact: true })
+    .click();
+  await page.getByText("Scale presets", { exact: true }).click();
+  await page
+    .getByLabel("Scale preset", { exact: true })
+    .selectOption({ label: "Batch detail" });
+  await expect(
+    page.getByLabel("Horizontal scale denominator", { exact: true }),
+  ).toHaveValue("720");
+  await expect(
+    page.getByLabel("Vertical scale denominator", { exact: true }),
+  ).toHaveValue("1440");
+  await page.getByRole("button", { name: "Delete selected preset" }).click();
+  await expect(
+    page.getByLabel("Scale preset", { exact: true }).locator("option"),
+  ).not.toContainText(["Batch detail"]);
+  await page
+    .getByLabel("Scale preset", { exact: true })
+    .selectOption("arch-48");
+  await expect(
+    page.getByLabel("Scale denominator (1 : …)", { exact: true }),
+  ).toHaveValue("48");
+  await expect(page.getByLabel("Display units", { exact: true })).toHaveValue(
+    "ft",
+  );
+  await page
+    .getByRole("dialog", { name: "Page scale", exact: true })
+    .screenshot({ path: info.outputPath("presets.png") });
+  await page.getByRole("button", { name: "Apply to this page" }).click();
+  const final = await loadProject(
+    new Uint8Array(
+      await download(
+        page,
+        "Save project",
+        info.outputPath("preset-applied.ops"),
+      ),
+    ).buffer,
+  );
+  expect(final.project.scales[0].metersPerPoint).toBeCloseTo(
+    (0.0254 * 48) / 72,
+  );
+});
+
+test("region boundary redraw keeps identity and measurements through cancel, apply, undo and reopening", async ({
+  page,
+}, info) => {
+  const source = await open(page);
+  await addRegion(page, "Movable detail", 0.1, 0.1, 0.5, 0.6);
+  await page
+    .getByLabel("Scale denominator (1 : …)", { exact: true })
+    .fill("720");
+  await page.getByRole("button", { name: "Apply region scale" }).click();
+  await page.getByRole("button", { name: "Length", exact: true }).click();
+  await drag(page, 0.2, 0.2, 0.4, 0.2);
+  const rows = page.locator(".register tbody tr");
+  await expect(rows.nth(0)).toContainText("30.48 m");
+  const original = await loadProject(
+    new Uint8Array(
+      await download(
+        page,
+        "Save project",
+        info.outputPath("region-before.ops"),
+      ),
+    ).buffer,
+  );
+  const redraw = page.getByRole("button", {
+    name: "Redraw boundary of Movable detail",
+    exact: true,
+  });
+  await redraw.click();
+  await drag(page, 0.6, 0.6, 0.9, 0.9);
+  await page.getByRole("button", { name: "Close scale dialog" }).click();
+  const canceled = await loadProject(
+    new Uint8Array(
+      await download(
+        page,
+        "Save project",
+        info.outputPath("region-cancel.ops"),
+      ),
+    ).buffer,
+  );
+  expect(canceled.project.scaleRegions).toEqual(original.project.scaleRegions);
+  await redraw.click();
+  await drag(page, 0.6, 0.6, 0.9, 0.9);
+  await page.getByRole("button", { name: "Apply region scale" }).click();
+  await expect(rows.nth(0)).toContainText("30.48 m");
+  await page.getByRole("button", { name: "Length", exact: true }).click();
+  await drag(page, 0.2, 0.3, 0.4, 0.3);
+  await expect(rows.nth(1)).toContainText("1.2 m");
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  const undone = await loadProject(
+    new Uint8Array(
+      await download(page, "Save project", info.outputPath("region-undo.ops")),
+    ).buffer,
+  );
+  expect(undone.project.scaleRegions).toEqual(original.project.scaleRegions);
+  await page.getByRole("button", { name: "Redo", exact: true }).click();
+  const moved = await loadProject(
+    new Uint8Array(
+      await download(page, "Save project", info.outputPath("region-moved.ops")),
+    ).buffer,
+  );
+  expect(moved.project.scaleRegions).toHaveLength(1);
+  expect(moved.project.scaleRegions[0].id).toBe(
+    original.project.scaleRegions[0].id,
+  );
+  expect(moved.project.scaleRegions[0].bounds.x).toBeCloseTo(360, 0);
+  expect(moved.project.scaleRegions[0].bounds.y).toBeCloseTo(40, 0);
+  expect(moved.project.markups).toEqual(original.project.markups);
+  expect(moved.pdf).toEqual(source);
+  await page
+    .getByLabel("Open PDF or project")
+    .setInputFiles(info.outputPath("region-moved.ops"));
+  await expect(rows.nth(0)).toContainText("30.48 m");
+  await expect(page.getByTestId("scale-region-overlay")).toHaveCount(1);
 });
