@@ -1,0 +1,112 @@
+import { describe, expect, it } from "vitest";
+import {
+  platformJobs,
+  releaseFiles,
+  validateReleaseRun,
+  verifyReleaseAssets,
+} from "../scripts/release-contract.mjs";
+
+const repository = "ExJtac/openplan-studio";
+function fixture() {
+  return {
+    run: {
+      repository: { full_name: repository },
+      head_repository: { full_name: repository },
+      workflow_id: 123,
+      head_branch: "main",
+      event: "push",
+      status: "completed",
+      conclusion: "success",
+      head_sha: "a".repeat(40),
+    },
+    jobs: platformJobs.map(([name, smoke]) => ({
+      name,
+      conclusion: "success",
+      steps: [{ name: smoke, conclusion: "success" }],
+    })),
+  };
+}
+describe("release eligibility", () => {
+  it("accepts the exact successful build with packaged checks on every OS", () => {
+    const { run, jobs } = fixture();
+    expect(validateReleaseRun(run, jobs, 123, repository)).toBe(run.head_sha);
+    run.event = "workflow_dispatch";
+    expect(validateReleaseRun(run, jobs, 123, repository)).toBe(run.head_sha);
+  });
+  it.each([
+    { repository: { full_name: "other/project" } },
+    { head_repository: { full_name: "fork/project" } },
+    { workflow_id: 456 },
+    { head_branch: "feature" },
+    { event: "pull_request" },
+    { status: "in_progress" },
+    { conclusion: "failure" },
+    { head_sha: "main" },
+  ])("rejects ineligible run facts %j", (patch) => {
+    const { run, jobs } = fixture();
+    expect(() =>
+      validateReleaseRun({ ...run, ...patch }, jobs, 123, repository),
+    ).toThrow();
+  });
+  it("requires each platform and its successful packaged-app step", () => {
+    for (let i = 0; i < platformJobs.length; i++) {
+      for (const change of [
+        (j) => j.splice(i, 1),
+        (j) => j.push(j[i]),
+        (j) => {
+          j[i].conclusion = "failure";
+        },
+        (j) => {
+          j[i].steps = [];
+        },
+        (j) => {
+          j[i].steps[0].conclusion = "skipped";
+        },
+      ]) {
+        const { run, jobs } = fixture();
+        change(jobs);
+        expect(() => validateReleaseRun(run, jobs, 123, repository)).toThrow();
+      }
+    }
+  });
+});
+describe("release asset verification", () => {
+  it("admits only versioned alphas with all six expected desktop downloads", () => {
+    expect(Object.values(releaseFiles("0.3.0-alpha.2")).flat()).toEqual([
+      "OpenPlan Studio-0.3.0-alpha.2-arm64-mac.zip",
+      "OpenPlan Studio-0.3.0-alpha.2-arm64.dmg",
+      "OpenPlan Studio 0.3.0-alpha.2.exe",
+      "OpenPlan Studio Setup 0.3.0-alpha.2.exe",
+      "OpenPlan Studio-0.3.0-alpha.2.AppImage",
+      "openplan-studio_0.3.0-alpha.2_amd64.deb",
+    ]);
+    for (const version of [
+      "1.0.0",
+      "latest",
+      "../0.3.0-alpha.2",
+      "0.3.0-beta.1",
+    ])
+      expect(() => releaseFiles(version)).toThrow();
+  });
+  it("requires the complete asset set, uploaded state and exact digests", () => {
+    const hashes = new Map([
+      ["app.zip", "a".repeat(64)],
+      ["SHA256SUMS.txt", "b".repeat(64)],
+    ]);
+    const assets = [...hashes].map(([name, hash]) => ({
+      name,
+      digest: "sha256:" + hash,
+      state: "uploaded",
+    }));
+    expect(() => verifyReleaseAssets(assets, hashes)).not.toThrow();
+    for (const changed of [
+      assets.slice(1),
+      [...assets, assets[0]],
+      [assets[0], assets[0]],
+      [{ ...assets[0], name: "foreign.zip" }, assets[1]],
+      [{ ...assets[0], state: "new" }, assets[1]],
+      [{ ...assets[0], digest: "sha256:changed" }, assets[1]],
+    ])
+      expect(() => verifyReleaseAssets(changed, hashes)).toThrow();
+  });
+});

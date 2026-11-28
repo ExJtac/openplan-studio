@@ -1,4 +1,4 @@
 import { defineConfig } from "vitest/config";
 export default defineConfig({
-  test: { include: ["tests/**/*.test.ts"], maxWorkers: 1 },
+  test: { include: ["tests/**/*.test.{ts,js}"], maxWorkers: 1 },
 });

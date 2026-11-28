@@ -1,6 +1,7 @@
 node_modules/
 dist/
 release/
+release-staging/
 test-results/
 playwright-report/
 .DS_Store

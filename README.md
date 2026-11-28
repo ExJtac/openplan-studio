@@ -4,7 +4,7 @@ An open-source, local-first desktop workspace for reviewing PDF drawings, markin
 
 **Early alpha. This is a working foundation, not complete Bluebeam Revu feature parity.** OpenPlan Studio is an independent project and is not affiliated with Bluebeam, Inc.
 
-[Download the desktop alpha](https://github.com/ExJtac/openplan-studio/releases/tag/v0.2.0-alpha.1) for macOS Apple Silicon, Windows x64, or Linux x64. The latest alpha adds editable PDF annotation export and native markup conversion; `main` continues development toward broader feature coverage.
+[Download the desktop alpha](https://github.com/ExJtac/openplan-studio/releases) for macOS Apple Silicon, Windows x64, or Linux x64. Each release lists its verified build and included features; `main` continues development toward broader feature coverage.
 
 ## Run locally
 
@@ -72,9 +72,12 @@ npx playwright install chromium
 npm run test:e2e      # Real UI review/save/reopen/export workflows
 node scripts/desktop-smoke.mjs  # Requires a build; runs actual Electron shell
 npm run package -- --publish never
+node scripts/packaged-smoke.mjs # Tests the executable produced by packaging
 ```
 
 On Linux, the desktop smoke check needs a display (for example `xvfb-run -a node scripts/desktop-smoke.mjs`). GitHub Actions builds and tests on all three desktop operating systems and retains installer artifacts. An OS target in the configuration does not establish a verified release: use the result of the matching CI job.
+
+To publish an alpha, run **Publish verified desktop alpha** in GitHub Actions with a successful **Verify and package** run ID. Publication requires passing packaged-app checks on all three systems and uses that run's exact commit and artifacts. It verifies artifact archive digests, expected filenames and every uploaded release asset digest before publishing the draft. Existing published assets are never replaced. Installer execution, signing and notarization remain separate qualification work.
 
 `src/model.ts` owns persisted markup geometry and measurement semantics. `src/project.ts` owns versioned project serialization, original source archives and document snapshots. `src/pdf-combine.ts` owns PDF insertion; destination parsing and form resource rewriting have shared format-aware owners. `src/pdf.tsx` owns PDF loading and export orchestration. Annotation inventory, source binding, explicit native conversion and export live in the corresponding `src/annotation-*` and `src/native-import.ts` modules. `src/MarkupShape.tsx` is shared by the display and PDF export so appearance logic has one owner. The desktop process owns native file dialogs and disk writes; PDF parsing happens in the sandboxed renderer/worker.
 

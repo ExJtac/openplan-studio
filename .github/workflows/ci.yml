@@ -41,6 +41,12 @@ jobs:
         run: npm run package -- --publish never
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      - name: Packaged app smoke (Linux)
+        if: runner.os == 'Linux'
+        run: xvfb-run -a node scripts/packaged-smoke.mjs
+      - name: Packaged app smoke (macOS and Windows)
+        if: runner.os != 'Linux'
+        run: node scripts/packaged-smoke.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: openplan-studio-${{ runner.os }}
