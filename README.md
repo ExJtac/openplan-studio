@@ -1,0 +1,69 @@
+# OpenPlan Studio
+
+An open-source, local-first desktop workspace for reviewing PDF drawings, marking up plans, and taking calibrated measurements. Built for macOS, Windows, and Linux with Electron, React, TypeScript, PDF.js, and pdf-lib.
+
+**Early alpha. This is a working foundation, not complete Bluebeam Revu feature parity.** OpenPlan Studio is an independent project and is not affiliated with Bluebeam, Inc.
+
+## Run locally
+
+Use Node.js 22.22.2 (see `.nvmrc`) and npm:
+
+```sh
+npm ci
+npm run desktop
+```
+
+For browser-based development, run `npm run dev` and open the local URL printed by Vite (port 5187). The desktop application loads bundled assets and does not need a development server or internet access.
+
+## Current features
+
+- Local PDF opening, sheet navigation, zoom, fit, rotation, and text search.
+- Lines, arrows, rectangles, ellipses, revision clouds, freehand pen, highlights, and text labels.
+- Length, polyline, area, perimeter, angle, count, and volume measurements.
+- Per-page scale ratios and two-point calibration; feet, inches, meters, and millimeters.
+- Markup colors, line weights, comments, authors, review statuses, and layers.
+- Markup register with filtering, CSV export, selection, deletion, undo, and redo.
+- Editable `.ops` project archives containing the original PDF and versioned markup data.
+- Separate PDF exports with visible markup layers flattened into transparent image overlays. Original PDF page content remains in the exported document.
+- Isolated, sandboxed desktop renderer; narrow native Save As bridge; unsaved-change prompts.
+
+### First review
+
+1. Open a PDF or choose **Open sample drawing**.
+2. Set the page scale or choose **Calibrate two points** and drag across a known dimension.
+3. Select a markup tool and draw. For area, perimeter, polyline, and volume, click vertices and press Enter or **Finish markup**. Angle finishes after three points.
+4. Select a markup on the drawing or in the register to edit its properties. Set text in **Label / comment** before placing a text markup.
+5. Save an editable `.ops` project. Export a marked PDF or CSV register when needed.
+
+Escape cancels the active drawing. Delete removes a selected markup. Ctrl/Cmd+Z undoes, Ctrl/Cmd+Shift+Z redoes, and Ctrl/Cmd+S saves a project.
+
+## File behavior and limitations
+
+Opening or marking a drawing does not modify the original file. `.ops` files are ZIP archives with `document.pdf` and `project.json`. Reopen the project to continue editing. PDF exports flatten **visible** OpenPlan markups; exported markups are not standard editable PDF annotations. Hidden layers stay in the project and CSV register but are omitted from the PDF export.
+
+Measurements depend on the supplied scale and source drawing. Verify a known dimension before relying on quantities. Scale applies to an entire page; separate scale viewports and independent X/Y scales are not implemented. Volume uses polygon area times the entered depth, stored in meters so changing display units preserves physical depth. Area uses a simple polygon without holes; self-intersecting boundaries are not supported.
+
+Text search searches embedded PDF text; it does not perform OCR. Existing PDF annotations may be rendered by PDF.js but are not imported into the editable OpenPlan register. Password entry, form editing, signatures, redaction, page insertion/deletion/reordering, multi-document tabs, comparison/overlay, tool-chest libraries, batch workflows, OCR, 3D/CAD integrations, and shared collaboration are not yet implemented. See GitHub issues for further feature work.
+
+Large pages use a bounded canvas resolution (16 million pixels); project archives and document data currently reside in memory. This alpha is not yet qualified for large production drawing sets. Desktop installers are unsigned; a signed and notarized distribution pipeline is not configured.
+
+## Development and validation
+
+```sh
+npm run build         # TypeScript check and production bundle
+npm test              # Geometry, calibration, and archive boundary regressions
+npx playwright install chromium
+npm run test:e2e      # Real UI review/save/reopen/export workflows
+node scripts/desktop-smoke.mjs  # Requires a build; runs actual Electron shell
+npm run package -- --publish never
+```
+
+On Linux, the desktop smoke check needs a display (for example `xvfb-run -a node scripts/desktop-smoke.mjs`). GitHub Actions builds and tests on all three desktop operating systems and retains installer artifacts. An OS target in the configuration does not establish a verified release: use the result of the matching CI job.
+
+`src/model.ts` owns persisted markup geometry and measurement semantics. `src/project.ts` owns versioned project serialization. `src/pdf.tsx` owns source PDF loading and flattened export. `src/MarkupShape.tsx` is shared by the display and PDF export so appearance logic has one owner. The desktop process owns native file dialogs and disk writes; PDF parsing happens in the sandboxed renderer/worker.
+
+## Contributing and license
+
+Contributions are welcome. Keep feature claims tied to tested behavior, add regression coverage at the owning boundary, preserve original document bytes, and document export limitations. Do not copy proprietary implementation code, branding, or bundled assets. Submit focused pull requests with the behavior change and validation performed.
+
+Licensed under [Apache-2.0](LICENSE). See [third-party notices](THIRD_PARTY_NOTICES.md) for bundled dependencies and font attribution.

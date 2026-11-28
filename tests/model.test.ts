@@ -1,0 +1,126 @@
+import { describe, it, expect } from "vitest";
+import {
+  area,
+  pathLength,
+  angle,
+  ratioScale,
+  calibrate,
+  measurement,
+  emptyProject,
+  projectSchema,
+  markupCSV,
+  type Markup,
+} from "../src/model";
+import { saveProject, loadProject } from "../src/project";
+const m = (kind: Markup["kind"], points: Markup["points"]): Markup => ({
+  id: "m1",
+  page: 0,
+  kind,
+  points,
+  color: "#ff0000",
+  width: 2,
+  text: "test",
+  author: "Tester",
+  status: "Open",
+  layer: "General",
+  created: "2026-11-28",
+  depthMeters: 3,
+});
+describe("calibrated geometry", () => {
+  it("converts architectural and metric scales in PDF points", () => {
+    expect(
+      measurement(
+        m("length", [
+          { x: 0, y: 0 },
+          { x: 72, y: 0 },
+        ]),
+        ratioScale(48, "ft"),
+      )?.value,
+    ).toBeCloseTo(4);
+    expect(
+      measurement(
+        m("length", [
+          { x: 0, y: 0 },
+          { x: 72, y: 0 },
+        ]),
+        ratioScale(100, "m"),
+      )?.value,
+    ).toBeCloseTo(2.54);
+    expect(ratioScale(48, "ft", 2).metersPerPoint).toBe(
+      ratioScale(48, "ft").metersPerPoint * 2,
+    );
+  });
+  it("calibrates an arbitrary dimension independently of translation and rotation", () => {
+    const s = calibrate({ x: 30, y: 70 }, { x: 330, y: 470 }, 25, "m");
+    expect(
+      measurement(
+        m("length", [
+          { x: -100, y: 0 },
+          { x: 400, y: 0 },
+        ]),
+        s,
+      )?.value,
+    ).toBeCloseTo(25);
+    expect(() => calibrate({ x: 0, y: 0 }, { x: 0, y: 0 }, 4, "ft")).toThrow();
+    expect(() => ratioScale(-1, "m")).toThrow();
+  });
+  it("computes area, closed perimeter, volume and angles", () => {
+    const pts = [
+      { x: 0, y: 0 },
+      { x: 100, y: 0 },
+      { x: 100, y: 50 },
+      { x: 0, y: 50 },
+    ];
+    const s = calibrate(pts[0], pts[1], 10, "m");
+    expect(area(pts)).toBe(5000);
+    expect(pathLength(pts, true)).toBe(300);
+    expect(measurement(m("area", pts), s)?.value).toBeCloseTo(50);
+    expect(measurement(m("area", pts), s)?.unit).toBe("m²");
+    expect(measurement(m("volume", pts), s)?.value).toBeCloseTo(150);
+    expect(measurement(m("volume", pts), s)?.unit).toBe("m³");
+    expect(angle(pts)).toBe(90);
+    expect(measurement(m("length", pts))).toBeNull();
+  });
+});
+describe("editable project boundary", () => {
+  it("round-trips original bytes, identity, scales and markup data", async () => {
+    const p = emptyProject("test.pdf");
+    p.markups = [
+      m("line", [
+        { x: 0, y: 0 },
+        { x: 10, y: 10 },
+      ]),
+    ];
+    p.scales[0] = ratioScale(48, "ft");
+    p.rotations[0] = 90;
+    p.hiddenLayers = ["General"];
+    const bytes = new Uint8Array([37, 80, 68, 70]);
+    const archive = await saveProject(p, bytes);
+    const restored = await loadProject(archive.buffer as ArrayBuffer);
+    expect(restored.project).toEqual(p);
+    expect(restored.pdf).toEqual(bytes);
+  });
+  it("rejects unknown versions and malformed geometry", () => {
+    const p = emptyProject("test.pdf");
+    expect(projectSchema.safeParse({ ...p, version: 2 }).success).toBe(false);
+    expect(
+      projectSchema.safeParse({ ...p, markups: [m("area", [{ x: 0, y: 0 }])] })
+        .success,
+    ).toBe(false);
+    expect(
+      projectSchema.safeParse({
+        ...p,
+        scales: { 0: { metersPerPoint: Infinity, unit: "m", label: "bad" } },
+      }).success,
+    ).toBe(false);
+  });
+  it("quotes CSV and neutralizes spreadsheet formulas", () => {
+    const p = emptyProject("test.pdf");
+    p.markups = [
+      { ...m("count", [{ x: 0, y: 0 }]), text: "=SUM(1,2)", author: 'a"b' },
+    ];
+    const csv = markupCSV(p);
+    expect(csv).toContain('"\'=SUM(1,2)"');
+    expect(csv).toContain('"a""b"');
+  });
+});

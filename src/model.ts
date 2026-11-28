@@ -1,0 +1,214 @@
+import { z } from "zod";
+export const pointSchema = z.object({
+  x: z.number().finite(),
+  y: z.number().finite(),
+});
+export type Point = z.infer<typeof pointSchema>;
+export const kinds = [
+  "line",
+  "arrow",
+  "rectangle",
+  "ellipse",
+  "cloud",
+  "pen",
+  "highlight",
+  "text",
+  "length",
+  "polyline",
+  "area",
+  "perimeter",
+  "angle",
+  "count",
+  "volume",
+] as const;
+export type Kind = (typeof kinds)[number];
+export type Tool = Kind | "select" | "calibrate";
+export const units = { ft: 0.3048, in: 0.0254, m: 1, mm: 0.001 };
+export type Unit = keyof typeof units;
+export const scaleSchema = z.object({
+  metersPerPoint: z.number().positive().finite(),
+  unit: z.enum(["ft", "in", "m", "mm"]),
+  label: z.string(),
+});
+export type Scale = z.infer<typeof scaleSchema>;
+export const markupSchema = z
+  .object({
+    id: z.string(),
+    page: z.number().int().nonnegative(),
+    kind: z.enum(kinds),
+    points: z.array(pointSchema).min(1),
+    color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
+    width: z.number().positive().max(100),
+    text: z.string(),
+    author: z.string(),
+    status: z.enum(["Open", "Accepted", "Rejected", "Resolved"]),
+    layer: z.string(),
+    created: z.string(),
+    depthMeters: z.number().nonnegative().finite(),
+  })
+  .superRefine((m, ctx) => {
+    const min = ["area", "perimeter", "angle", "volume"].includes(m.kind)
+      ? 3
+      : ["text", "count"].includes(m.kind)
+        ? 1
+        : 2;
+    if (m.points.length < min)
+      ctx.addIssue({
+        code: "custom",
+        message: `${m.kind} requires ${min} points`,
+      });
+  });
+export type Markup = z.infer<typeof markupSchema>;
+export const projectSchema = z.object({
+  format: z.literal("openplan-studio"),
+  version: z.literal(1),
+  name: z.string(),
+  markups: z.array(markupSchema),
+  scales: z.record(z.string().regex(/^\d+$/), scaleSchema),
+  hiddenLayers: z.array(z.string()),
+  rotations: z.record(
+    z.string().regex(/^\d+$/),
+    z.union([z.literal(0), z.literal(90), z.literal(180), z.literal(270)]),
+  ),
+});
+export type Project = z.infer<typeof projectSchema>;
+export const emptyProject = (name: string): Project => ({
+  format: "openplan-studio",
+  version: 1,
+  name,
+  markups: [],
+  scales: {},
+  hiddenLayers: [],
+  rotations: {},
+});
+export const distance = (a: Point, b: Point) =>
+  Math.hypot(a.x - b.x, a.y - b.y);
+export function pathLength(points: Point[], closed = false) {
+  let v = 0;
+  for (let i = 1; i < points.length; i++)
+    v += distance(points[i - 1], points[i]);
+  if (closed && points.length > 2) v += distance(points.at(-1)!, points[0]);
+  return v;
+}
+export function area(points: Point[]) {
+  return (
+    Math.abs(
+      points.reduce((sum, p, i) => {
+        const q = points[(i + 1) % points.length];
+        return sum + p.x * q.y - q.x * p.y;
+      }, 0),
+    ) / 2
+  );
+}
+export function angle(points: Point[]) {
+  if (points.length < 3) return 0;
+  const [a, b, c] = points;
+  const den = distance(a, b) * distance(b, c);
+  return den === 0
+    ? 0
+    : (Math.acos(
+        Math.max(
+          -1,
+          Math.min(
+            1,
+            ((a.x - b.x) * (c.x - b.x) + (a.y - b.y) * (c.y - b.y)) / den,
+          ),
+        ),
+      ) *
+        180) /
+        Math.PI;
+}
+export const measurementKinds = new Set<Kind>([
+  "length",
+  "polyline",
+  "area",
+  "perimeter",
+  "angle",
+  "count",
+  "volume",
+]);
+export function measurement(
+  m: Markup,
+  scale?: Scale,
+): { value: number; unit: string } | null {
+  if (m.kind === "count") return { value: 1, unit: "count" };
+  if (m.kind === "angle") return { value: angle(m.points), unit: "°" };
+  if (!measurementKinds.has(m.kind) || !scale) return null;
+  const factor = scale.metersPerPoint / units[scale.unit];
+  if (m.kind === "area" || m.kind === "volume")
+    return {
+      value:
+        area(m.points) *
+        factor ** 2 *
+        (m.kind === "volume" ? m.depthMeters / units[scale.unit] : 1),
+      unit: scale.unit + (m.kind === "volume" ? "³" : "²"),
+    };
+  return {
+    value: pathLength(m.points, m.kind === "perimeter") * factor,
+    unit: scale.unit,
+  };
+}
+export function label(m: Markup, scale?: Scale) {
+  const result = measurement(m, scale);
+  return result
+    ? `${result.value.toLocaleString("en-US", { maximumFractionDigits: 2 })} ${result.unit}`
+    : measurementKinds.has(m.kind)
+      ? "Set page scale"
+      : m.text;
+}
+export function calibrate(a: Point, b: Point, real: number, unit: Unit): Scale {
+  const d = distance(a, b);
+  if (d < 1e-6 || !Number.isFinite(real) || real <= 0)
+    throw new Error(
+      "Choose two different points and enter a positive distance.",
+    );
+  return {
+    metersPerPoint: (real * units[unit]) / d,
+    unit,
+    label: `Calibrated in ${unit}`,
+  };
+}
+export function ratioScale(ratio: number, unit: Unit, userUnit = 1): Scale {
+  if (!Number.isFinite(ratio) || ratio <= 0)
+    throw new Error("Scale ratio must be positive.");
+  return {
+    metersPerPoint: ((ratio * 0.0254) / 72) * userUnit,
+    unit,
+    label: `1:${ratio}`,
+  };
+}
+export function markupCSV(project: Project): string {
+  const quote = (s: unknown) => {
+    let v = String(s);
+    if (/^[=+\-@\t\r]/.test(v)) v = "'" + v;
+    return '"' + v.replaceAll('"', '""') + '"';
+  };
+  const rows = [
+    [
+      "Page",
+      "Type",
+      "Label / comment",
+      "Value",
+      "Unit",
+      "Author",
+      "Status",
+      "Layer",
+      "Created",
+    ],
+    ...project.markups.map((m) => {
+      const v = measurement(m, project.scales[m.page]);
+      return [
+        m.page + 1,
+        m.kind,
+        m.text,
+        v?.value ?? "",
+        v?.unit ?? "",
+        m.author,
+        m.status,
+        m.layer,
+        m.created,
+      ];
+    }),
+  ];
+  return rows.map((r) => r.map(quote).join(",")).join("\r\n");
+}

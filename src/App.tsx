@@ -1,0 +1,1141 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import type { PDFDocumentProxy } from "pdfjs-dist";
+import {
+  ArrowUpRight,
+  MousePointer2,
+  Minus,
+  Square,
+  Circle,
+  Cloud,
+  Pencil,
+  Highlighter,
+  Type,
+  Ruler,
+  Spline,
+  Pentagon,
+  ScanLine,
+  Hash,
+  Box,
+  Triangle,
+  FolderOpen,
+  Download,
+  Save,
+  Undo2,
+  Redo2,
+  ZoomIn,
+  ZoomOut,
+  RotateCw,
+  ChevronLeft,
+  ChevronRight,
+  Layers,
+  FileText,
+  X,
+  Check,
+  Search,
+  Plus,
+  Trash2,
+  Menu,
+  Maximize,
+} from "lucide-react";
+import {
+  emptyProject,
+  calibrate,
+  ratioScale,
+  label,
+  markupCSV,
+  measurement,
+  distance,
+  units,
+  type Project,
+  type Tool,
+  type Markup,
+  type Point,
+  type Unit,
+} from "./model";
+import { demoPDF, openPDF, exportPDF } from "./pdf";
+import { loadProject, saveProject, download } from "./project";
+import DocumentView from "./DocumentView";
+const tools = [
+  ["select", "Select", MousePointer2],
+  ["line", "Line", Minus],
+  ["arrow", "Arrow", ArrowUpRight],
+  ["rectangle", "Rectangle", Square],
+  ["ellipse", "Ellipse", Circle],
+  ["cloud", "Cloud", Cloud],
+  ["pen", "Pen", Pencil],
+  ["highlight", "Highlight", Highlighter],
+  ["text", "Text", Type],
+  ["length", "Length", Ruler],
+  ["polyline", "Polyline", Spline],
+  ["area", "Area", Pentagon],
+  ["perimeter", "Perimeter", ScanLine],
+  ["angle", "Angle", Triangle],
+  ["count", "Count", Hash],
+  ["volume", "Volume", Box],
+] as const;
+const multiTools = new Set<Tool>([
+  "area",
+  "perimeter",
+  "polyline",
+  "angle",
+  "volume",
+]);
+const colors = [
+  "#d94841",
+  "#d9931c",
+  "#218267",
+  "#3178c6",
+  "#9254b8",
+  "#253c45",
+];
+export default function App() {
+  const [doc, setDoc] = useState<PDFDocumentProxy | null>(null),
+    [bytes, setBytes] = useState<Uint8Array | null>(null);
+  const [project, setProject] = useState<Project>(emptyProject("Untitled")),
+    [saved, setSaved] = useState("");
+  const past = useRef<Project[]>([]),
+    future = useRef<Project[]>([]);
+  const [page, setPage] = useState(0),
+    [zoom, setZoom] = useState(0.9),
+    [tool, setTool] = useState<Tool>("select"),
+    [selected, setSelected] = useState<string | null>(null);
+  const [draft, setDraft] = useState<Markup | null>(null),
+    draftRef = useRef<Markup | null>(null);
+  const [color, setColor] = useState(colors[0]),
+    [width, setWidth] = useState(2),
+    [comment, setComment] = useState("Review note"),
+    [author, setAuthor] = useState("Reviewer"),
+    [layer, setLayer] = useState("General"),
+    [depth, setDepth] = useState(1);
+  const [busy, setBusy] = useState(""),
+    [notice, setNotice] = useState(""),
+    [error, setError] = useState(""),
+    [userUnit, setUserUnit] = useState(1);
+  const [scaleDialog, setScaleDialog] = useState(false),
+    [calibration, setCalibration] = useState<Point[] | null>(null),
+    [scaleValue, setScaleValue] = useState("48"),
+    [unit, setUnit] = useState<Unit>("ft");
+  const [filter, setFilter] = useState(""),
+    [tab, setTab] = useState<"pages" | "layers">("pages"),
+    [search, setSearch] = useState(""),
+    [searchResults, setSearchResults] = useState<
+      { page: number; text: string }[]
+    >([]);
+  const input = useRef<HTMLInputElement>(null),
+    workspace = useRef<HTMLDivElement>(null);
+  const dirty = !!doc && JSON.stringify(project) !== saved;
+  const change = useCallback(
+    (next: Project) => {
+      past.current.push(project);
+      future.current = [];
+      setProject(next);
+    },
+    [project],
+  );
+  const reportError = useCallback((e: unknown) => {
+    setError(e instanceof Error ? e.message : String(e));
+  }, []);
+  const setWorkingDraft = (m: Markup | null) => {
+    draftRef.current = m;
+    setDraft(m);
+  };
+  const run = async (title: string, fn: () => Promise<void>) => {
+    setBusy(title);
+    setError("");
+    try {
+      await fn();
+    } catch (e) {
+      reportError(e);
+    } finally {
+      setBusy("");
+    }
+  };
+  const replace = async (data: Uint8Array, next: Project) => {
+    const opened = await openPDF(data);
+    if (
+      next.markups.some((m) => m.page >= opened.numPages) ||
+      [...Object.keys(next.scales), ...Object.keys(next.rotations)].some(
+        (k) => Number(k) >= opened.numPages,
+      )
+    ) {
+      await opened.loadingTask.destroy();
+      throw new Error("Project references a page outside its source PDF.");
+    }
+    const old = doc;
+    setDoc(opened);
+    setBytes(data);
+    setProject(next);
+    setSaved(JSON.stringify(next));
+    past.current = [];
+    future.current = [];
+    setPage(0);
+    setSelected(null);
+    setWorkingDraft(null);
+    setSearchResults([]);
+    setTool("select");
+    setNotice("Document opened locally");
+    if (old) await old.loadingTask.destroy();
+  };
+  const confirmReplace = () =>
+    !dirty ||
+    window.confirm(
+      "Discard unsaved changes and open another document? Save a project first to keep editable markups.",
+    );
+  const loadFile = (file: File) => {
+    if (!confirmReplace()) return;
+    void run("Opening document…", async () => {
+      const raw = await file.arrayBuffer();
+      if (file.name.toLowerCase().endsWith(".ops")) {
+        const loaded = await loadProject(raw);
+        await replace(loaded.pdf, loaded.project);
+      } else await replace(new Uint8Array(raw), emptyProject(file.name));
+    });
+  };
+  const openDemo = () => {
+    if (!confirmReplace()) return;
+    void run("Preparing sample…", async () => {
+      const next = emptyProject("North House — A-101.pdf");
+      next.scales[0] = ratioScale(48, "ft");
+      await replace(await demoPDF(), next);
+    });
+  };
+  const undo = () => {
+    const p = past.current.pop();
+    if (p) {
+      future.current.push(project);
+      setProject(p);
+      setSelected(null);
+      setWorkingDraft(null);
+    }
+  };
+  const redo = () => {
+    const p = future.current.pop();
+    if (p) {
+      past.current.push(project);
+      setProject(p);
+      setSelected(null);
+      setWorkingDraft(null);
+    }
+  };
+  const remove = () => {
+    if (selected) {
+      change({
+        ...project,
+        markups: project.markups.filter((m) => m.id !== selected),
+      });
+      setSelected(null);
+    }
+  };
+  const saveFile = async (
+    data: Uint8Array | string,
+    name: string,
+    type: string,
+  ) => {
+    if (window.desktop)
+      return window.desktop.saveFile({
+        data: typeof data === "string" ? new TextEncoder().encode(data) : data,
+        name,
+      });
+    await download(data, name, type);
+    return true;
+  };
+  const save = () =>
+    void run("Saving project…", async () => {
+      if (!bytes) return;
+      if (
+        await saveFile(
+          await saveProject(project, bytes),
+          project.name.replace(/\.[^.]+$/, "") + ".ops",
+          "application/zip",
+        )
+      ) {
+        setSaved(JSON.stringify(project));
+        setNotice("Editable project saved");
+      }
+    });
+  const exportDocument = () =>
+    void run("Exporting PDF…", async () => {
+      if (!bytes || !doc) return;
+      if (
+        await saveFile(
+          await exportPDF(bytes, project, doc),
+          project.name.replace(/\.[^.]+$/, "") + "-marked.pdf",
+          "application/pdf",
+        )
+      )
+        setNotice(
+          "PDF exported with visible markups flattened. Keep your .ops project for editing.",
+        );
+    });
+  const exportCSV = () =>
+    void run("Exporting markup register…", async () => {
+      await saveFile(markupCSV(project), "markup-register.csv", "text/csv");
+    });
+  const createMarkup = (p: Point): Markup => ({
+    id: crypto.randomUUID(),
+    page,
+    kind: tool === "calibrate" ? "length" : tool === "select" ? "line" : tool,
+    points: [p],
+    color,
+    width,
+    text: comment,
+    author,
+    status: "Open",
+    layer,
+    created: new Date().toISOString(),
+    depthMeters: depth * units[project.scales[page]?.unit ?? unit],
+  });
+  const commit = (m: Markup) => {
+    change({ ...project, markups: [...project.markups, m] });
+    setSelected(m.id);
+    setWorkingDraft(null);
+  };
+  const start = (p: Point) => {
+    if (tool === "text" || tool === "count") {
+      commit(createMarkup(p));
+      return;
+    }
+    if (multiTools.has(tool)) {
+      const current = draftRef.current;
+      const next = current
+        ? { ...current, points: [...current.points, p] }
+        : createMarkup(p);
+      if (tool === "angle" && next.points.length === 3) commit(next);
+      else setWorkingDraft(next);
+      return;
+    }
+    setWorkingDraft({ ...createMarkup(p), points: [p, p] });
+  };
+  const drag = (p: Point) => {
+    const current = draftRef.current;
+    if (!current) return;
+    setWorkingDraft({
+      ...current,
+      points: tool === "pen" ? [...current.points, p] : [current.points[0], p],
+    });
+  };
+  const finish = () => {
+    const current = draftRef.current;
+    if (!current) return;
+    const min = ["area", "perimeter", "volume", "angle"].includes(tool) ? 3 : 2;
+    if (current.points.length < min) {
+      setNotice(`Choose at least ${min} points before finishing.`);
+      return;
+    }
+    if (
+      current.points.length === 2 &&
+      distance(current.points[0], current.points[1]) < 0.5
+    ) {
+      setWorkingDraft(null);
+      return;
+    }
+    if (tool === "calibrate") {
+      setCalibration(current.points);
+      setScaleValue("");
+      setScaleDialog(true);
+      setWorkingDraft(null);
+      setTool("select");
+      return;
+    }
+    commit(current);
+  };
+  const pickTool = (t: Tool) => {
+    setWorkingDraft(null);
+    setTool(t);
+    setSelected(null);
+  };
+  const switchPage = (p: number) => {
+    setPage(p);
+    setWorkingDraft(null);
+    setSelected(null);
+  };
+  useEffect(() => {
+    const before = (e: BeforeUnloadEvent) => {
+      if (dirty) {
+        e.preventDefault();
+        e.returnValue = "";
+      }
+    };
+    window.addEventListener("beforeunload", before);
+    return () => window.removeEventListener("beforeunload", before);
+  }, [dirty]);
+  useEffect(() => {
+    const handler = (e: KeyboardEvent) => {
+      const input = (e.target as HTMLElement).closest(
+        "input,textarea,select,[contenteditable]",
+      );
+      if ((e.metaKey || e.ctrlKey) && e.key === "s") {
+        e.preventDefault();
+        if (doc && !busy) save();
+        return;
+      }
+      if (input || busy) return;
+      if (e.key === "Escape") {
+        setWorkingDraft(null);
+        setSelected(null);
+        setTool("select");
+      }
+      if (e.key === "Enter") finish();
+      if (e.key === "Delete" || e.key === "Backspace") {
+        e.preventDefault();
+        remove();
+      }
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
+        e.preventDefault();
+        if (e.shiftKey) redo();
+        else undo();
+      }
+    };
+    window.addEventListener("keydown", handler);
+    return () => window.removeEventListener("keydown", handler);
+  });
+  const selectedMarkup = project.markups.find((m) => m.id === selected);
+  const edit = (update: Partial<Markup>) => {
+    if (selected)
+      change({
+        ...project,
+        markups: project.markups.map((m) =>
+          m.id === selected ? { ...m, ...update } : m,
+        ),
+      });
+  };
+  const layers = [
+    ...new Set(["General", layer, ...project.markups.map((m) => m.layer)]),
+  ];
+  const visibleRows = project.markups.filter((m) =>
+    `${m.text} ${m.kind} ${m.status} ${m.author} ${m.layer}`
+      .toLowerCase()
+      .includes(filter.toLowerCase()),
+  );
+  const findText = () =>
+    void run("Searching document…", async () => {
+      if (!doc) return;
+      const results = [];
+      if (search.trim())
+        for (let i = 0; i < doc.numPages; i++) {
+          const p = await doc.getPage(i + 1);
+          const content = await p.getTextContent();
+          const text = content.items
+            .map((item) => ("str" in item ? item.str : ""))
+            .join(" ");
+          const index = text.toLowerCase().indexOf(search.toLowerCase());
+          if (index !== -1)
+            results.push({
+              page: i,
+              text: text.slice(Math.max(0, index - 25), index + 100),
+            });
+        }
+      setSearchResults(results);
+      setNotice(`${results.length} matching pages`);
+    });
+  const fit = async () => {
+    if (!doc || !workspace.current) return;
+    const p = await doc.getPage(page + 1);
+    const v = p.getViewport({
+      scale: 1,
+      rotation: (p.rotate + (project.rotations[page] ?? 0)) % 360,
+    });
+    setZoom(
+      Math.max(
+        0.1,
+        Math.min(
+          3,
+          (workspace.current.clientWidth - 80) / v.width,
+          (workspace.current.clientHeight - 60) / v.height,
+        ),
+      ),
+    );
+  };
+  return (
+    <div
+      className="app"
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={(e) => {
+        e.preventDefault();
+        const f = e.dataTransfer.files[0];
+        if (f && !busy) loadFile(f);
+      }}
+    >
+      <header className="appbar">
+        <div className="brand">
+          <div className="brand-icon">
+            <Layers size={22} />
+          </div>
+          <span>
+            OpenPlan<span className="brand-light"> Studio</span>
+          </span>
+          <span className="alpha">ALPHA</span>
+        </div>
+        <div className="project-title">
+          {doc ? project.name : "Your drawing desk"}
+          {dirty && (
+            <span className="dirty" title="Unsaved changes">
+              ●
+            </span>
+          )}
+        </div>
+        <div className="header-actions">
+          <span className="local-dot" /> Local workspace{" "}
+          <span className="avatar">{author.slice(0, 2).toUpperCase()}</span>
+        </div>
+      </header>
+      <div className="commandbar">
+        <div className="command-group">
+          <button onClick={() => input.current?.click()} disabled={!!busy}>
+            <FolderOpen size={16} />
+            Open
+          </button>
+          <button onClick={save} disabled={!doc || !!busy}>
+            <Save size={16} />
+            Save project
+          </button>
+          <button onClick={exportDocument} disabled={!doc || !!busy}>
+            <Download size={16} />
+            Export PDF
+          </button>
+        </div>
+        <div className="command-group">
+          <button
+            aria-label="Undo"
+            title="Undo (Ctrl/Cmd+Z)"
+            disabled={!past.current.length || !!busy}
+            onClick={undo}
+          >
+            <Undo2 size={17} />
+          </button>
+          <button
+            aria-label="Redo"
+            disabled={!future.current.length || !!busy}
+            onClick={redo}
+          >
+            <Redo2 size={17} />
+          </button>
+        </div>
+        <span className="command-caption">DRAWING REVIEW & TAKEOFF</span>
+        <button className="sample-button" onClick={openDemo} disabled={!!busy}>
+          Open sample drawing <ArrowUpRight size={15} />
+        </button>
+      </div>
+      <input
+        ref={input}
+        aria-label="Open PDF or project"
+        type="file"
+        accept=".pdf,.ops"
+        hidden
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (f) loadFile(f);
+          e.target.value = "";
+        }}
+      />
+      <div className="workbench">
+        <aside className="left-panel">
+          <div className="panel-tabs">
+            <button
+              className={tab === "pages" ? "active" : ""}
+              onClick={() => setTab("pages")}
+            >
+              <FileText size={15} />
+              Sheets
+            </button>
+            <button
+              className={tab === "layers" ? "active" : ""}
+              onClick={() => setTab("layers")}
+            >
+              <Layers size={15} />
+              Layers
+            </button>
+          </div>
+          {tab === "pages" ? (
+            <>
+              <div className="panel-heading">
+                DOCUMENT <span>{doc?.numPages ?? 0} pages</span>
+              </div>
+              <div className="page-list">
+                {doc ? (
+                  Array.from({ length: doc.numPages }, (_, i) => (
+                    <button
+                      key={i}
+                      className={"page-card " + (page === i ? "selected" : "")}
+                      onClick={() => switchPage(i)}
+                    >
+                      <div className="page-preview">
+                        <FileText size={32} />
+                        <span>{String(i + 1).padStart(2, "0")}</span>
+                      </div>
+                      <span>Sheet {String(i + 1).padStart(2, "0")}</span>
+                      <small>
+                        {project.markups.filter((m) => m.page === i).length}{" "}
+                        markups
+                      </small>
+                    </button>
+                  ))
+                ) : (
+                  <p className="empty-side">
+                    Your drawing sheets
+                    <br />
+                    will appear here.
+                  </p>
+                )}
+              </div>
+              {doc && (
+                <div className="document-search">
+                  <label>Find PDF text</label>
+                  <div className="search-input">
+                    <input
+                      aria-label="Search PDF text"
+                      placeholder="Search drawing…"
+                      value={search}
+                      onChange={(e) => setSearch(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter") findText();
+                      }}
+                    />
+                    <button
+                      aria-label="Search document"
+                      onClick={findText}
+                      disabled={!!busy}
+                    >
+                      <Search size={15} />
+                    </button>
+                  </div>
+                  {searchResults.map((r) => (
+                    <button
+                      className="search-result"
+                      key={r.page}
+                      onClick={() => switchPage(r.page)}
+                    >
+                      Page {r.page + 1}
+                      <small>{r.text}</small>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </>
+          ) : (
+            <div className="layer-list">
+              <p>Visible layers appear in PDF exports.</p>
+              {layers.map((l) => (
+                <label key={l}>
+                  <input
+                    type="checkbox"
+                    checked={!project.hiddenLayers.includes(l)}
+                    onChange={(e) =>
+                      change({
+                        ...project,
+                        hiddenLayers: e.target.checked
+                          ? project.hiddenLayers.filter((x) => x !== l)
+                          : [...project.hiddenLayers, l],
+                      })
+                    }
+                  />
+                  {l}
+                  <small>
+                    {project.markups.filter((m) => m.layer === l).length}
+                  </small>
+                </label>
+              ))}
+            </div>
+          )}
+          <div className="sidebar-footer">
+            <span className="local-dot" />
+            Files stay on your device
+          </div>
+        </aside>
+        <main className="center">
+          <div className="drawing-toolbar">
+            <div className="tools">
+              {tools.map(([id, name, Icon], i) => (
+                <button
+                  key={id}
+                  className={
+                    (tool === id ? "active " : "") +
+                    (i === 9 ? "tool-divider" : "")
+                  }
+                  title={name}
+                  aria-label={name}
+                  aria-pressed={tool === id}
+                  disabled={!doc || !!busy}
+                  onClick={() => pickTool(id)}
+                >
+                  <Icon size={18} />
+                </button>
+              ))}
+            </div>
+          </div>
+          <div className="viewport" ref={workspace}>
+            {doc ? (
+              <DocumentView
+                doc={doc}
+                page={page}
+                rotation={project.rotations[page] ?? 0}
+                zoom={zoom}
+                project={project}
+                tool={tool}
+                draft={draft}
+                selected={selected}
+                onPoint={start}
+                onDrag={drag}
+                onFinish={finish}
+                onSelect={setSelected}
+                onReady={setUserUnit}
+                onError={reportError}
+              />
+            ) : (
+              <div className="welcome">
+                <div className="welcome-art">
+                  <FileText size={64} strokeWidth={1} />
+                  <span className="art-ruler">
+                    <Ruler size={30} />
+                  </span>
+                  <span className="art-check">
+                    <Check size={18} />
+                  </span>
+                </div>
+                <div className="eyebrow">A CLEARER VIEW OF EVERY DETAIL</div>
+                <h1>
+                  Your plans.
+                  <br />
+                  Your workspace.
+                </h1>
+                <p>
+                  Review drawings, make your mark, and measure
+                  <br />
+                  with confidence. Open source. Yours to keep.
+                </p>
+                <button
+                  className="primary"
+                  onClick={() => input.current?.click()}
+                >
+                  <FolderOpen size={17} />
+                  Open a PDF
+                </button>
+                <button className="text-button" onClick={openDemo}>
+                  Explore a sample drawing <ArrowUpRight size={14} />
+                </button>
+                <div className="drop-hint">
+                  or drop a PDF or .ops project anywhere
+                </div>
+              </div>
+            )}
+          </div>
+          {doc && (
+            <div className="view-controls">
+              <div>
+                <button
+                  aria-label="Previous page"
+                  disabled={page === 0}
+                  onClick={() => switchPage(page - 1)}
+                >
+                  <ChevronLeft size={16} />
+                </button>
+                <span>
+                  Page <b>{page + 1}</b> / {doc.numPages}
+                </span>
+                <button
+                  aria-label="Next page"
+                  disabled={page === doc.numPages - 1}
+                  onClick={() => switchPage(page + 1)}
+                >
+                  <ChevronRight size={16} />
+                </button>
+              </div>
+              <div>
+                <button
+                  aria-label="Zoom out"
+                  onClick={() => setZoom(Math.max(0.1, zoom - 0.1))}
+                >
+                  <ZoomOut size={16} />
+                </button>
+                <span>{Math.round(zoom * 100)}%</span>
+                <button
+                  aria-label="Zoom in"
+                  onClick={() => setZoom(Math.min(4, zoom + 0.1))}
+                >
+                  <ZoomIn size={16} />
+                </button>
+                <button
+                  aria-label="Fit page"
+                  title="Fit page"
+                  onClick={() => void fit()}
+                >
+                  <Maximize size={16} />
+                </button>
+                <button
+                  aria-label="Rotate page"
+                  title="Rotate page clockwise"
+                  onClick={() => {
+                    setWorkingDraft(null);
+                    change({
+                      ...project,
+                      rotations: {
+                        ...project.rotations,
+                        [page]: (((project.rotations[page] ?? 0) + 90) %
+                          360) as 0 | 90 | 180 | 270,
+                      },
+                    });
+                  }}
+                >
+                  <RotateCw size={16} />
+                </button>
+              </div>
+            </div>
+          )}
+        </main>
+        <aside className="right-panel">
+          <div className="panel-title">
+            {selectedMarkup ? "Markup properties" : "Tool properties"}
+            <span>
+              {selectedMarkup
+                ? "Selected"
+                : (tools.find((t) => t[0] === tool)?.[1] ?? "Calibrate")}
+            </span>
+          </div>
+          <div className="properties">
+            <label>Color</label>
+            <div className="swatches">
+              {colors.map((c) => (
+                <button
+                  key={c}
+                  aria-label={`Color ${c}`}
+                  className={
+                    (selectedMarkup?.color ?? color) === c ? "chosen" : ""
+                  }
+                  style={{ background: c }}
+                  onClick={() => {
+                    setColor(c);
+                    edit({ color: c });
+                  }}
+                />
+              ))}
+            </div>
+            <div className="field-row">
+              <label>
+                Line weight
+                <select
+                  aria-label="Line weight"
+                  value={selectedMarkup?.width ?? width}
+                  onChange={(e) => {
+                    setWidth(Number(e.target.value));
+                    edit({ width: Number(e.target.value) });
+                  }}
+                >
+                  {[1, 2, 3, 4, 6].map((n) => (
+                    <option key={n} value={n}>
+                      {n} pt
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Status
+                <select
+                  value={selectedMarkup?.status ?? "Open"}
+                  disabled={!selectedMarkup}
+                  onChange={(e) =>
+                    edit({ status: e.target.value as Markup["status"] })
+                  }
+                >
+                  {["Open", "Accepted", "Rejected", "Resolved"].map((s) => (
+                    <option key={s}>{s}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <label>
+              Label / comment
+              <textarea
+                value={selectedMarkup?.text ?? comment}
+                onChange={(e) => {
+                  setComment(e.target.value);
+                  edit({ text: e.target.value });
+                }}
+                rows={3}
+              />
+            </label>
+            <label>
+              Author
+              <input
+                value={selectedMarkup?.author ?? author}
+                onChange={(e) => {
+                  setAuthor(e.target.value);
+                  edit({ author: e.target.value });
+                }}
+              />
+            </label>
+            <label>
+              Layer
+              <input
+                value={selectedMarkup?.layer ?? layer}
+                onChange={(e) => {
+                  setLayer(e.target.value);
+                  edit({ layer: e.target.value });
+                }}
+              />
+            </label>
+            {(tool === "volume" || selectedMarkup?.kind === "volume") && (
+              <label>
+                Depth ({project.scales[page]?.unit ?? unit})
+                <input
+                  type="number"
+                  min="0"
+                  step="0.1"
+                  value={
+                    selectedMarkup
+                      ? selectedMarkup.depthMeters /
+                        units[project.scales[page]?.unit ?? unit]
+                      : depth
+                  }
+                  onChange={(e) => {
+                    const d = Number(e.target.value);
+                    if (Number.isFinite(d) && d >= 0) {
+                      setDepth(d);
+                      edit({
+                        depthMeters:
+                          d * units[project.scales[page]?.unit ?? unit],
+                      });
+                    }
+                  }}
+                />
+              </label>
+            )}
+            {selectedMarkup && (
+              <button className="danger-button" onClick={remove}>
+                <Trash2 size={14} />
+                Delete markup
+              </button>
+            )}
+          </div>
+          <div className="scale-panel">
+            <div className="section-label">
+              <Ruler size={15} />
+              PAGE SCALE
+            </div>
+            <div className="scale-value">
+              {project.scales[page]?.label ?? "Not calibrated"}
+            </div>
+            <p>
+              {project.scales[page]
+                ? `Measurements in ${project.scales[page].unit}. Verify against a known dimension.`
+                : "Set a scale before taking length, area, or volume measurements."}
+            </p>
+            <button
+              disabled={!doc}
+              onClick={() => {
+                setCalibration(null);
+                setScaleValue("48");
+                setScaleDialog(true);
+              }}
+            >
+              Set drawing scale
+            </button>
+            <button
+              className={tool === "calibrate" ? "active" : ""}
+              disabled={!doc}
+              onClick={() => {
+                pickTool("calibrate");
+                setNotice("Drag between two points of a known dimension.");
+              }}
+            >
+              Calibrate two points
+            </button>
+          </div>
+          <div className="tool-hint">
+            <span>QUICK TIP</span>
+            <p>
+              {multiTools.has(tool)
+                ? "Click each vertex, then press Enter or Finish. Escape cancels."
+                : tool === "text"
+                  ? "Enter your text in Label / comment, then click the drawing."
+                  : tool === "select"
+                    ? "Click a markup to edit its properties. Use Delete to remove it."
+                    : "Click and drag on the drawing. Escape returns to Select."}
+            </p>
+            {draft && multiTools.has(tool) && (
+              <button className="primary" onClick={finish}>
+                Finish markup <Check size={14} />
+              </button>
+            )}
+          </div>
+        </aside>
+      </div>
+      <section className="register">
+        <div className="register-header">
+          <div>
+            <b>Markups</b>
+            <span className="count-badge">{project.markups.length}</span>
+            <span className="register-caption">
+              Every detail, accounted for.
+            </span>
+          </div>
+          <div>
+            <div className="filter">
+              <Search size={14} />
+              <input
+                aria-label="Filter markups"
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+                placeholder="Filter markups…"
+              />
+            </div>
+            <button onClick={exportCSV} disabled={!doc || !!busy}>
+              <Download size={14} />
+              CSV
+            </button>
+          </div>
+        </div>
+        <div className="table-scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>TYPE / SUBJECT</th>
+                <th>PAGE</th>
+                <th>MEASUREMENT</th>
+                <th>COMMENT</th>
+                <th>AUTHOR</th>
+                <th>STATUS</th>
+                <th>LAYER</th>
+              </tr>
+            </thead>
+            <tbody>
+              {visibleRows.map((m) => (
+                <tr
+                  key={m.id}
+                  className={m.id === selected ? "selected" : ""}
+                  onClick={() => {
+                    switchPage(m.page);
+                    setSelected(m.id);
+                    setTool("select");
+                  }}
+                >
+                  <td>
+                    <span
+                      className="markup-dot"
+                      style={{ background: m.color }}
+                    />
+                    {m.kind}
+                  </td>
+                  <td>{m.page + 1}</td>
+                  <td>
+                    {label(m, project.scales[m.page]) ||
+                      (measurement(m, project.scales[m.page]) ? "" : "—")}
+                  </td>
+                  <td>{m.text}</td>
+                  <td>{m.author}</td>
+                  <td>
+                    <span className={"status status-" + m.status.toLowerCase()}>
+                      {m.status}
+                    </span>
+                  </td>
+                  <td>{m.layer}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {!visibleRows.length && (
+            <div className="empty-register">
+              {project.markups.length
+                ? "No markups match your filter."
+                : "Your markups and measurements will appear here."}
+            </div>
+          )}
+        </div>
+      </section>
+      <footer className="statusbar">
+        <span>{busy || notice || "Ready when you are"}</span>
+        <span>
+          {dirty
+            ? "Unsaved changes"
+            : doc
+              ? "Project up to date"
+              : "Open source · Apache-2.0"}
+          <span className="status-separator">|</span>OpenPlan Studio 0.1
+        </span>
+      </footer>
+      {busy && <div className="busy-shield" aria-label={busy} />}
+      {error && (
+        <div className="error-toast" role="alert">
+          <span>{error}</span>
+          <button aria-label="Dismiss error" onClick={() => setError("")}>
+            <X size={16} />
+          </button>
+        </div>
+      )}
+      {scaleDialog && (
+        <div className="modal-backdrop">
+          <form
+            className="modal"
+            onSubmit={(e) => {
+              e.preventDefault();
+              try {
+                const scale = calibration
+                  ? calibrate(
+                      calibration[0],
+                      calibration.at(-1)!,
+                      Number(scaleValue),
+                      unit,
+                    )
+                  : ratioScale(Number(scaleValue), unit, userUnit);
+                change({
+                  ...project,
+                  scales: { ...project.scales, [page]: scale },
+                });
+                setScaleDialog(false);
+                setNotice(
+                  "Page scale updated; all page measurements recalculated.",
+                );
+              } catch (err) {
+                reportError(err);
+              }
+            }}
+          >
+            <div className="modal-heading">
+              <h2>
+                {calibration ? "Calibrate known distance" : "Set page scale"}
+              </h2>
+              <button
+                type="button"
+                aria-label="Close scale dialog"
+                onClick={() => setScaleDialog(false)}
+              >
+                <X size={18} />
+              </button>
+            </div>
+            <p>
+              {calibration
+                ? "Enter the real-world distance between the two points you selected."
+                : "Enter the drawing ratio. For 1/4 inch = 1 foot, use 48. For 1:100, use 100."}
+            </p>
+            <label>
+              {calibration ? "Known distance" : "Scale denominator (1 : …)"}
+              <input
+                autoFocus
+                required
+                type="number"
+                min="0.000001"
+                step="any"
+                value={scaleValue}
+                onChange={(e) => setScaleValue(e.target.value)}
+              />
+            </label>
+            <label>
+              Display units
+              <select
+                value={unit}
+                onChange={(e) => setUnit(e.target.value as Unit)}
+              >
+                <option value="ft">Feet</option>
+                <option value="in">Inches</option>
+                <option value="m">Meters</option>
+                <option value="mm">Millimeters</option>
+              </select>
+            </label>
+            <button className="primary" type="submit">
+              Apply to this page
+            </button>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+}
