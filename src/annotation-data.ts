@@ -275,29 +275,3 @@ export async function removeImportedAnnotations(
   ))
     annotations.remove(index);
 }
-export async function prepareRenderingSource(
-  source: Uint8Array,
-  project: Project,
-) {
-  let pdf: PDFDocument;
-  try {
-    pdf = await PDFDocument.load(source);
-  } catch (error) {
-    if (project.annotationSources.length) throw error;
-    return {
-      bytes: source,
-      nativeCount: null,
-      reasons: [
-        "Native annotation inventory is unavailable for this document.",
-      ],
-    };
-  }
-  if (project.annotationSources.length)
-    await removeImportedAnnotations(pdf, project.annotationSources, source);
-  const inventory = annotationInventory(pdf);
-  return {
-    bytes: project.annotationSources.length ? await pdf.save() : source,
-    nativeCount: inventory.issues.length ? null : inventory.entries.length,
-    reasons: inventory.issues,
-  };
-}

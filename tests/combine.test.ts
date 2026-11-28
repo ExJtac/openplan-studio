@@ -3,7 +3,7 @@ import { test, expect } from "vitest";
 import { PDFDocument, PDFDict, PDFName, PDFArray, PDFNumber } from "pdf-lib";
 import JSZip from "jszip";
 import { combinePDFs } from "../src/pdf-combine";
-import { prepareRenderingSource } from "../src/annotation-data";
+import { prepareRenderingSource } from "../src/rendering-source";
 import { saveProject, loadProject } from "../src/project";
 import { renameAppearanceResources } from "../src/pdf-form-merge";
 

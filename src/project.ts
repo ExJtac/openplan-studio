@@ -2,6 +2,7 @@ import JSZip from "jszip";
 import { PDFDocument } from "pdf-lib";
 import { projectSchema, type Project } from "./model";
 import { sourceFingerprint } from "./digest";
+import { validatedPageCrops } from "./page-crop";
 export type SourceFiles = Record<string, Uint8Array>;
 export type DocumentSnapshot = {
   project: Project;
@@ -13,6 +14,8 @@ export async function validateSourceFiles(
   pdf: Uint8Array,
   originals: SourceFiles,
 ) {
+  if (Object.keys(project.crops).length)
+    validatedPageCrops(await PDFDocument.load(pdf), project.crops);
   if (
     project.documentDigest &&
     (await sourceFingerprint(pdf)) !== project.documentDigest

@@ -58,6 +58,7 @@ import {
   type Markup,
   type Point,
   type Unit,
+  type CropBox,
 } from "./model";
 import { demoPDF, openPDF, exportPDF } from "./pdf";
 import {
@@ -70,17 +71,15 @@ import {
 import { combinePDFs, type CombinedDocument } from "./pdf-combine";
 import SourceLibrary from "./SourceLibrary";
 import BookmarkPanel from "./BookmarkPanel";
+import CropSheet from "./CropSheet";
 import InsertReview from "./InsertReview";
 import DocumentView from "./DocumentView";
 import PageThumbnail from "./PageThumbnail";
 import SheetOrganizer from "./SheetOrganizer";
 import QuantitySummary from "./QuantitySummary";
 import { convertNativeAnnotations } from "./native-import";
-import {
-  inspectAnnotations,
-  prepareRenderingSource,
-  type AnnotationCoverage,
-} from "./annotation-data";
+import { inspectAnnotations, type AnnotationCoverage } from "./annotation-data";
+import { prepareRenderingSource } from "./rendering-source";
 const tools = [
   ["select", "Select", MousePointer2],
   ["line", "Line", Minus],
@@ -128,6 +127,10 @@ export default function App() {
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [organizerOpen, setOrganizerOpen] = useState(false);
   const [sourcesOpen, setSourcesOpen] = useState(false);
+  const [cropSession, setCropSession] = useState<{
+    base: DocumentSnapshot;
+    page: number;
+  } | null>(null);
   const [pendingInsert, setPendingInsert] = useState<{
     result: CombinedDocument;
     base: DocumentSnapshot;
@@ -233,6 +236,7 @@ export default function App() {
     setOriginals(sourceFiles);
     setPendingInsert(null);
     setSourcesOpen(false);
+    setCropSession(null);
     setProject(next);
     setAnnotationCoverage({
       editable: next.markups.length,
@@ -262,7 +266,8 @@ export default function App() {
     const changedSources =
       nextState.pdf !== bytes ||
       JSON.stringify(project.annotationSources) !==
-        JSON.stringify(next.annotationSources);
+        JSON.stringify(next.annotationSources) ||
+      JSON.stringify(project.crops) !== JSON.stringify(next.crops);
     const prepared = changedSources
       ? await prepareRenderingSource(nextState.pdf, next)
       : null;
@@ -317,6 +322,32 @@ export default function App() {
       setNativeConversionOpen(false);
       setNotice(
         `${result.converted} native annotations converted. Originals remain in the .ops source PDF.`,
+      );
+    });
+  const applyCrop = (crop: CropBox | null) =>
+    void run("Applying sheet crop…", async () => {
+      if (!cropSession) return;
+      if (
+        cropSession.base.project !== project ||
+        cropSession.base.pdf !== bytes
+      )
+        throw new Error(
+          "The document changed while the crop editor was open. Close it and try again.",
+        );
+      const crops = { ...project.crops };
+      if (crop) crops[cropSession.page] = crop;
+      else delete crops[cropSession.page];
+      if (JSON.stringify(crops) !== JSON.stringify(project.crops))
+        await applySnapshot(
+          { ...capture(), project: { ...project, crops } },
+          () => {
+            past.current.push(capture());
+            future.current = [];
+          },
+        );
+      setCropSession(null);
+      setNotice(
+        "Sheet crop applied. Original content, markups and scales are retained.",
       );
     });
   const prepareInsert = (files: File[]) =>
@@ -573,13 +604,16 @@ export default function App() {
       const input = (e.target as HTMLElement).closest(
         "input,textarea,select,[contenteditable]",
       );
-      if (pendingInsert) {
+      if (pendingInsert || cropSession) {
         if (
           (e.metaKey || e.ctrlKey) &&
           ["s", "z"].includes(e.key.toLowerCase())
         )
           e.preventDefault();
-        if (e.key === "Escape" && !busy) setPendingInsert(null);
+        if (e.key === "Escape" && !busy) {
+          setPendingInsert(null);
+          setCropSession(null);
+        }
         return;
       }
       if ((e.metaKey || e.ctrlKey) && e.key === "s") {
@@ -846,6 +880,19 @@ export default function App() {
                   onClick={() => setSourcesOpen(true)}
                 >
                   Source files
+                </button>
+              )}
+              {doc && bytes && (
+                <button
+                  className="organize-button"
+                  disabled={!!busy}
+                  onClick={() => {
+                    setWorkingDraft(null);
+                    setSelected(null);
+                    setCropSession({ base: capture(), page });
+                  }}
+                >
+                  Crop current sheet
                 </button>
               )}
               <div className="page-list">
@@ -1491,6 +1538,17 @@ export default function App() {
           onChange={(order) => change({ ...project, pageOrder: order })}
           onExtract={exportDocument}
           onClose={() => setOrganizerOpen(false)}
+        />
+      )}
+      {cropSession && (
+        <CropSheet
+          bytes={cropSession.base.pdf}
+          project={cropSession.base.project}
+          page={cropSession.page}
+          sheetNumber={pageNumber(cropSession.base.project, cropSession.page)}
+          busy={!!busy}
+          onApply={applyCrop}
+          onClose={() => setCropSession(null)}
         />
       )}
       {nativeConversionOpen && (

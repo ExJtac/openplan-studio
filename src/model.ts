@@ -93,10 +93,25 @@ export const annotationSourceSchema = z.object({
   scope: z.enum(["annotation", "document"]).optional(),
 });
 export type AnnotationSource = z.infer<typeof annotationSourceSchema>;
+export const cropBoxSchema = z
+  .object({
+    x: z.number().finite(),
+    y: z.number().finite(),
+    width: z.number().positive().finite(),
+    height: z.number().positive().finite(),
+  })
+  .refine(
+    (b) => Number.isFinite(b.x + b.width) && Number.isFinite(b.y + b.height),
+    "Crop coordinates must be finite.",
+  );
+export type CropBox = z.infer<typeof cropBoxSchema>;
 const currentProjectSchema = z
   .object({
     format: z.literal("openplan-studio"),
-    version: z.literal(4),
+    version: z.literal(5),
+    crops: z
+      .record(z.string().regex(/^(0|[1-9]\d*)$/), cropBoxSchema)
+      .default({}),
     sourceDocuments: z
       .array(
         z.object({
@@ -179,12 +194,22 @@ const currentProjectSchema = z
 export const projectSchema = z.preprocess((value) => {
   if (value && typeof value === "object" && "version" in value) {
     const legacy = value as Record<string, unknown>;
+    if (legacy.version === 5) return value;
+    if (
+      legacy.crops !== undefined &&
+      (!legacy.crops ||
+        typeof legacy.crops !== "object" ||
+        Array.isArray(legacy.crops) ||
+        Object.keys(legacy.crops).length)
+    )
+      return value;
+    if (legacy.version === 4) return { ...legacy, version: 5 };
     if (
       legacy.sourceDocuments !== undefined ||
       legacy.documentDigest !== undefined
     )
       return value;
-    if (legacy.version === 3) return { ...legacy, version: 4 };
+    if (legacy.version === 3) return { ...legacy, version: 5 };
     if (legacy.pageOrder !== undefined) return value;
     if (
       legacy.version === 2 ||
@@ -193,14 +218,15 @@ export const projectSchema = z.preprocess((value) => {
           (Array.isArray(legacy.annotationSources) &&
             legacy.annotationSources.length === 0)))
     )
-      return { ...legacy, version: 4 };
+      return { ...legacy, version: 5 };
   }
   return value;
 }, currentProjectSchema);
 export type Project = z.infer<typeof projectSchema>;
 export const emptyProject = (name: string): Project => ({
   format: "openplan-studio",
-  version: 4,
+  version: 5,
+  crops: {},
   name,
   markups: [],
   annotationSources: [],
@@ -223,9 +249,11 @@ export function validateProjectPages(project: Project, pageCount: number) {
   if (
     project.markups.some((m) => m.page >= pageCount) ||
     project.annotationSources.some((s) => s.page >= pageCount) ||
-    [...Object.keys(project.scales), ...Object.keys(project.rotations)].some(
-      (k) => Number(k) >= pageCount,
-    ) ||
+    [
+      ...Object.keys(project.scales),
+      ...Object.keys(project.rotations),
+      ...Object.keys(project.crops),
+    ].some((k) => Number(k) >= pageCount) ||
     (project.sourceDocuments &&
       project.sourceDocuments.reduce((sum, s) => sum + s.pageCount, 0) !==
         pageCount)

@@ -10,6 +10,7 @@ import { organizePDFPages } from "./page-export";
 import { overlaySVG, svgPNG } from "./appearance";
 import { appendAnnotations } from "./annotation-export";
 import { removeImportedAnnotations } from "./annotation-data";
+import { applyPageCrops } from "./page-crop";
 GlobalWorkerOptions.workerSrc = worker;
 export async function openPDF(bytes: Uint8Array) {
   const task = getDocument({
@@ -144,6 +145,7 @@ export async function exportPDF(
 ) {
   const pdf = await PDFDocument.load(source);
   await removeImportedAnnotations(pdf, project.annotationSources, source);
+  applyPageCrops(pdf, project.crops);
   const activePages = orderedPages(project, pdf.getPageCount());
   const order = selection ?? activePages;
   if (order.some((i) => !activePages.includes(i)))

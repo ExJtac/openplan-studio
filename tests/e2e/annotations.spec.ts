@@ -1,3 +1,4 @@
+import { redBounds } from "../fixtures/image";
 import { test, expect, type Page } from "@playwright/test";
 import {
   PDFDocument,
@@ -32,29 +33,7 @@ function coloredPixels(bytes: Buffer) {
       count++;
   return count;
 }
-function redBounds(bytes: Buffer) {
-  const image = PNG.sync.read(bytes);
-  let x0 = image.width,
-    y0 = image.height,
-    x1 = -1,
-    y1 = -1;
-  for (let y = 0; y < image.height; y++)
-    for (let x = 0; x < image.width; x++) {
-      const i = (y * image.width + x) * 4;
-      if (
-        image.data[i] > 150 &&
-        image.data[i + 1] < 125 &&
-        image.data[i + 2] < 125
-      ) {
-        x0 = Math.min(x0, x);
-        y0 = Math.min(y0, y);
-        x1 = Math.max(x1, x);
-        y1 = Math.max(y1, y);
-      }
-    }
-  expect(x1).toBeGreaterThan(x0);
-  return [x0, y0, x1, y1];
-}
+
 test("exports every markup kind as native annotations and reopens editable without duplication", async ({
   page,
 }, info) => {

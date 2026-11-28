@@ -1,10 +1,10 @@
+import { prepareRenderingSource } from "../src/rendering-source";
 import { it, expect } from "vitest";
 import { PDFDocument, PDFDict, PDFName, PDFHexString } from "pdf-lib";
 import {
   annotationFingerprint,
   setAnnotationMetadata,
   inspectAnnotations,
-  prepareRenderingSource,
   removeImportedAnnotations,
 } from "../src/annotation-data";
 import { emptyProject, ratioScale, type Markup } from "../src/model";
@@ -145,7 +145,7 @@ it("accepts old projects without imported annotation references", async () => {
   zip.file("document.pdf", new Uint8Array([1, 2, 3]));
   const bytes = await zip.generateAsync({ type: "arraybuffer" });
   expect((await loadProject(bytes)).project.annotationSources).toEqual([]);
-  expect((await loadProject(bytes)).project.version).toBe(4);
+  expect((await loadProject(bytes)).project.version).toBe(5);
 });
 
 it("converts supported native geometry and styles while retaining unsupported objects", async () => {

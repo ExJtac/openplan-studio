@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { PDFDocument, PDFName, PDFDict, PDFString } from "pdf-lib";
+import JSZip from "jszip";
 await fs.mkdir("test-results/desktop", { recursive: true });
 const app = await electron.launch({
   args: process.env.OPENPLAN_EXECUTABLE ? [] : ["."],
@@ -163,9 +164,58 @@ try {
     await page.locator(".view-controls > div").first().innerText(),
     /Page 2 \/ 2/,
   );
+  await page.getByRole("button", { name: "Sheets", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Crop current sheet", exact: true })
+    .click();
+  await page.getByTestId("crop-surface").waitFor();
+  for (const side of ["left", "top", "right", "bottom"])
+    await page.getByLabel(`Crop ${side} margin`).fill("0.5");
+  await page.getByRole("button", { name: "Apply crop", exact: true }).click();
+  await page
+    .getByRole("dialog", { name: "Crop sheet", exact: true })
+    .waitFor({ state: "hidden" });
+  const croppedOutput = path.resolve("test-results/desktop/cropped.pdf");
+  await app.evaluate(({ dialog }, target) => {
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath: target });
+  }, croppedOutput);
+  await page.getByRole("button", { name: "Export PDF", exact: true }).click();
+  await page
+    .getByText(/^PDF exported with editable annotation objects/)
+    .waitFor();
+  const cropped = await PDFDocument.load(await fs.readFile(croppedOutput));
+  assert.deepEqual(cropped.getPage(1).getCropBox(), {
+    x: 36,
+    y: 36,
+    width: 328,
+    height: 228,
+  });
+  await app.evaluate(({ dialog }, target) => {
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath: target });
+  }, output);
+  await page.getByRole("button", { name: "Save project", exact: true }).click();
+  await page.getByText("Editable project saved", { exact: true }).waitFor();
+  const archive = await JSZip.loadAsync(await fs.readFile(output));
+  assert.deepEqual(
+    await archive.file("document.pdf").async("uint8array"),
+    new Uint8Array(await fs.readFile(navigationFile)),
+  );
+  assert.deepEqual(
+    JSON.parse(await archive.file("project.json").async("string")).crops[1],
+    { x: 36, y: 36, width: 328, height: 228 },
+  );
+  await page.getByLabel("Open PDF or project").setInputFiles(output);
+  await page.getByText("Document opened locally", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Next page", exact: true }).click();
+  await page.getByTestId("drawing-surface").waitFor();
+  assert.ok(
+    Math.abs(
+      (await page.getByTestId("sheet").boundingBox()).width - 328 * 0.9,
+    ) < 1,
+  );
   assert.deepEqual(errors, []);
   console.log(
-    "Desktop smoke passed: sandboxed PDF viewing, native project save/reopen, cancellation, editable PDF export/reopen, native sheet extraction, PDF insertion, original-file recovery and bookmark navigation.",
+    "Desktop smoke passed: sandboxed PDF viewing, native project save/reopen, cancellation, editable PDF export/reopen, native sheet extraction, PDF insertion, original-file recovery, bookmark navigation and non-destructive crop save/export/reopen.",
   );
 } finally {
   await app.close();
