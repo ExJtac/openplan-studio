@@ -45,7 +45,13 @@ import {
   includedMarkups,
   pageNumber,
   markupSchema,
-  calibrate,
+  calibrationForMarkup,
+  markupScale,
+  updatePageScale,
+  updateScaleRegion,
+  type Scale,
+  type ScaleRegion,
+  type ScaleScope,
   ratioScale,
   label,
   markupCSV,
@@ -72,6 +78,8 @@ import { combinePDFs, type CombinedDocument } from "./pdf-combine";
 import SourceLibrary from "./SourceLibrary";
 import BookmarkPanel from "./BookmarkPanel";
 import CropSheet from "./CropSheet";
+import ScaleEditor from "./ScaleEditor";
+import ScaleControls from "./ScaleControls";
 import InsertReview from "./InsertReview";
 import DocumentView from "./DocumentView";
 import PageThumbnail from "./PageThumbnail";
@@ -157,12 +165,29 @@ export default function App() {
     [depth, setDepth] = useState(1);
   const [busy, setBusy] = useState(""),
     [notice, setNotice] = useState(""),
-    [error, setError] = useState(""),
-    [userUnit, setUserUnit] = useState(1);
-  const [scaleDialog, setScaleDialog] = useState(false),
-    [calibration, setCalibration] = useState<Point[] | null>(null),
-    [scaleValue, setScaleValue] = useState("48"),
-    [unit, setUnit] = useState<Unit>("ft");
+    [error, setError] = useState("");
+  const [scaleSession, setScaleSession] = useState<{
+    base: Project;
+    page: number;
+    region?: ScaleRegion;
+    points?: Point[];
+    axis: "both" | "horizontal" | "vertical";
+    userUnit: number;
+    rotation: number;
+  } | null>(null);
+  const [calibrationTarget, setCalibrationTarget] = useState<{
+    regionId?: string;
+    axis: "both" | "horizontal" | "vertical";
+  } | null>(null);
+  const [scaleScopeValue, setScaleScopeValue] = useState("auto"),
+    [highlightRegions, setHighlightRegions] = useState(true),
+    [depthUnit, setDepthUnit] = useState<Unit>("ft");
+  const scaleScope: ScaleScope =
+    scaleScopeValue === "page"
+      ? { kind: "page" }
+      : scaleScopeValue.startsWith("region:")
+        ? { kind: "region", id: scaleScopeValue.slice(7) }
+        : { kind: "auto" };
   const [filter, setFilter] = useState(""),
     [tab, setTab] = useState<"pages" | "bookmarks" | "layers">("pages"),
     [search, setSearch] = useState(""),
@@ -237,6 +262,9 @@ export default function App() {
     setPendingInsert(null);
     setSourcesOpen(false);
     setCropSession(null);
+    setScaleSession(null);
+    setCalibrationTarget(null);
+    setScaleScopeValue("auto");
     setProject(next);
     setAnnotationCoverage({
       editable: next.markups.length,
@@ -308,6 +336,60 @@ export default function App() {
       setDoc(opened);
       if (old) await old.loadingTask.destroy();
     }
+  };
+  const openScaleEditor = (
+    options: {
+      region?: ScaleRegion;
+      bounds?: CropBox;
+      points?: Point[];
+      axis?: "both" | "horizontal" | "vertical";
+    } = {},
+  ) =>
+    void run("Preparing scale controls…", async () => {
+      if (!doc) return;
+      const pdfPage = await doc.getPage(page + 1);
+      const region =
+        options.region ??
+        (options.bounds
+          ? {
+              id: crypto.randomUUID(),
+              page,
+              name: `Region ${project.scaleRegions.filter((r) => r.page === page).length + 1}`,
+              bounds: options.bounds,
+              scale:
+                project.scales[page] ?? ratioScale(48, "ft", pdfPage.userUnit),
+            }
+          : undefined);
+      setScaleSession({
+        base: project,
+        page,
+        region,
+        points: options.points,
+        axis: options.axis ?? "both",
+        userUnit: pdfPage.userUnit,
+        rotation: (pdfPage.rotate + (project.rotations[page] ?? 0)) % 360,
+      });
+    });
+  const applyScale = (scale: Scale, name: string, recalculate: boolean) => {
+    if (!scaleSession) return;
+    if (scaleSession.base !== project)
+      throw new Error(
+        "The document changed while the scale editor was open. Close it and try again.",
+      );
+    const next = scaleSession.region
+      ? updateScaleRegion(
+          project,
+          { ...scaleSession.region, name, scale },
+          recalculate,
+        )
+      : updatePageScale(project, scaleSession.page, scale, recalculate);
+    change(next);
+    setScaleSession(null);
+    setNotice(
+      recalculate
+        ? "Scale updated and assigned measurements recalculated. Review any unresolved regions in the register."
+        : "Scale updated. Existing measurements retain their calibration.",
+    );
   };
   const convertNative = () =>
     void run("Converting native annotations…", async () => {
@@ -513,7 +595,14 @@ export default function App() {
   const createMarkup = (p: Point): Markup => ({
     id: crypto.randomUUID(),
     page,
-    kind: tool === "calibrate" ? "length" : tool === "select" ? "line" : tool,
+    kind:
+      tool === "calibrate"
+        ? "length"
+        : tool === "select"
+          ? "line"
+          : tool === "region"
+            ? "rectangle"
+            : tool,
     points: [p],
     color,
     width,
@@ -523,10 +612,14 @@ export default function App() {
     status: "Open",
     layer,
     created: new Date().toISOString(),
-    depthMeters: depth * units[project.scales[page]?.unit ?? unit],
+    depthMeters: depth * units[depthUnit],
   });
+  const withCalibration = (m: Markup): Markup =>
+    measurementKinds.has(m.kind) && m.kind !== "count" && tool !== "calibrate"
+      ? { ...m, calibration: calibrationForMarkup(project, m, scaleScope) }
+      : m;
   const commit = (m: Markup) => {
-    change({ ...project, markups: [...project.markups, m] });
+    change({ ...project, markups: [...project.markups, withCalibration(m)] });
     setSelected(m.id);
     setWorkingDraft(null);
   };
@@ -541,18 +634,21 @@ export default function App() {
         ? { ...current, points: [...current.points, p] }
         : createMarkup(p);
       if (tool === "angle" && next.points.length === 3) commit(next);
-      else setWorkingDraft(next);
+      else setWorkingDraft(withCalibration(next));
       return;
     }
-    setWorkingDraft({ ...createMarkup(p), points: [p, p] });
+    setWorkingDraft(withCalibration({ ...createMarkup(p), points: [p, p] }));
   };
   const drag = (p: Point) => {
     const current = draftRef.current;
     if (!current) return;
-    setWorkingDraft({
-      ...current,
-      points: tool === "pen" ? [...current.points, p] : [current.points[0], p],
-    });
+    setWorkingDraft(
+      withCalibration({
+        ...current,
+        points:
+          tool === "pen" ? [...current.points, p] : [current.points[0], p],
+      }),
+    );
   };
   const finish = () => {
     const current = draftRef.current;
@@ -570,9 +666,38 @@ export default function App() {
       return;
     }
     if (tool === "calibrate") {
-      setCalibration(current.points);
-      setScaleValue("");
-      setScaleDialog(true);
+      const target = calibrationTarget ?? { axis: "both" as const };
+      const region = target.regionId
+        ? project.scaleRegions.find(
+            (r) => r.id === target.regionId && r.page === page,
+          )
+        : undefined;
+      if (target.regionId && !region) {
+        reportError(
+          new Error(
+            "The calibration region was removed. Choose a scale target again.",
+          ),
+        );
+      } else
+        openScaleEditor({ region, points: current.points, axis: target.axis });
+      setWorkingDraft(null);
+      setTool("select");
+      setCalibrationTarget(null);
+      return;
+    }
+    if (tool === "region") {
+      const [a, b] = current.points;
+      const bounds = {
+        x: Math.min(a.x, b.x),
+        y: Math.min(a.y, b.y),
+        width: Math.abs(b.x - a.x),
+        height: Math.abs(b.y - a.y),
+      };
+      if (!bounds.width || !bounds.height) {
+        setNotice("Draw a region with a positive width and height.");
+        return;
+      }
+      openScaleEditor({ bounds });
       setWorkingDraft(null);
       setTool("select");
       return;
@@ -586,6 +711,8 @@ export default function App() {
   };
   const switchPage = (p: number) => {
     setPage(p);
+    setScaleScopeValue("auto");
+    setCalibrationTarget(null);
     setWorkingDraft(null);
     setSelected(null);
   };
@@ -604,7 +731,7 @@ export default function App() {
       const input = (e.target as HTMLElement).closest(
         "input,textarea,select,[contenteditable]",
       );
-      if (pendingInsert || cropSession) {
+      if (pendingInsert || cropSession || scaleSession) {
         if (
           (e.metaKey || e.ctrlKey) &&
           ["s", "z"].includes(e.key.toLowerCase())
@@ -613,6 +740,7 @@ export default function App() {
         if (e.key === "Escape" && !busy) {
           setPendingInsert(null);
           setCropSession(null);
+          setScaleSession(null);
         }
         return;
       }
@@ -1080,7 +1208,7 @@ export default function App() {
                 onDrag={drag}
                 onFinish={finish}
                 onSelect={setSelected}
-                onReady={setUserUnit}
+                showRegions={highlightRegions}
                 onError={reportError}
                 onCancel={() => setWorkingDraft(null)}
                 onEdit={(id, points) => editMarkup(id, { points })}
@@ -1295,15 +1423,29 @@ export default function App() {
             </label>
             {(tool === "volume" || selectedMarkup?.kind === "volume") && (
               <label>
-                Depth ({project.scales[page]?.unit ?? unit})
+                Depth units
+                <select
+                  aria-label="Depth units"
+                  value={depthUnit}
+                  onChange={(e) => setDepthUnit(e.target.value as Unit)}
+                >
+                  <option value="ft">Feet</option>
+                  <option value="in">Inches</option>
+                  <option value="m">Meters</option>
+                  <option value="mm">Millimeters</option>
+                </select>
+              </label>
+            )}
+            {(tool === "volume" || selectedMarkup?.kind === "volume") && (
+              <label>
+                Depth ({depthUnit})
                 <input
                   type="number"
                   min="0"
                   step="0.1"
                   value={
                     selectedMarkup
-                      ? selectedMarkup.depthMeters /
-                        units[project.scales[page]?.unit ?? unit]
+                      ? selectedMarkup.depthMeters / units[depthUnit]
                       : depth
                   }
                   onChange={(e) => {
@@ -1311,8 +1453,7 @@ export default function App() {
                     if (Number.isFinite(d) && d >= 0) {
                       setDepth(d);
                       edit({
-                        depthMeters:
-                          d * units[project.scales[page]?.unit ?? unit],
+                        depthMeters: d * units[depthUnit],
                       });
                     }
                   }}
@@ -1332,40 +1473,68 @@ export default function App() {
               </button>
             )}
           </div>
-          <div className="scale-panel">
-            <div className="section-label">
-              <Ruler size={15} />
-              PAGE SCALE
-            </div>
-            <div className="scale-value">
-              {project.scales[page]?.label ?? "Not calibrated"}
-            </div>
-            <p>
-              {project.scales[page]
-                ? `Measurements in ${project.scales[page].unit}. Verify against a known dimension.`
-                : "Set a scale before taking length, area, or volume measurements."}
-            </p>
-            <button
-              disabled={!doc}
-              onClick={() => {
-                setCalibration(null);
-                setScaleValue("48");
-                setScaleDialog(true);
-              }}
-            >
-              Set drawing scale
-            </button>
-            <button
-              className={tool === "calibrate" ? "active" : ""}
-              disabled={!doc}
-              onClick={() => {
-                pickTool("calibrate");
-                setNotice("Drag between two points of a known dimension.");
-              }}
-            >
-              Calibrate two points
-            </button>
-          </div>
+          <ScaleControls
+            project={project}
+            page={page}
+            disabled={!doc || !!busy}
+            scope={scaleScopeValue}
+            onScope={setScaleScopeValue}
+            highlight={highlightRegions}
+            onHighlight={setHighlightRegions}
+            selected={selectedMarkup}
+            onReassign={() => {
+              if (selectedMarkup)
+                edit({
+                  calibration: calibrationForMarkup(
+                    project,
+                    selectedMarkup,
+                    scaleScope,
+                  ),
+                });
+            }}
+            onUnit={(nextUnit) => {
+              if (!selectedMarkup) return;
+              const current = markupScale(
+                selectedMarkup,
+                project.scales[selectedMarkup.page],
+              );
+              if (!current) return;
+              const calibration = selectedMarkup.calibration;
+              edit({
+                calibration:
+                  calibration && calibration.kind !== "unresolved"
+                    ? { ...calibration, scale: { ...current, unit: nextUnit } }
+                    : { kind: "page", scale: { ...current, unit: nextUnit } },
+              });
+            }}
+            onAdd={() => {
+              pickTool("region");
+              setNotice(
+                "Drag a rectangle around the drawing area that uses a different scale.",
+              );
+            }}
+            onEdit={(region) => openScaleEditor({ region })}
+            onCalibrate={(region, axis) => {
+              pickTool("calibrate");
+              setCalibrationTarget({ regionId: region?.id, axis });
+              setNotice(
+                `Drag between two points of a known ${axis === "both" ? "" : axis + " "}dimension.`,
+              );
+            }}
+            onDelete={(region) => {
+              change({
+                ...project,
+                scaleRegions: project.scaleRegions.filter(
+                  (r) => r.id !== region.id,
+                ),
+              });
+              if (scaleScopeValue === `region:${region.id}`)
+                setScaleScopeValue("auto");
+              setNotice(
+                "Scale region removed. Existing measurement calibrations are retained.",
+              );
+            }}
+          />
           <div className="tool-hint">
             <span>QUICK TIP</span>
             <p>
@@ -1604,80 +1773,20 @@ export default function App() {
           }
         />
       )}
-      {scaleDialog && (
-        <div className="modal-backdrop">
-          <form
-            className="modal"
-            onSubmit={(e) => {
-              e.preventDefault();
-              try {
-                const scale = calibration
-                  ? calibrate(
-                      calibration[0],
-                      calibration.at(-1)!,
-                      Number(scaleValue),
-                      unit,
-                    )
-                  : ratioScale(Number(scaleValue), unit, userUnit);
-                change({
-                  ...project,
-                  scales: { ...project.scales, [page]: scale },
-                });
-                setScaleDialog(false);
-                setNotice(
-                  "Page scale updated; all page measurements recalculated.",
-                );
-              } catch (err) {
-                reportError(err);
-              }
-            }}
-          >
-            <div className="modal-heading">
-              <h2>
-                {calibration ? "Calibrate known distance" : "Set page scale"}
-              </h2>
-              <button
-                type="button"
-                aria-label="Close scale dialog"
-                onClick={() => setScaleDialog(false)}
-              >
-                <X size={18} />
-              </button>
-            </div>
-            <p>
-              {calibration
-                ? "Enter the real-world distance between the two points you selected."
-                : "Enter the drawing ratio. For 1/4 inch = 1 foot, use 48. For 1:100, use 100."}
-            </p>
-            <label>
-              {calibration ? "Known distance" : "Scale denominator (1 : …)"}
-              <input
-                autoFocus
-                required
-                type="number"
-                min="0.000001"
-                step="any"
-                value={scaleValue}
-                onChange={(e) => setScaleValue(e.target.value)}
-              />
-            </label>
-            <label>
-              Display units
-              <select
-                value={unit}
-                onChange={(e) => setUnit(e.target.value as Unit)}
-              >
-                <option value="ft">Feet</option>
-                <option value="in">Inches</option>
-                <option value="m">Meters</option>
-                <option value="mm">Millimeters</option>
-              </select>
-            </label>
-            <button className="primary" type="submit">
-              Apply to this page
-            </button>
-          </form>
-        </div>
+      {scaleSession && (
+        <ScaleEditor
+          scale={
+            scaleSession.region?.scale ??
+            scaleSession.base.scales[scaleSession.page]
+          }
+          regionName={scaleSession.region?.name}
+          userUnit={scaleSession.userUnit}
+          rotation={scaleSession.rotation}
+          points={scaleSession.points}
+          axis={scaleSession.axis}
+          onApply={applyScale}
+          onClose={() => setScaleSession(null)}
+        />
       )}
     </div>
   );

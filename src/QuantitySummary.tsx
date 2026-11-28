@@ -32,8 +32,9 @@ export default function QuantitySummary({
         </p>
         {summary.unscaled.length > 0 && (
           <p className="coverage-warning">
-            {summary.unscaled.length} measurement(s) excluded: page scale is
-            missing. The CSV identifies each excluded markup.
+            {summary.unscaled.length} measurement(s) excluded: calibration is
+            missing or unresolved. The CSV identifies each excluded markup and
+            its reason.
           </p>
         )}
         <div className="quantity-table">

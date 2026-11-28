@@ -22,15 +22,31 @@ import {
   type Project,
   type Markup,
   type Scale,
+  markupScale,
 } from "./model";
 const metadataKey = PDFName.of("OpenPlan");
-const metadataSchema = z.object({
+const metadataV1 = z
+  .object({
+    format: z.literal("openplan-annotation"),
+    version: z.literal(1),
+    markup: markupSchema,
+    scale: scaleSchema.omit({ metersPerPointY: true }).strict().optional(),
+    fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+  })
+  .refine(
+    (v) => v.markup.calibration === undefined,
+    "Version 1 annotations cannot contain calibration snapshots.",
+  );
+const metadataV2 = z.object({
   format: z.literal("openplan-annotation"),
-  version: z.literal(1),
-  markup: markupSchema,
-  scale: scaleSchema.optional(),
+  version: z.literal(2),
+  markup: markupSchema.refine(
+    (m) => m.calibration !== undefined,
+    "Annotation calibration snapshot is required.",
+  ),
   fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
 });
+const metadataSchema = z.union([metadataV1, metadataV2]);
 // Bind private editable data to the actual PDF fields and appearance. Reference numbers
 // are dereferenced, so ordinary object renumbering does not invalidate a document.
 export async function annotationFingerprint(
@@ -100,9 +116,14 @@ export async function setAnnotationMetadata(
     PDFHexString.fromText(
       JSON.stringify({
         format: "openplan-annotation",
-        version: 1,
-        markup,
-        scale,
+        version: 2,
+        markup: {
+          ...markup,
+          calibration: markup.calibration ?? {
+            kind: "imported",
+            scale: markupScale(markup, scale) ?? null,
+          },
+        },
         fingerprint,
       }),
     ),
@@ -171,12 +192,22 @@ export async function inspectAnnotations(
         throw new Error(
           "An externally modified annotation was preserved in the PDF; its private editable data was not reused.",
         );
+      const markup: Markup =
+        parsed.data.version === 1
+          ? {
+              ...parsed.data.markup,
+              calibration: {
+                kind: "imported",
+                scale: parsed.data.scale ?? null,
+              },
+            }
+          : parsed.data.markup;
       candidates.push({
         ...entry,
         dict: entry.dict,
         ref: entry.ref,
-        markup: parsed.data.markup,
-        scale: parsed.data.scale,
+        markup,
+        scale: markupScale(markup),
         fingerprint,
       });
     } catch (error) {
@@ -196,13 +227,6 @@ export async function inspectAnnotations(
   }
   const ids = new Set<string>();
   for (const c of candidates) {
-    if (scales.get(c.page)!.size > 1) {
-      coverage.preserved++;
-      coverage.reasons.push(
-        "A page contains conflicting annotation scales; its annotations remain in the PDF.",
-      );
-      continue;
-    }
     const id = ids.has(c.markup.id) ? crypto.randomUUID() : c.markup.id;
     ids.add(id);
     project.markups.push({ ...c.markup, id, page: c.page });
@@ -211,9 +235,14 @@ export async function inspectAnnotations(
       ref: c.ref.toString(),
       digest: c.fingerprint,
     });
-    if (c.scale) project.scales[c.page] = c.scale;
+    if (c.scale && scales.get(c.page)!.size === 1)
+      project.scales[c.page] = c.scale;
     coverage.editable++;
   }
+  if ([...scales.values()].some((values) => values.size > 1))
+    coverage.reasons.push(
+      "Different annotation calibrations were retained per markup; a shared page scale was not inferred.",
+    );
   coverage.reasons = [...new Set(coverage.reasons)];
   return { project, coverage };
 }

@@ -15,7 +15,7 @@ export default function DocumentView({
   onDrag,
   onFinish,
   onSelect,
-  onReady,
+  showRegions,
   onError,
   onEdit,
   onCancel,
@@ -32,7 +32,7 @@ export default function DocumentView({
   onDrag: (p: Point) => void;
   onFinish: () => void;
   onSelect: (id: string | null) => void;
-  onReady: (userUnit: number) => void;
+  showRegions: boolean;
   onError: (error: unknown) => void;
   onEdit: (id: string, points: Point[]) => void;
   onCancel: () => void;
@@ -84,7 +84,6 @@ export default function DocumentView({
         rotation: (p.rotate + rotation) % 360,
       });
       setView(v);
-      onReady(p.userUnit);
       const ratio = Math.min(
         window.devicePixelRatio * zoom,
         Math.sqrt(16_000_000 / (v.width * v.height)),
@@ -112,7 +111,7 @@ export default function DocumentView({
       cancelled = true;
       render?.cancel();
     };
-  }, [doc, page, rotation, zoom, onReady, onError]);
+  }, [doc, page, rotation, zoom, onError]);
   const projectPoint = (p: Point) => {
     const [x, y] = view!.convertToViewportPoint(p.x, p.y);
     return { x, y };
@@ -219,6 +218,40 @@ export default function DocumentView({
             onCancel();
           }}
         >
+          {showRegions &&
+            project.scaleRegions
+              .filter((r) => r.page === page)
+              .map((r) => {
+                const a = projectPoint({ x: r.bounds.x, y: r.bounds.y }),
+                  b = projectPoint({
+                    x: r.bounds.x + r.bounds.width,
+                    y: r.bounds.y + r.bounds.height,
+                  });
+                const x = Math.min(a.x, b.x),
+                  y = Math.min(a.y, b.y);
+                return (
+                  <g
+                    key={r.id}
+                    pointerEvents="none"
+                    data-testid="scale-region-overlay"
+                  >
+                    <rect
+                      x={x}
+                      y={y}
+                      width={Math.abs(b.x - a.x)}
+                      height={Math.abs(b.y - a.y)}
+                      fill="#3178c6"
+                      fillOpacity="0.06"
+                      stroke="#3178c6"
+                      strokeWidth="1"
+                      strokeDasharray="5 4"
+                    />
+                    <text x={x + 5} y={y + 15} fontSize="11" fill="#245b96">
+                      {r.name} · {r.scale.label}
+                    </text>
+                  </g>
+                );
+              })}
           {project.markups
             .filter(
               (m) => m.page === page && !project.hiddenLayers.includes(m.layer),

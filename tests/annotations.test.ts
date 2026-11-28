@@ -56,7 +56,9 @@ it("imports bound data while retaining source bytes and native annotations", asy
   const saved = source.slice();
   const result = await inspectAnnotations(source, "review.pdf");
   expect(result.coverage).toEqual({ editable: 1, preserved: 1, reasons: [] });
-  expect(result.project.markups).toEqual([m]);
+  expect(result.project.markups).toEqual([
+    { ...m, calibration: { kind: "imported", scale: ratioScale(48, "ft") } },
+  ]);
   const rendered = await PDFDocument.load(
     (await prepareRenderingSource(source, result.project)).bytes,
   );
@@ -145,7 +147,7 @@ it("accepts old projects without imported annotation references", async () => {
   zip.file("document.pdf", new Uint8Array([1, 2, 3]));
   const bytes = await zip.generateAsync({ type: "arraybuffer" });
   expect((await loadProject(bytes)).project.annotationSources).toEqual([]);
-  expect((await loadProject(bytes)).project.version).toBe(5);
+  expect((await loadProject(bytes)).project.version).toBe(6);
 });
 
 it("converts supported native geometry and styles while retaining unsupported objects", async () => {

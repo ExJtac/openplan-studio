@@ -591,6 +591,49 @@ label textarea {
 .scale-panel button.active {
   background: #dce9df;
 }
+.scale-panel > label,
+.scale-panel .section-label:not(:first-child) {
+  margin-top: 15px;
+}
+.scale-panel select {
+  width: 100%;
+  font-size: 11px;
+}
+.scale-axis-actions {
+  display: flex;
+  gap: 6px;
+}
+.scale-axis-actions button {
+  flex: 1;
+  min-width: 0;
+}
+.scale-region-row,
+.measurement-calibration {
+  border: 1px solid #d4dfd4;
+  padding: 10px;
+  border-radius: 5px;
+  margin-top: 12px;
+  font-size: 11px;
+}
+.scale-region-row p {
+  margin-bottom: 4px;
+}
+label.checkbox-label {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  line-height: 1.5;
+}
+label.checkbox-label input {
+  width: auto;
+  flex: 0 0 auto;
+  margin: 0;
+}
+.scale-editor {
+  max-height: calc(100vh - 40px);
+  overflow: auto;
+}
 .tool-hint {
   margin: 0 17px 17px;
   border-radius: 5px;

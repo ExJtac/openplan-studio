@@ -13,6 +13,7 @@ const app = await electron.launch({
 });
 try {
   const page = await app.firstWindow();
+  page.setDefaultTimeout(30_000);
   const errors = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.getByRole("button", { name: "Open sample drawing" }).click();
@@ -215,9 +216,66 @@ try {
       (await page.getByTestId("sheet").boundingBox()).width - 328 * 0.9,
     ) < 1,
   );
+  // Exercise region editing and fixed calibration through the native save bridge.
+  await page
+    .getByRole("button", { name: "Add scale region", exact: true })
+    .click();
+  const surface = await page.getByTestId("drawing-surface").boundingBox();
+  const draw = async (a, b, c, d) => {
+    await page.mouse.move(
+      surface.x + a * surface.width,
+      surface.y + b * surface.height,
+    );
+    await page.mouse.down();
+    await page.mouse.move(
+      surface.x + c * surface.width,
+      surface.y + d * surface.height,
+      { steps: 5 },
+    );
+    await page.mouse.up();
+  };
+  await draw(0.1, 0.1, 0.8, 0.8);
+  await page.getByLabel("Region name", { exact: true }).fill("Native detail");
+  await page
+    .getByLabel("Scale denominator (1 : …)", { exact: true })
+    .fill("720");
+  await page.getByLabel("Display units", { exact: true }).selectOption("m");
+  await page
+    .getByRole("button", { name: "Apply region scale", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Length", exact: true }).click();
+  await draw(0.2, 0.3, 0.6, 0.3);
+  await page.getByRole("button", { name: "Save project", exact: true }).click();
+  await page.getByText("Editable project saved", { exact: true }).waitFor();
+  const regionArchive = await JSZip.loadAsync(await fs.readFile(output));
+  const regionProject = JSON.parse(
+    await regionArchive.file("project.json").async("string"),
+  );
+  assert.equal(regionProject.scaleRegions.length, 1);
+  assert.equal(regionProject.scaleRegions[0].page, 1);
+  assert.equal(regionProject.markups[0].calibration.kind, "region");
+  assert.equal(regionProject.markups[0].calibration.scale.unit, "m");
+  assert.ok(
+    Math.abs(
+      regionProject.markups[0].calibration.scale.metersPerPoint - 0.254,
+    ) < 1e-10,
+  );
+  await page.getByLabel("Open PDF or project").setInputFiles(output);
+  await page.getByText("Document opened locally", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Next page", exact: true }).click();
+  await page
+    .locator('[data-testid="drawing-surface"][data-source-page="2"]')
+    .waitFor();
+  await page
+    .getByRole("button", {
+      name: "Edit scale region Native detail",
+      exact: true,
+    })
+    .waitFor();
+  assert.match(await page.locator("tbody tr").innerText(), /33\.3[0-9] m/);
   assert.deepEqual(errors, []);
   console.log(
-    "Desktop smoke passed: sandboxed PDF viewing, native project save/reopen, cancellation, editable PDF export/reopen, native sheet extraction, PDF insertion, original-file recovery, bookmark navigation and non-destructive crop save/export/reopen.",
+    "Desktop smoke passed: sandboxed PDF viewing, native project save/reopen, cancellation, editable PDF export/reopen, native sheet extraction, PDF insertion, original-file recovery, bookmark navigation and non-destructive crop save/export/reopen, and fixed scale-region measurements.",
   );
 } finally {
   await app.close();

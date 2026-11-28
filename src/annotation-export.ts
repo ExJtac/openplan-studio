@@ -12,6 +12,7 @@ import {
   appearanceStyle,
   measurementKinds,
   units,
+  markupScale,
   type Markup,
   type Scale,
 } from "./model";
@@ -44,7 +45,7 @@ export async function appendAnnotations(
   marks: Markup[],
   view: PageViewport,
   userUnit: number,
-  scale?: Scale,
+  pageScale?: Scale,
 ) {
   const context = pdf.context;
   const font = marks.some((m) => m.kind === "text")
@@ -52,6 +53,7 @@ export async function appendAnnotations(
     : null;
   if (font) await font.embed();
   for (const m of marks) {
+    const scale = markupScale(m, pageScale);
     const bounds = appearanceBounds(m, view, scale);
     const image = await pdf.embedPng(
       await svgPNG(
@@ -193,8 +195,25 @@ export async function appendAnnotations(
         context.obj({
           Type: "Measure",
           Subtype: "RL",
-          R: PDFHexString.fromText(`1 PDF unit = ${factor} ${scale.unit}`),
+          R: PDFHexString.fromText(
+            scale.metersPerPointY !== undefined &&
+              scale.metersPerPointY !== scale.metersPerPoint
+              ? `X: 1 PDF unit = ${factor} ${scale.unit}; Y: 1 PDF unit = ${scale.metersPerPointY / units[scale.unit]} ${scale.unit}`
+              : `1 PDF unit = ${factor} ${scale.unit}`,
+          ),
           X: [numberFormat(scale.unit, factor)],
+          ...(scale.metersPerPointY !== undefined &&
+          scale.metersPerPointY !== scale.metersPerPoint
+            ? {
+                Y: [
+                  numberFormat(
+                    scale.unit,
+                    scale.metersPerPointY / units[scale.unit],
+                  ),
+                ],
+                CYX: 1,
+              }
+            : {}),
           // ISO 32000-1 Table 262: D starts in X's units, A in X's units
           // squared. The coordinate scale is already applied by X.
           D: [numberFormat(scale.unit, 1)],

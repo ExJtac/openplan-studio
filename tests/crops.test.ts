@@ -94,8 +94,20 @@ test("version migration retains combined-source manifests and rejects unsupporte
       0,
     )
   ).snapshot;
-  const old = { ...combined.project, version: 4, crops: undefined };
-  expect(projectSchema.parse(old)).toEqual({ ...combined.project, crops: {} });
+  const legacyMarkups = combined.project.markups.map(
+    ({ calibration: _, ...m }) => m,
+  );
+  const old = {
+    ...combined.project,
+    markups: legacyMarkups,
+    version: 4,
+    crops: undefined,
+  };
+  expect(projectSchema.parse(old)).toEqual({
+    ...combined.project,
+    markups: legacyMarkups,
+    crops: {},
+  });
   expect(
     projectSchema.safeParse({
       ...old,

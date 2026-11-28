@@ -24,15 +24,32 @@ export const kinds = [
   "path",
 ] as const;
 export type Kind = (typeof kinds)[number];
-export type Tool = Kind | "select" | "calibrate";
+export type Tool = Kind | "select" | "calibrate" | "region";
 export const units = { ft: 0.3048, in: 0.0254, m: 1, mm: 0.001 };
 export type Unit = keyof typeof units;
 export const scaleSchema = z.object({
   metersPerPoint: z.number().positive().finite(),
+  metersPerPointY: z.number().positive().finite().optional(),
   unit: z.enum(["ft", "in", "m", "mm"]),
   label: z.string(),
 });
 export type Scale = z.infer<typeof scaleSchema>;
+export const calibrationSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("page"), scale: scaleSchema.nullable() }),
+  z.object({ kind: z.literal("imported"), scale: scaleSchema.nullable() }),
+  z.object({
+    kind: z.literal("region"),
+    id: z.string().min(1),
+    name: z.string(),
+    scale: scaleSchema,
+  }),
+  z.object({
+    kind: z.literal("unresolved"),
+    reason: z.enum(["overlap", "crossing", "missing"]),
+    regionIds: z.array(z.string()),
+  }),
+]);
+export type Calibration = z.infer<typeof calibrationSchema>;
 export const markupSchema = z
   .object({
     id: z.string().min(1),
@@ -61,6 +78,7 @@ export const markupSchema = z
     layer: z.string(),
     created: z.string(),
     depthMeters: z.number().nonnegative().finite(),
+    calibration: calibrationSchema.optional(),
   })
   .superRefine((m, ctx) => {
     const min = ["area", "perimeter", "angle", "volume", "polygon"].includes(
@@ -105,10 +123,19 @@ export const cropBoxSchema = z
     "Crop coordinates must be finite.",
   );
 export type CropBox = z.infer<typeof cropBoxSchema>;
+export const scaleRegionSchema = z.object({
+  id: z.string().min(1),
+  page: z.number().int().nonnegative(),
+  name: z.string().min(1),
+  bounds: cropBoxSchema,
+  scale: scaleSchema,
+});
+export type ScaleRegion = z.infer<typeof scaleRegionSchema>;
 const currentProjectSchema = z
   .object({
     format: z.literal("openplan-studio"),
-    version: z.literal(5),
+    version: z.literal(6),
+    scaleRegions: z.array(scaleRegionSchema).default([]),
     crops: z
       .record(z.string().regex(/^(0|[1-9]\d*)$/), cropBoxSchema)
       .default({}),
@@ -140,6 +167,15 @@ const currentProjectSchema = z
     ),
   })
   .superRefine((project, ctx) => {
+    if (
+      new Set(project.scaleRegions.map((r) => r.id)).size !==
+      project.scaleRegions.length
+    )
+      ctx.addIssue({
+        code: "custom",
+        path: ["scaleRegions"],
+        message: "Scale region IDs must be unique.",
+      });
     if (!!project.sourceDocuments !== !!project.documentDigest)
       ctx.addIssue({
         code: "custom",
@@ -194,7 +230,29 @@ const currentProjectSchema = z
 export const projectSchema = z.preprocess((value) => {
   if (value && typeof value === "object" && "version" in value) {
     const legacy = value as Record<string, unknown>;
-    if (legacy.version === 5) return value;
+    if (legacy.version === 6) return value;
+    if (
+      legacy.scaleRegions !== undefined &&
+      (!Array.isArray(legacy.scaleRegions) || legacy.scaleRegions.length)
+    )
+      return value;
+    if (
+      legacy.markups &&
+      Array.isArray(legacy.markups) &&
+      legacy.markups.some(
+        (m) => m && typeof m === "object" && "calibration" in m,
+      )
+    )
+      return value;
+    if (
+      legacy.scales &&
+      typeof legacy.scales === "object" &&
+      Object.values(legacy.scales).some(
+        (s) => s && typeof s === "object" && "metersPerPointY" in s,
+      )
+    )
+      return value;
+    if (legacy.version === 5) return { ...legacy, version: 6 };
     if (
       legacy.crops !== undefined &&
       (!legacy.crops ||
@@ -203,13 +261,13 @@ export const projectSchema = z.preprocess((value) => {
         Object.keys(legacy.crops).length)
     )
       return value;
-    if (legacy.version === 4) return { ...legacy, version: 5 };
+    if (legacy.version === 4) return { ...legacy, version: 6 };
     if (
       legacy.sourceDocuments !== undefined ||
       legacy.documentDigest !== undefined
     )
       return value;
-    if (legacy.version === 3) return { ...legacy, version: 5 };
+    if (legacy.version === 3) return { ...legacy, version: 6 };
     if (legacy.pageOrder !== undefined) return value;
     if (
       legacy.version === 2 ||
@@ -218,14 +276,15 @@ export const projectSchema = z.preprocess((value) => {
           (Array.isArray(legacy.annotationSources) &&
             legacy.annotationSources.length === 0)))
     )
-      return { ...legacy, version: 5 };
+      return { ...legacy, version: 6 };
   }
   return value;
 }, currentProjectSchema);
 export type Project = z.infer<typeof projectSchema>;
 export const emptyProject = (name: string): Project => ({
   format: "openplan-studio",
-  version: 5,
+  version: 6,
+  scaleRegions: [],
   crops: {},
   name,
   markups: [],
@@ -248,6 +307,7 @@ export function validateProjectPages(project: Project, pageCount: number) {
   orderedPages(project, pageCount);
   if (
     project.markups.some((m) => m.page >= pageCount) ||
+    project.scaleRegions.some((r) => r.page >= pageCount) ||
     project.annotationSources.some((s) => s.page >= pageCount) ||
     [
       ...Object.keys(project.scales),
@@ -333,19 +393,28 @@ export function measurement(
   scale?: Scale,
 ): { value: number; unit: string } | null {
   if (m.kind === "count") return { value: 1, unit: "count" };
-  if (m.kind === "angle") return { value: angle(m.points), unit: "°" };
+  if (m.calibration?.kind === "unresolved") return null;
+  scale = markupScale(m, scale);
+  const origin = m.points[0];
+  const scaledPoints = scale
+    ? m.points.map((p) => ({
+        x: (p.x - origin.x) * scale.metersPerPoint,
+        y: (p.y - origin.y) * (scale.metersPerPointY ?? scale.metersPerPoint),
+      }))
+    : m.points;
+  if (m.kind === "angle") return { value: angle(scaledPoints), unit: "°" };
   if (!measurementKinds.has(m.kind) || !scale) return null;
-  const factor = scale.metersPerPoint / units[scale.unit];
+  const factor = 1 / units[scale.unit];
   if (m.kind === "area" || m.kind === "volume")
     return {
       value:
-        area(m.points) *
+        area(scaledPoints) *
         factor ** 2 *
         (m.kind === "volume" ? m.depthMeters / units[scale.unit] : 1),
       unit: scale.unit + (m.kind === "volume" ? "³" : "²"),
     };
   return {
-    value: pathLength(m.points, m.kind === "perimeter") * factor,
+    value: pathLength(scaledPoints, m.kind === "perimeter") * factor,
     unit: scale.unit,
   };
 }
@@ -354,7 +423,9 @@ export function label(m: Markup, scale?: Scale) {
   return result
     ? `${result.value.toLocaleString("en-US", { maximumFractionDigits: 2 })} ${result.unit}`
     : measurementKinds.has(m.kind)
-      ? "Set page scale"
+      ? m.calibration?.kind === "unresolved"
+        ? "Choose measurement scale"
+        : "Set page scale"
       : m.text;
 }
 export function calibrate(a: Point, b: Point, real: number, unit: Unit): Scale {
@@ -378,6 +449,241 @@ export function ratioScale(ratio: number, unit: Unit, userUnit = 1): Scale {
     label: `1:${ratio}`,
   };
 }
+// Omitted calibration retains the legacy page-linked behavior. New measurements
+// capture an explicit snapshot; scale-setting workflows freeze legacy links
+// before changing defaults unless recalculation was requested.
+export function markupScale(
+  markup: Markup,
+  pageScale?: Scale,
+): Scale | undefined {
+  return markup.calibration
+    ? markup.calibration.kind === "unresolved"
+      ? undefined
+      : (markup.calibration.scale ?? undefined)
+    : pageScale;
+}
+export function freezeCalibration(markup: Markup, project: Project): Markup {
+  return !measurementKinds.has(markup.kind) || markup.calibration
+    ? markup
+    : {
+        ...markup,
+        calibration: {
+          kind: "page",
+          scale: project.scales[markup.page] ?? null,
+        },
+      };
+}
+export type ScaleScope =
+  { kind: "auto" } | { kind: "page" } | { kind: "region"; id: string };
+const pointInRegion = (p: Point, b: CropBox) =>
+  p.x >= b.x && p.x <= b.x + b.width && p.y >= b.y && p.y <= b.y + b.height;
+function segmentTouchesRegion(a: Point, b: Point, box: CropBox) {
+  let lo = 0,
+    hi = 1;
+  for (const [origin, delta, min, max] of [
+    [a.x, b.x - a.x, box.x, box.x + box.width],
+    [a.y, b.y - a.y, box.y, box.y + box.height],
+  ]) {
+    if (delta === 0) {
+      if (origin < min || origin > max) return false;
+      continue;
+    }
+    const t1 = (min - origin) / delta,
+      t2 = (max - origin) / delta;
+    lo = Math.max(lo, Math.min(t1, t2));
+    hi = Math.min(hi, Math.max(t1, t2));
+    if (lo > hi) return false;
+  }
+  return true;
+}
+function polygonContains(points: Point[], p: Point) {
+  let inside = false;
+  for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
+    const a = points[i],
+      b = points[j];
+    if (
+      a.y > p.y !== b.y > p.y &&
+      p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x
+    )
+      inside = !inside;
+  }
+  return inside;
+}
+export function calibrationForMarkup(
+  project: Project,
+  markup: Markup,
+  scope: ScaleScope = { kind: "auto" },
+): Calibration {
+  if (scope.kind === "page")
+    return { kind: "page", scale: project.scales[markup.page] ?? null };
+  const regions = project.scaleRegions.filter((r) => r.page === markup.page);
+  const snapshot = (r: ScaleRegion): Calibration => ({
+    kind: "region",
+    id: r.id,
+    name: r.name,
+    scale: r.scale,
+  });
+  if (scope.kind === "region") {
+    const region = regions.find((r) => r.id === scope.id);
+    return region
+      ? snapshot(region)
+      : { kind: "unresolved", reason: "missing", regionIds: [scope.id] };
+  }
+  const closed = ["area", "volume", "perimeter", "polygon"].includes(
+    markup.kind,
+  );
+  const touching = regions.filter((r) => {
+    if (markup.points.some((p) => pointInRegion(p, r.bounds))) return true;
+    for (let i = 1; i < markup.points.length; i++)
+      if (
+        segmentTouchesRegion(markup.points[i - 1], markup.points[i], r.bounds)
+      )
+        return true;
+    return (
+      closed &&
+      markup.points.length > 2 &&
+      (segmentTouchesRegion(
+        markup.points.at(-1)!,
+        markup.points[0],
+        r.bounds,
+      ) ||
+        polygonContains(markup.points, { x: r.bounds.x, y: r.bounds.y }))
+    );
+  });
+  if (!touching.length)
+    return { kind: "page", scale: project.scales[markup.page] ?? null };
+  if (touching.length > 1)
+    return {
+      kind: "unresolved",
+      reason: "overlap",
+      regionIds: touching.map((r) => r.id),
+    };
+  const region = touching[0];
+  return markup.points.every((p) => pointInRegion(p, region.bounds))
+    ? snapshot(region)
+    : { kind: "unresolved", reason: "crossing", regionIds: [region.id] };
+}
+export function axisRatioScale(
+  horizontal: number,
+  vertical: number,
+  unit: Unit,
+  userUnit: number,
+  rotation: number,
+): Scale {
+  const h = ratioScale(horizontal, unit, userUnit),
+    v = ratioScale(vertical, unit, userUnit);
+  const swapped = Math.abs(rotation % 180) === 90;
+  return {
+    metersPerPoint: swapped ? v.metersPerPoint : h.metersPerPoint,
+    metersPerPointY: swapped ? h.metersPerPoint : v.metersPerPoint,
+    unit,
+    label: "Separate X/Y scales",
+  };
+}
+export function calibrateAxis(
+  base: Scale,
+  a: Point,
+  b: Point,
+  real: number,
+  unit: Unit,
+  axis: "horizontal" | "vertical",
+  rotation: number,
+): Scale {
+  const pdfX = (axis === "horizontal") !== (Math.abs(rotation % 180) === 90);
+  const length = Math.abs(pdfX ? b.x - a.x : b.y - a.y);
+  if (!Number.isFinite(real) || real <= 0 || length < 1e-6)
+    throw new Error(
+      "Select points separated along the chosen axis and enter a positive distance.",
+    );
+  const value = (real * units[unit]) / length;
+  return {
+    ...base,
+    metersPerPointY: base.metersPerPointY ?? base.metersPerPoint,
+    ...(pdfX ? { metersPerPoint: value } : { metersPerPointY: value }),
+    unit,
+    label: "Calibrated X/Y scales",
+  };
+}
+export function updatePageScale(
+  project: Project,
+  page: number,
+  scale: Scale,
+  recalculate: boolean,
+): Project {
+  return {
+    ...project,
+    scales: { ...project.scales, [page]: scale },
+    markups: project.markups.map((m) => {
+      if (
+        m.page !== page ||
+        !measurementKinds.has(m.kind) ||
+        m.kind === "count"
+      )
+        return m;
+      const frozen = freezeCalibration(m, project);
+      return recalculate && (!m.calibration || m.calibration.kind === "page")
+        ? { ...frozen, calibration: { kind: "page", scale } }
+        : frozen;
+    }),
+  };
+}
+export function updateScaleRegion(
+  project: Project,
+  region: ScaleRegion,
+  recalculate: boolean,
+): Project {
+  const next = {
+    ...project,
+    scaleRegions: [
+      ...project.scaleRegions.filter((r) => r.id !== region.id),
+      region,
+    ],
+  };
+  return {
+    ...next,
+    markups: project.markups.map((m) => {
+      if (
+        m.page !== region.page ||
+        !measurementKinds.has(m.kind) ||
+        m.kind === "count"
+      )
+        return m;
+      const frozen = freezeCalibration(m, project);
+      if (!recalculate) return frozen;
+      if (m.calibration?.kind === "region" && m.calibration.id === region.id)
+        return {
+          ...frozen,
+          calibration: {
+            kind: "region",
+            id: region.id,
+            name: region.name,
+            scale: region.scale,
+          },
+        };
+      const calibration = calibrationForMarkup(next, m);
+      return (calibration.kind === "region" && calibration.id === region.id) ||
+        (calibration.kind === "unresolved" &&
+          calibration.regionIds.includes(region.id))
+        ? { ...frozen, calibration }
+        : frozen;
+    }),
+  };
+}
+export function calibrationDescription(
+  markup: Markup,
+  pageScale?: Scale,
+): string {
+  const c = markup.calibration;
+  if (c?.kind === "unresolved")
+    return c.reason === "missing"
+      ? "The selected scale region is unavailable"
+      : c.reason === "crossing"
+        ? "Measurement crosses a scale-region boundary"
+        : "Measurement touches multiple scale regions";
+  const scale = markupScale(markup, pageScale);
+  if (!scale) return "Missing page scale";
+  return `${c?.kind === "region" ? c.name : c?.kind === "imported" ? "Imported calibration" : "Page scale"} · ${scale.label} · ${scale.unit}${c ? " (fixed)" : " (linked)"}`;
+}
 export function csvRows(rows: unknown[][]): string {
   const quote = (s: unknown) => {
     let v = String(s);
@@ -399,6 +705,7 @@ export function markupCSV(project: Project): string {
       "Layer",
       "Created",
       "Subject",
+      "Calibration",
     ],
     ...includedMarkups(project).map((m) => {
       const v = measurement(m, project.scales[m.page]);
@@ -413,6 +720,9 @@ export function markupCSV(project: Project): string {
         m.layer,
         m.created,
         m.subject ?? "",
+        measurementKinds.has(m.kind) && m.kind !== "count"
+          ? calibrationDescription(m, project.scales[m.page])
+          : "",
       ];
     }),
   ];
@@ -475,7 +785,15 @@ export function quantityCSV(project: Project, markups = project.markups) {
     ]),
     ...summary.unscaled.map((id) => {
       const m = markups.find((m) => m.id === id)!;
-      return [m.kind, m.layer, "", "", 1, id, "Missing page scale"];
+      return [
+        m.kind,
+        m.layer,
+        "",
+        "",
+        1,
+        id,
+        calibrationDescription(m, project.scales[m.page]),
+      ];
     }),
   ]);
 }
