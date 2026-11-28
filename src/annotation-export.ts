@@ -195,8 +195,10 @@ export async function appendAnnotations(
           Subtype: "RL",
           R: PDFHexString.fromText(`1 PDF unit = ${factor} ${scale.unit}`),
           X: [numberFormat(scale.unit, factor)],
-          D: [numberFormat(scale.unit, factor)],
-          A: [numberFormat(scale.unit + "²", factor * factor)],
+          // ISO 32000-1 Table 262: D starts in X's units, A in X's units
+          // squared. The coordinate scale is already applied by X.
+          D: [numberFormat(scale.unit, 1)],
+          A: [numberFormat(scale.unit + "²", 1)],
         }),
       );
     }

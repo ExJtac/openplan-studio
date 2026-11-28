@@ -129,6 +129,57 @@ test("exports every markup kind as native annotations and reopens editable witho
       .lookup(PDFName.of("N"), PDFStream);
     expect(ap.getContentsSize()).toBeGreaterThan(0);
     expect(dict.lookup(PDFName.of("Rect"), PDFArray).size()).toBe(4);
+    if (["length", "polyline", "perimeter", "area"].includes(kinds[i])) {
+      // Evaluate the public PDF dictionary using ISO 32000-1 Table 262:
+      // convert coordinate differences through X, then format distance/area
+      // in X's units (or their square). Do not read private OpenPlan metadata.
+      const measure = dict.lookup(PDFName.of("Measure"), PDFDict);
+      const factor = (key: string) =>
+        measure
+          .lookup(PDFName.of(key), PDFArray)
+          .lookup(0, PDFDict)
+          .lookup(PDFName.of("C"), PDFNumber)
+          .asNumber();
+      const raw = dict.lookup(
+        PDFName.of(kinds[i] === "length" ? "L" : "Vertices"),
+        PDFArray,
+      );
+      const points = Array.from({ length: raw.size() / 2 }, (_, j) => ({
+        x: raw.lookup(j * 2, PDFNumber).asNumber() * factor("X"),
+        y: raw.lookup(j * 2 + 1, PDFNumber).asNumber() * factor("X"),
+      }));
+      let value = 0;
+      if (kinds[i] === "area") {
+        value =
+          (Math.abs(
+            points.reduce((sum, p, j) => {
+              const q = points[(j + 1) % points.length];
+              return sum + p.x * q.y - q.x * p.y;
+            }, 0),
+          ) /
+            2) *
+          factor("A");
+      } else {
+        for (let j = 1; j < points.length; j++)
+          value += Math.hypot(
+            points[j].x - points[j - 1].x,
+            points[j].y - points[j - 1].y,
+          );
+        if (kinds[i] === "perimeter")
+          value += Math.hypot(
+            points[0].x - points.at(-1)!.x,
+            points[0].y - points.at(-1)!.y,
+          );
+        value *= factor("D");
+      }
+      const expectedValues: Record<string, number> = {
+        length: Math.hypot(90, 45) / 18,
+        polyline: 7.5,
+        perimeter: 15,
+        area: 12.5,
+      };
+      expect(value).toBeCloseTo(expectedValues[kinds[i]], 8);
+    }
   }
   // Remove only the private extension to force the real PDF renderer to display native AP streams.
   for (let i = 1; i < annots.size(); i++)
