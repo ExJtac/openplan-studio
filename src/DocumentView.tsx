@@ -58,11 +58,23 @@ export default function DocumentView({
     if (edit.current && edit.current.markup.id !== selected) resetEdit();
   }, [selected]);
   const [view, setView] = useState<PageViewport | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [completed, setCompleted] = useState<{
+    doc: PDFDocumentProxy;
+    page: number;
+    rotation: number;
+    zoom: number;
+    success: boolean;
+  } | null>(null);
+  const currentRender =
+    completed?.doc === doc &&
+    completed.page === page &&
+    completed.rotation === rotation &&
+    completed.zoom === zoom;
+  const loading = !currentRender;
   useEffect(() => {
     let cancelled = false;
     let render: RenderTask | undefined;
-    setLoading(true);
+    setCompleted(null);
     setView(null);
     void (async () => {
       const p = await doc.getPage(page + 1);
@@ -88,10 +100,11 @@ export default function DocumentView({
         }),
       });
       await render.promise;
-      if (!cancelled) setLoading(false);
+      if (!cancelled)
+        setCompleted({ doc, page, rotation, zoom, success: true });
     })().catch((e) => {
       if (!cancelled) {
-        setLoading(false);
+        setCompleted({ doc, page, rotation, zoom, success: false });
         onError(e);
       }
     });
@@ -155,10 +168,11 @@ export default function DocumentView({
     >
       <canvas ref={canvas} />
       {loading && <div className="rendering">Rendering page…</div>}
-      {view && !loading && (
+      {view && currentRender && completed.success && (
         <svg
           ref={surface}
           data-testid="drawing-surface"
+          data-source-page={page + 1}
           className={
             "drawing-surface " + (tool === "select" ? "" : "crosshair")
           }

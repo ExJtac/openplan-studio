@@ -207,7 +207,9 @@ try {
   await page.getByLabel("Open PDF or project").setInputFiles(output);
   await page.getByText("Document opened locally", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Next page", exact: true }).click();
-  await page.getByTestId("drawing-surface").waitFor();
+  await page
+    .locator('[data-testid="drawing-surface"][data-source-page="2"]')
+    .waitFor();
   assert.ok(
     Math.abs(
       (await page.getByTestId("sheet").boundingBox()).width - 328 * 0.9,
