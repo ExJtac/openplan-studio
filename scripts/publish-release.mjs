@@ -160,27 +160,29 @@ if (release) {
   ]
     .filter(Boolean)
     .join("\n\n");
-  const notesFile = path.join(root, "notes.md");
-  await fs.writeFile(notesFile, notes);
-  gh(
-    "release",
-    "create",
-    tag,
-    "--repo",
-    repo,
-    "--target",
-    sha,
-    "--title",
-    `OpenPlan Studio ${pkg.version}`,
-    "--notes-file",
-    notesFile,
-    "--prerelease",
-    "--draft",
+  // The create response owns the new resource identity. A collection read
+  // immediately after creation can still omit the draft on GitHub.
+  release = api(
+    `${endpoint}/releases`,
+    "--method",
+    "POST",
+    "-f",
+    `tag_name=${tag}`,
+    "-f",
+    `target_commitish=${sha}`,
+    "-f",
+    `name=OpenPlan Studio ${pkg.version}`,
+    "-f",
+    `body=${notes}`,
+    "-F",
+    "prerelease=true",
+    "-F",
+    "draft=true",
   );
-  release = api(`${endpoint}/releases?per_page=100`).find(
-    (r) => r.tag_name === tag,
+  assert.ok(
+    release.id && release.draft,
+    "GitHub did not return a draft release.",
   );
-  assert.ok(release, "Created draft could not be found.");
 }
 const existing = api(`${endpoint}/releases/${release.id}/assets?per_page=100`);
 assert.ok(
