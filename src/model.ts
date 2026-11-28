@@ -96,7 +96,23 @@ export type AnnotationSource = z.infer<typeof annotationSourceSchema>;
 const currentProjectSchema = z
   .object({
     format: z.literal("openplan-studio"),
-    version: z.literal(3),
+    version: z.literal(4),
+    sourceDocuments: z
+      .array(
+        z.object({
+          id: z.string().regex(/^[a-zA-Z0-9_-]+$/),
+          name: z.string().min(1),
+          digest: z.string().regex(/^[a-f0-9]{64}$/),
+          pageStart: z.number().int().nonnegative(),
+          pageCount: z.number().int().positive(),
+        }),
+      )
+      .min(1)
+      .optional(),
+    documentDigest: z
+      .string()
+      .regex(/^[a-f0-9]{64}$/)
+      .optional(),
     pageOrder: z.array(z.number().int().nonnegative()).min(1).optional(),
     name: z.string(),
     markups: z.array(markupSchema),
@@ -109,6 +125,26 @@ const currentProjectSchema = z
     ),
   })
   .superRefine((project, ctx) => {
+    if (!!project.sourceDocuments !== !!project.documentDigest)
+      ctx.addIssue({
+        code: "custom",
+        message:
+          "Source documents and working PDF digest must be recorded together.",
+      });
+    let nextPage = 0;
+    const sourceIds = new Set<string>();
+    for (const source of project.sourceDocuments ?? []) {
+      if (sourceIds.has(source.id) || source.pageStart !== nextPage)
+        ctx.addIssue({
+          code: "custom",
+          path: ["sourceDocuments"],
+          message:
+            "Source documents must have unique IDs and contiguous page ranges.",
+        });
+      sourceIds.add(source.id);
+      nextPage += source.pageCount;
+    }
+
     if (
       project.pageOrder &&
       new Set(project.pageOrder).size !== project.pageOrder.length
@@ -143,6 +179,12 @@ const currentProjectSchema = z
 export const projectSchema = z.preprocess((value) => {
   if (value && typeof value === "object" && "version" in value) {
     const legacy = value as Record<string, unknown>;
+    if (
+      legacy.sourceDocuments !== undefined ||
+      legacy.documentDigest !== undefined
+    )
+      return value;
+    if (legacy.version === 3) return { ...legacy, version: 4 };
     if (legacy.pageOrder !== undefined) return value;
     if (
       legacy.version === 2 ||
@@ -151,14 +193,14 @@ export const projectSchema = z.preprocess((value) => {
           (Array.isArray(legacy.annotationSources) &&
             legacy.annotationSources.length === 0)))
     )
-      return { ...legacy, version: 3 };
+      return { ...legacy, version: 4 };
   }
   return value;
 }, currentProjectSchema);
 export type Project = z.infer<typeof projectSchema>;
 export const emptyProject = (name: string): Project => ({
   format: "openplan-studio",
-  version: 3,
+  version: 4,
   name,
   markups: [],
   annotationSources: [],
@@ -175,6 +217,28 @@ export function orderedPages(project: Project, pageCount: number): number[] {
       "Project sheet order references a page outside its source PDF.",
     );
   return order;
+}
+export function validateProjectPages(project: Project, pageCount: number) {
+  orderedPages(project, pageCount);
+  if (
+    project.markups.some((m) => m.page >= pageCount) ||
+    project.annotationSources.some((s) => s.page >= pageCount) ||
+    [...Object.keys(project.scales), ...Object.keys(project.rotations)].some(
+      (k) => Number(k) >= pageCount,
+    ) ||
+    (project.sourceDocuments &&
+      project.sourceDocuments.reduce((sum, s) => sum + s.pageCount, 0) !==
+        pageCount)
+  )
+    throw new Error("Project references do not match its working PDF pages.");
+}
+export function sourcePageDescription(project: Project, page: number) {
+  const source = project.sourceDocuments?.find(
+    (s) => page >= s.pageStart && page < s.pageStart + s.pageCount,
+  );
+  return source
+    ? `${source.name} · page ${page - source.pageStart + 1}`
+    : `Source page ${page + 1}`;
 }
 export function includesPage(project: Project, sourcePage: number) {
   return !project.pageOrder || project.pageOrder.includes(sourcePage);

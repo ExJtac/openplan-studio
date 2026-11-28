@@ -1,3 +1,4 @@
+import { sourceFingerprint } from "./digest";
 import {
   PDFDocument,
   PDFDict,
@@ -30,12 +31,6 @@ const metadataSchema = z.object({
   scale: scaleSchema.optional(),
   fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
 });
-export async function sourceFingerprint(bytes: Uint8Array) {
-  const hash = await crypto.subtle.digest("SHA-256", new Uint8Array(bytes));
-  return [...new Uint8Array(hash)]
-    .map((b) => b.toString(16).padStart(2, "0"))
-    .join("");
-}
 // Bind private editable data to the actual PDF fields and appearance. Reference numbers
 // are dereferenced, so ordinary object renumbering does not invalidate a document.
 export async function annotationFingerprint(
@@ -222,7 +217,7 @@ export async function inspectAnnotations(
   coverage.reasons = [...new Set(coverage.reasons)];
   return { project, coverage };
 }
-export async function removeImportedAnnotations(
+async function verifyAnnotationSources(
   pdf: PDFDocument,
   sources: AnnotationSource[],
   source?: Uint8Array,
@@ -260,6 +255,21 @@ export async function removeImportedAnnotations(
       );
     verified.push({ annotations, index });
   }
+  return verified;
+}
+export async function validateImportedAnnotations(
+  pdf: PDFDocument,
+  sources: AnnotationSource[],
+  source: Uint8Array,
+) {
+  await verifyAnnotationSources(pdf, sources, source);
+}
+export async function removeImportedAnnotations(
+  pdf: PDFDocument,
+  sources: AnnotationSource[],
+  source?: Uint8Array,
+) {
+  const verified = await verifyAnnotationSources(pdf, sources, source);
   for (const { annotations, index } of verified.sort(
     (a, b) => b.index - a.index,
   ))

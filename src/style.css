@@ -965,7 +965,7 @@ td:first-child {
 
 .organize-button {
   margin: 0 14px 12px;
-  border: 1px solid var(--border);
+  border: 1px solid #dce4df;
   justify-content: center;
   padding: 7px;
 }
@@ -1013,12 +1013,71 @@ td:first-child {
   padding: 12px 0;
 }
 
-.sheet-organizer .modal-actions {
+.modal-actions {
   display: flex;
   justify-content: flex-end;
   gap: 12px;
 }
-.sheet-organizer .modal-actions button {
+.modal-actions button {
   padding: 10px 16px;
   border-radius: 5px;
+}
+
+.insert-review,
+.source-library {
+  width: min(680px, 95vw);
+  max-height: 90vh;
+  overflow: auto;
+}
+.import-notes {
+  padding: 14px;
+  background: #fff5e6;
+  color: #76551d;
+  font-size: 12px;
+  line-height: 1.6;
+  border-radius: 6px;
+}
+.insert-review ul {
+  margin: 0;
+  padding-left: 22px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.source-file-list {
+  max-height: 50vh;
+  overflow: auto;
+}
+.source-file-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 15px;
+  padding: 14px 0;
+  border-bottom: 1px solid #e1e9e4;
+}
+.source-file-row div {
+  min-width: 0;
+}
+.source-file-row b {
+  font-size: 13px;
+  font-weight: 500;
+  overflow-wrap: anywhere;
+}
+.source-file-row small {
+  display: block;
+  color: #708579;
+  margin-top: 5px;
+}
+.source-file-row button {
+  white-space: nowrap;
+  padding: 8px 12px;
+  border-radius: 4px;
+  background: #e9f2ec;
+}
+
+.page-card .sheet-source {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  width: 100%;
 }

@@ -39,6 +39,8 @@ import {
 import {
   emptyProject,
   orderedPages,
+  validateProjectPages,
+  sourcePageDescription,
   includesPage,
   includedMarkups,
   pageNumber,
@@ -58,7 +60,16 @@ import {
   type Unit,
 } from "./model";
 import { demoPDF, openPDF, exportPDF } from "./pdf";
-import { loadProject, saveProject, download } from "./project";
+import {
+  loadProject,
+  saveProject,
+  download,
+  type SourceFiles,
+  type DocumentSnapshot,
+} from "./project";
+import { combinePDFs, type CombinedDocument } from "./pdf-combine";
+import SourceLibrary from "./SourceLibrary";
+import InsertReview from "./InsertReview";
 import DocumentView from "./DocumentView";
 import PageThumbnail from "./PageThumbnail";
 import SheetOrganizer from "./SheetOrganizer";
@@ -115,12 +126,18 @@ export default function App() {
     useState<AnnotationCoverage | null>(null);
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [organizerOpen, setOrganizerOpen] = useState(false);
+  const [sourcesOpen, setSourcesOpen] = useState(false);
+  const [pendingInsert, setPendingInsert] = useState<{
+    result: CombinedDocument;
+    base: DocumentSnapshot;
+  } | null>(null);
+  const [originals, setOriginals] = useState<SourceFiles>({});
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null),
     [bytes, setBytes] = useState<Uint8Array | null>(null);
   const [project, setProject] = useState<Project>(emptyProject("Untitled")),
     [saved, setSaved] = useState("");
-  const past = useRef<Project[]>([]),
-    future = useRef<Project[]>([]);
+  const past = useRef<DocumentSnapshot[]>([]),
+    future = useRef<DocumentSnapshot[]>([]);
   const [page, setPage] = useState(0),
     [zoom, setZoom] = useState(0.9),
     [tool, setTool] = useState<Tool>("select"),
@@ -148,14 +165,20 @@ export default function App() {
     [searchResults, setSearchResults] = useState<
       { page: number; text: string }[]
     >([]);
+  const insertInput = useRef<HTMLInputElement>(null);
   const input = useRef<HTMLInputElement>(null),
     workspace = useRef<HTMLDivElement>(null);
   const pages = doc ? orderedPages(project, doc.numPages) : [];
   const pagePosition = pages.indexOf(page);
   const dirty = !!doc && JSON.stringify(project) !== saved;
+  const capture = (): DocumentSnapshot => {
+    if (!bytes) throw new Error("Open a PDF before editing the document.");
+    return { project, pdf: bytes, originals };
+  };
   const change = useCallback(
     (next: Project) => {
-      past.current.push(project);
+      if (!bytes) return;
+      past.current.push(capture());
       future.current = [];
       setProject(next);
       if (next.pageOrder && !next.pageOrder.includes(page)) {
@@ -165,7 +188,7 @@ export default function App() {
         setDraft(null);
       }
     },
-    [project, page],
+    [project, page, bytes, originals],
   );
   const reportError = useCallback((e: unknown) => {
     setError(e instanceof Error ? e.message : String(e));
@@ -193,23 +216,22 @@ export default function App() {
     data: Uint8Array,
     next: Project,
     coverage: AnnotationCoverage | null = null,
+    sourceFiles: SourceFiles = {},
   ) => {
     const prepared = await prepareRenderingSource(data, next);
     const opened = await openPDF(prepared.bytes);
-    if (
-      next.pageOrder?.some((i) => i >= opened.numPages) ||
-      next.markups.some((m) => m.page >= opened.numPages) ||
-      next.annotationSources.some((s) => s.page >= opened.numPages) ||
-      [...Object.keys(next.scales), ...Object.keys(next.rotations)].some(
-        (k) => Number(k) >= opened.numPages,
-      )
-    ) {
+    try {
+      validateProjectPages(next, opened.numPages);
+    } catch (error) {
       await opened.loadingTask.destroy();
-      throw new Error("Project references a page outside its source PDF.");
+      throw error;
     }
     const old = doc;
     setDoc(opened);
     setBytes(data);
+    setOriginals(sourceFiles);
+    setPendingInsert(null);
+    setSourcesOpen(false);
     setProject(next);
     setAnnotationCoverage({
       editable: next.markups.length,
@@ -231,19 +253,33 @@ export default function App() {
     setNotice("Document opened locally");
     if (old) await old.loadingTask.destroy();
   };
-  const applySnapshot = async (next: Project, onCommit: () => void) => {
+  const applySnapshot = async (
+    nextState: DocumentSnapshot,
+    onCommit: () => void,
+  ) => {
+    const next = nextState.project;
     const changedSources =
+      nextState.pdf !== bytes ||
       JSON.stringify(project.annotationSources) !==
-      JSON.stringify(next.annotationSources);
-    const prepared =
-      changedSources && bytes
-        ? await prepareRenderingSource(bytes, next)
-        : null;
+        JSON.stringify(next.annotationSources);
+    const prepared = changedSources
+      ? await prepareRenderingSource(nextState.pdf, next)
+      : null;
     const opened = prepared ? await openPDF(prepared.bytes) : null;
+    const pageCount = opened?.numPages ?? doc?.numPages ?? 0;
+    try {
+      validateProjectPages(next, pageCount);
+    } catch (error) {
+      if (opened) await opened.loadingTask.destroy();
+      throw error;
+    }
     onCommit();
     setProject(next);
-    if (doc && !orderedPages(next, doc.numPages).includes(page))
-      setPage(orderedPages(next, doc.numPages)[0]);
+    setBytes(nextState.pdf);
+    setOriginals(nextState.originals);
+    if (!orderedPages(next, pageCount).includes(page))
+      setPage(orderedPages(next, pageCount)[0]);
+    if (nextState.pdf !== bytes) setSearchResults([]);
     setSelected(null);
     setWorkingDraft(null);
     setAnnotationCoverage((current) =>
@@ -272,14 +308,50 @@ export default function App() {
       if (!bytes) return;
       const result = await convertNativeAnnotations(bytes, project);
       if (result.converted)
-        await applySnapshot(result.project, () => {
-          past.current.push(project);
+        await applySnapshot({ ...capture(), project: result.project }, () => {
+          past.current.push(capture());
           future.current = [];
         });
       setAnnotationCoverage(result.coverage);
       setNativeConversionOpen(false);
       setNotice(
         `${result.converted} native annotations converted. Originals remain in the .ops source PDF.`,
+      );
+    });
+  const prepareInsert = (files: File[]) =>
+    void run("Preparing PDF insertion…", async () => {
+      if (!bytes || !doc || !files.length) return;
+      const base = capture();
+      const inputs = await Promise.all(
+        files.map(async (file) => ({
+          name: file.name,
+          bytes: new Uint8Array(await file.arrayBuffer()),
+        })),
+      );
+      const result = await combinePDFs(base, inputs, page);
+      setWorkingDraft(null);
+      setSelected(null);
+      setPendingInsert({ base, result });
+    });
+  const confirmInsert = () =>
+    void run("Inserting PDFs…", async () => {
+      if (!pendingInsert) return;
+      if (
+        pendingInsert.base.project !== project ||
+        pendingInsert.base.pdf !== bytes ||
+        pendingInsert.base.originals !== originals
+      )
+        throw new Error(
+          "The document changed after insertion was prepared. Cancel and select the PDFs again.",
+        );
+      const { result } = pendingInsert;
+      await applySnapshot(result.snapshot, () => {
+        past.current.push(capture());
+        future.current = [];
+      });
+      setPendingInsert(null);
+      setNotice(
+        `${result.addedPages} sheets inserted. Original PDFs are available in Source files and the saved project.`,
       );
     });
   const confirmReplace = () =>
@@ -293,7 +365,7 @@ export default function App() {
       const raw = await file.arrayBuffer();
       if (file.name.toLowerCase().endsWith(".ops")) {
         const loaded = await loadProject(raw);
-        await replace(loaded.pdf, loaded.project);
+        await replace(loaded.pdf, loaded.project, null, loaded.originals);
       } else {
         const original = new Uint8Array(raw);
         const imported = await inspectAnnotations(original, file.name);
@@ -315,7 +387,7 @@ export default function App() {
       void run("Undoing…", () =>
         applySnapshot(previous, () => {
           past.current.pop();
-          future.current.push(project);
+          future.current.push(capture());
         }),
       );
   };
@@ -325,7 +397,7 @@ export default function App() {
       void run("Redoing…", () =>
         applySnapshot(next, () => {
           future.current.pop();
-          past.current.push(project);
+          past.current.push(capture());
         }),
       );
   };
@@ -356,7 +428,7 @@ export default function App() {
       if (!bytes) return;
       if (
         await saveFile(
-          await saveProject(project, bytes),
+          await saveProject(project, bytes, originals),
           project.name.replace(/\.[^.]+$/, "") + ".ops",
           "application/zip",
         )
@@ -500,6 +572,15 @@ export default function App() {
       const input = (e.target as HTMLElement).closest(
         "input,textarea,select,[contenteditable]",
       );
+      if (pendingInsert) {
+        if (
+          (e.metaKey || e.ctrlKey) &&
+          ["s", "z"].includes(e.key.toLowerCase())
+        )
+          e.preventDefault();
+        if (e.key === "Escape" && !busy) setPendingInsert(null);
+        return;
+      }
       if ((e.metaKey || e.ctrlKey) && e.key === "s") {
         e.preventDefault();
         if (doc && !busy) save();
@@ -508,6 +589,7 @@ export default function App() {
       if (input || busy) return;
       if (e.key === "Escape") {
         setOrganizerOpen(false);
+        setSourcesOpen(false);
         setWorkingDraft(null);
         setSelected(null);
         setTool("select");
@@ -640,6 +722,12 @@ export default function App() {
             <FolderOpen size={16} />
             Open
           </button>
+          <button
+            onClick={() => insertInput.current?.click()}
+            disabled={!doc || !!busy}
+          >
+            Insert PDFs
+          </button>
           <button onClick={save} disabled={!doc || !!busy}>
             <Save size={16} />
             Save project
@@ -695,6 +783,19 @@ export default function App() {
           e.target.value = "";
         }}
       />
+      <input
+        ref={insertInput}
+        aria-label="Insert PDF files"
+        type="file"
+        accept=".pdf"
+        multiple
+        hidden
+        onChange={(e) => {
+          const files = Array.from(e.target.files ?? []);
+          if (files.length) prepareInsert(files);
+          e.target.value = "";
+        }}
+      />
       <div className="workbench">
         <aside className="left-panel">
           <div className="panel-tabs">
@@ -731,6 +832,15 @@ export default function App() {
                   Organize sheets
                 </button>
               )}
+              {doc && (
+                <button
+                  className="organize-button"
+                  disabled={!!busy}
+                  onClick={() => setSourcesOpen(true)}
+                >
+                  Source files
+                </button>
+              )}
               <div className="page-list">
                 {doc ? (
                   pages.map((i, position) => (
@@ -745,6 +855,14 @@ export default function App() {
                         rotation={project.rotations[i] ?? 0}
                       />
                       <span>Sheet {String(position + 1).padStart(2, "0")}</span>
+                      {project.sourceDocuments && (
+                        <small
+                          className="sheet-source"
+                          title={sourcePageDescription(project, i)}
+                        >
+                          {sourcePageDescription(project, i)}
+                        </small>
+                      )}
                       <small>
                         {project.markups.filter((m) => m.page === i).length}{" "}
                         markups
@@ -1313,6 +1431,39 @@ export default function App() {
             <X size={16} />
           </button>
         </div>
+      )}
+      {pendingInsert && (
+        <InsertReview
+          result={pendingInsert.result}
+          busy={!!busy}
+          afterSheet={pagePosition + 1}
+          onCancel={() => setPendingInsert(null)}
+          onConfirm={confirmInsert}
+        />
+      )}
+      {sourcesOpen && doc && bytes && (
+        <SourceLibrary
+          project={project}
+          pageCount={doc.numPages}
+          busy={!!busy}
+          onClose={() => setSourcesOpen(false)}
+          onDownload={(id) =>
+            void run("Saving original PDF…", async () => {
+              const source = project.sourceDocuments?.find((s) => s.id === id);
+              const data = source ? originals[source.id] : bytes;
+              if (!data)
+                throw new Error(
+                  "This original PDF is missing from the project.",
+                );
+              const name = source?.name ?? project.name;
+              await saveFile(
+                data,
+                /\.pdf$/i.test(name) ? name : name + ".pdf",
+                "application/pdf",
+              );
+            })
+          }
+        />
       )}
       {organizerOpen && doc && (
         <SheetOrganizer

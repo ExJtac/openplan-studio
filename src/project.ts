@@ -1,9 +1,50 @@
 import JSZip from "jszip";
+import { PDFDocument } from "pdf-lib";
 import { projectSchema, type Project } from "./model";
-export async function saveProject(project: Project, pdf: Uint8Array) {
+import { sourceFingerprint } from "./digest";
+export type SourceFiles = Record<string, Uint8Array>;
+export type DocumentSnapshot = {
+  project: Project;
+  pdf: Uint8Array;
+  originals: SourceFiles;
+};
+export async function validateSourceFiles(
+  project: Project,
+  pdf: Uint8Array,
+  originals: SourceFiles,
+) {
+  if (
+    project.documentDigest &&
+    (await sourceFingerprint(pdf)) !== project.documentDigest
+  )
+    throw new Error(
+      "The working PDF does not match the combined project's recorded digest.",
+    );
+  for (const source of project.sourceDocuments ?? []) {
+    const bytes = Object.hasOwn(originals, source.id)
+      ? originals[source.id]
+      : undefined;
+    if (!bytes || (await sourceFingerprint(bytes)) !== source.digest)
+      throw new Error(
+        `Original source PDF is missing or changed: ${source.name}`,
+      );
+    if ((await PDFDocument.load(bytes)).getPageCount() !== source.pageCount)
+      throw new Error(
+        `Original source page count does not match: ${source.name}`,
+      );
+  }
+}
+export async function saveProject(
+  project: Project,
+  pdf: Uint8Array,
+  originals: SourceFiles = {},
+) {
+  await validateSourceFiles(project, pdf, originals);
   const zip = new JSZip();
   zip.file("project.json", JSON.stringify(project, null, 2));
   zip.file("document.pdf", pdf);
+  for (const source of project.sourceDocuments ?? [])
+    zip.file(`sources/${source.id}.pdf`, originals[source.id]);
   return zip.generateAsync({ type: "uint8array", compression: "DEFLATE" });
 }
 export async function loadProject(bytes: ArrayBuffer) {
@@ -14,7 +55,15 @@ export async function loadProject(bytes: ArrayBuffer) {
     throw new Error("This project must contain project.json and document.pdf.");
   const project = projectSchema.parse(JSON.parse(await meta.async("string")));
   const pdf = await doc.async("uint8array");
-  return { project, pdf };
+  const originals: SourceFiles = Object.create(null);
+  for (const source of project.sourceDocuments ?? []) {
+    const file = zip.file(`sources/${source.id}.pdf`);
+    if (!file)
+      throw new Error(`Original source PDF is missing: ${source.name}`);
+    originals[source.id] = await file.async("uint8array");
+  }
+  await validateSourceFiles(project, pdf, originals);
+  return { project, pdf, originals };
 }
 export async function download(
   bytes: Uint8Array | string,

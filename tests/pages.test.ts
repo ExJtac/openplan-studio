@@ -61,7 +61,7 @@ test("sheet selection preserves stable source associations in quantities, CSV an
   expect(
     projectSchema.parse({ ...project, version: 2, pageOrder: undefined })
       .version,
-  ).toBe(3);
+  ).toBe(4);
 });
 
 test("page projection preserves inherited geometry and retained destinations while disabling excluded targets", async () => {
@@ -175,4 +175,45 @@ test("malformed destination trees and invalid page orders fail before page-tree 
   pdf.catalog.set(PDFName.of("Names"), pdf.context.obj({ Dests: tree }));
   expect(() => organizePDFPages(pdf, [1])).toThrow(/malformed/);
   expect(pdf.getPages()).toEqual(pages);
+});
+
+test("legacy names and byte-string destinations retain distinct identities even when their display text matches", async () => {
+  const pdf = await PDFDocument.create(),
+    pages = [pdf.addPage(), pdf.addPage(), pdf.addPage()];
+  const ascii = PDFString.of("same"),
+    unicode = PDFHexString.fromText("same"),
+    legacy = PDFName.of("same");
+  pdf.catalog.set(
+    PDFName.of("Dests"),
+    pdf.context.obj({ same: [pages[2].ref, "Fit"] }),
+  );
+  pdf.catalog.set(
+    PDFName.of("Names"),
+    pdf.context.obj({
+      Dests: {
+        Names: [ascii, [pages[0].ref, "Fit"], unicode, [pages[1].ref, "Fit"]],
+      },
+    }),
+  );
+  const links = [ascii, unicode, legacy].map((Dest) =>
+    pdf.context.obj({ Subtype: "Link", Dest }),
+  );
+  for (const link of links) pages[2].node.addAnnot(pdf.context.register(link));
+  expect(organizePDFPages(pdf, [2, 0]).disabledDestinations).toBe(1);
+  expect(links[0].get(PDFName.of("Dest"))).toBe(ascii);
+  expect(links[1].has(PDFName.of("Dest"))).toBe(false);
+  expect(links[2].get(PDFName.of("Dest"))).toBe(legacy);
+  const names = pdf.catalog
+    .lookup(PDFName.of("Names"), PDFDict)
+    .lookup(PDFName.of("Dests"), PDFDict)
+    .lookup(PDFName.of("Names"), PDFArray);
+  expect(names.size()).toBe(2);
+  expect(names.get(0).toString()).toBe(ascii.toString());
+  expect(names.lookup(1, PDFArray).get(0)).toBe(pages[0].ref);
+  expect(
+    pdf.catalog
+      .lookup(PDFName.of("Dests"), PDFDict)
+      .lookup(legacy, PDFArray)
+      .get(0),
+  ).toBe(pages[2].ref);
 });

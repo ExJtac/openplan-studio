@@ -1,6 +1,6 @@
 import { useState } from "react";
 import type { Project } from "./model";
-import { orderedPages } from "./model";
+import { orderedPages, sourcePageDescription } from "./model";
 export default function SheetOrganizer({
   project,
   pageCount,
@@ -74,7 +74,7 @@ export default function SheetOrganizer({
                 <span>
                   Sheet {index + 1}
                   <small>
-                    Source page {source + 1} ·{" "}
+                    {sourcePageDescription(project, source)} ·{" "}
                     {project.markups.filter((m) => m.page === source).length}{" "}
                     markups
                   </small>

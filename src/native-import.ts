@@ -11,7 +11,8 @@ import {
   type PDFObject,
 } from "pdf-lib";
 import { markupSchema, type Project, type Markup, type Point } from "./model";
-import { sourceFingerprint, type AnnotationCoverage } from "./annotation-data";
+import type { AnnotationCoverage } from "./annotation-data";
+import { sourceFingerprint } from "./digest";
 function numeric(value: PDFObject | undefined, fallback?: number) {
   if (value === undefined && fallback !== undefined) return fallback;
   if (!(value instanceof PDFNumber) || !Number.isFinite(value.asNumber()))

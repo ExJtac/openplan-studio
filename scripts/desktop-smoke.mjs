@@ -105,10 +105,39 @@ try {
   }, output);
   await page.getByRole("button", { name: "Save project", exact: true }).click();
   await page.getByText("Editable project saved", { exact: true }).waitFor();
+  await page.getByLabel("Insert PDF files").setInputFiles(pdfOutput);
+  await page
+    .getByRole("button", { name: "Insert 2 sheets", exact: true })
+    .click();
+  await page.locator(".busy-shield").waitFor({ state: "hidden" });
+  assert.equal(await page.locator(".page-card").count(), 4);
+  assert.equal(await page.locator("tbody tr").count(), 2);
+  await page.getByRole("button", { name: "Source files", exact: true }).click();
+  const recovered = path.resolve("test-results/desktop/recovered-original.pdf");
+  await app.evaluate(({ dialog }, target) => {
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath: target });
+  }, recovered);
+  await page
+    .locator(".source-file-row")
+    .last()
+    .getByRole("button", { name: "Download original" })
+    .click();
+  await page.locator(".busy-shield").waitFor({ state: "hidden" });
+  assert.deepEqual(await fs.readFile(recovered), await fs.readFile(pdfOutput));
+  await page.getByRole("button", { name: "Close source files" }).click();
+  await app.evaluate(({ dialog }, target) => {
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath: target });
+  }, output);
+  await page.getByRole("button", { name: "Save project", exact: true }).click();
+  await page.getByText("Editable project saved", { exact: true }).waitFor();
+  await page.getByLabel("Open PDF or project").setInputFiles(output);
+  await page.getByText("Document opened locally", { exact: true }).waitFor();
+  assert.equal(await page.locator(".page-card").count(), 4);
+  assert.equal(await page.locator("tbody tr").count(), 2);
   await page.screenshot({ path: "test-results/desktop/app.png" });
   assert.deepEqual(errors, []);
   console.log(
-    "Desktop smoke passed: sandboxed PDF viewing, native project save/reopen, cancellation, editable PDF export/reopen, and native sheet extraction.",
+    "Desktop smoke passed: sandboxed PDF viewing, native project save/reopen, cancellation, editable PDF export/reopen, native sheet extraction, PDF insertion and original-file recovery.",
   );
 } finally {
   await app.close();
