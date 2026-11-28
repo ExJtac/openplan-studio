@@ -17,6 +17,8 @@ export default function DocumentView({
   onSelect,
   onReady,
   onError,
+  onEdit,
+  onCancel,
 }: {
   doc: PDFDocumentProxy;
   page: number;
@@ -32,9 +34,29 @@ export default function DocumentView({
   onSelect: (id: string | null) => void;
   onReady: (userUnit: number) => void;
   onError: (error: unknown) => void;
+  onEdit: (id: string, points: Point[]) => void;
+  onCancel: () => void;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null),
     dragging = useRef(false);
+  const surface = useRef<SVGSVGElement>(null);
+  const edit = useRef<{ markup: Markup; start: Point; vertex?: number } | null>(
+    null,
+  );
+  const previewRef = useRef<Markup | null>(null);
+  const [preview, setPreview] = useState<Markup | null>(null);
+  const resetEdit = () => {
+    edit.current = null;
+    previewRef.current = null;
+    setPreview(null);
+  };
+  useEffect(() => {
+    resetEdit();
+    dragging.current = false;
+  }, [tool, page, rotation, doc]);
+  useEffect(() => {
+    if (edit.current && edit.current.markup.id !== selected) resetEdit();
+  }, [selected]);
   const [view, setView] = useState<PageViewport | null>(null);
   const [loading, setLoading] = useState(true);
   useEffect(() => {
@@ -82,14 +104,34 @@ export default function DocumentView({
     const [x, y] = view!.convertToViewportPoint(p.x, p.y);
     return { x, y };
   };
-  const point = (e: React.PointerEvent<SVGSVGElement>) => {
-    const r = e.currentTarget.getBoundingClientRect();
+  const point = (e: { clientX: number; clientY: number }) => {
+    const r = surface.current!.getBoundingClientRect();
     const [x, y] = view!.convertToPdfPoint(
       ((e.clientX - r.left) * view!.width) / r.width,
       ((e.clientY - r.top) * view!.height) / r.height,
     );
     return { x, y };
   };
+  const startEdit = (
+    e: React.PointerEvent<SVGElement>,
+    m: Markup,
+    vertex?: number,
+  ) => {
+    if (e.button !== 0) return;
+    e.stopPropagation();
+    onSelect(m.id);
+    // Set after selection's effect has settled: the pointer origin remains canonical PDF space.
+    edit.current = { markup: m, start: point(e), vertex };
+    surface.current!.setPointerCapture(e.pointerId);
+  };
+  const selectedShape =
+    preview ??
+    project.markups.find(
+      (m) =>
+        m.id === selected &&
+        m.page === page &&
+        !project.hiddenLayers.includes(m.layer),
+    );
   const isClickTool = [
     "select",
     "text",
@@ -113,6 +155,7 @@ export default function DocumentView({
       {loading && <div className="rendering">Rendering page…</div>}
       {view && !loading && (
         <svg
+          ref={surface}
           data-testid="drawing-surface"
           className={
             "drawing-surface " + (tool === "select" ? "" : "crosshair")
@@ -129,9 +172,26 @@ export default function DocumentView({
             onPoint(point(e));
           }}
           onPointerMove={(e) => {
-            if (dragging.current) onDrag(point(e));
+            if (edit.current) {
+              const { markup, start, vertex } = edit.current;
+              const p = point(e);
+              const points = markup.points.map((v, i) =>
+                vertex === undefined
+                  ? { x: v.x + p.x - start.x, y: v.y + p.y - start.y }
+                  : i === vertex
+                    ? p
+                    : v,
+              );
+              previewRef.current = { ...markup, points };
+              setPreview(previewRef.current);
+            } else if (dragging.current) onDrag(point(e));
           }}
           onPointerUp={() => {
+            if (edit.current) {
+              if (previewRef.current)
+                onEdit(previewRef.current.id, previewRef.current.points);
+              resetEdit();
+            }
             if (dragging.current) {
               dragging.current = false;
               onFinish();
@@ -139,6 +199,8 @@ export default function DocumentView({
           }}
           onPointerCancel={() => {
             dragging.current = false;
+            resetEdit();
+            onCancel();
           }}
         >
           {project.markups
@@ -148,13 +210,40 @@ export default function DocumentView({
             .map((m) => (
               <MarkupShape
                 key={m.id}
-                markup={m}
+                markup={preview?.id === m.id ? preview : m}
                 projectPoint={projectPoint}
                 scale={project.scales[page]}
                 selected={selected === m.id}
-                onSelect={tool === "select" ? () => onSelect(m.id) : undefined}
+                onSelect={
+                  tool === "select" ? (e) => startEdit(e, m) : undefined
+                }
               />
             ))}
+          {tool === "select" &&
+            selectedShape &&
+            selectedShape.points.map((p, i) => {
+              if (
+                selectedShape.kind === "pen" &&
+                i !== 0 &&
+                i !== selectedShape.points.length - 1
+              )
+                return null;
+              const v = projectPoint(p);
+              return (
+                <circle
+                  key={i}
+                  data-testid={`vertex-${i}`}
+                  cx={v.x}
+                  cy={v.y}
+                  r={4 / zoom}
+                  fill="white"
+                  stroke="#2563eb"
+                  strokeWidth={1 / zoom}
+                  style={{ cursor: "crosshair" }}
+                  onPointerDown={(e) => startEdit(e, selectedShape, i)}
+                />
+              );
+            })}
           {draft && (
             <MarkupShape
               markup={draft}

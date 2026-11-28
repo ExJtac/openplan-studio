@@ -105,3 +105,43 @@ test("calibration, text search, CSV and invalid files", async ({
   await expect(page.getByRole("alert")).toBeVisible();
   await expect(page.locator("tbody tr")).toHaveCount(1);
 });
+
+test("drag, resize, duplicate and undo preserve measurements", async ({
+  page,
+}) => {
+  await sample(page);
+  await page.getByRole("button", { name: "Length", exact: true }).click();
+  await drag(page, 0.1, 0.2, 0.4, 0.2);
+  await page.keyboard.press("Escape");
+  await page.getByRole("button", { name: "Select", exact: true }).click();
+  await drag(page, 0.25, 0.2, 0.3, 0.25);
+  await expect(page.locator("tbody tr")).toContainText("16.67 ft");
+  const surface = (await page.getByTestId("drawing-surface").boundingBox())!;
+  const vertex = page.getByTestId("vertex-1");
+  const v = (await vertex.boundingBox())!;
+  await page.mouse.move(v.x + v.width / 2, v.y + v.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(
+    v.x + v.width / 2 + surface.width * 0.3,
+    v.y + v.height / 2,
+  );
+  await page.mouse.up();
+  await expect(page.locator("tbody tr")).toContainText("33.33 ft");
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(page.locator("tbody tr")).toContainText("16.67 ft");
+  await page.locator("tbody tr").click();
+  await page
+    .getByRole("button", { name: "Duplicate markup", exact: true })
+    .click();
+  await expect(page.locator("tbody tr")).toHaveCount(2);
+  await expect(page.locator("tbody tr").last()).toContainText("16.67 ft");
+  await page.getByRole("button", { name: "Layers", exact: true }).click();
+  await page.getByRole("checkbox", { name: "General" }).uncheck();
+  await expect(
+    page.getByTestId("drawing-surface").locator("polyline"),
+  ).toHaveCount(0);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(
+    page.getByTestId("drawing-surface").locator("polyline"),
+  ).not.toHaveCount(0);
+});

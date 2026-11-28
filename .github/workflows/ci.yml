@@ -23,7 +23,14 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npm test
-      - run: npx playwright install --with-deps chromium
+      - name: Install browser (Linux)
+        if: runner.os == 'Linux'
+        run: npx playwright install --with-deps chromium --only-shell
+        timeout-minutes: 8
+      - name: Install browser (macOS and Windows)
+        if: runner.os != 'Linux'
+        run: npx playwright install chromium --only-shell
+        timeout-minutes: 8
       - run: npm run test:e2e
       - name: Desktop smoke (Linux)
         if: runner.os == 'Linux'

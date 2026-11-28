@@ -3,7 +3,12 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
 await fs.mkdir("test-results/desktop", { recursive: true });
-const app = await electron.launch({ args: ["."] });
+const app = await electron.launch({
+  args: process.env.OPENPLAN_EXECUTABLE ? [] : ["."],
+  ...(process.env.OPENPLAN_EXECUTABLE
+    ? { executablePath: process.env.OPENPLAN_EXECUTABLE }
+    : {}),
+});
 try {
   const page = await app.firstWindow();
   const errors = [];
@@ -30,6 +35,11 @@ try {
     contextIsolation: true,
     nodeIntegration: false,
   });
+  await page.getByRole("button", { name: "Count", exact: true }).click();
+  await page
+    .getByTestId("drawing-surface")
+    .click({ position: { x: 100, y: 100 } });
+  assert.equal(await page.locator("tbody tr").count(), 1);
   // Replace only the native picker in this verifier; exercise the real IPC and disk writer.
   const output = path.resolve("test-results/desktop/native.ops");
   await app.evaluate(({ dialog }, target) => {
@@ -38,8 +48,19 @@ try {
   await page.getByRole("button", { name: "Save project", exact: true }).click();
   await page.getByText("Editable project saved", { exact: true }).waitFor();
   assert.ok((await fs.stat(output)).size > 100);
+  // A canceled Save As must return normally and leave the document open.
+  await app.evaluate(({ dialog }) => {
+    dialog.showSaveDialog = async () => ({
+      canceled: true,
+      filePath: undefined,
+    });
+  });
+  await page.getByRole("button", { name: "Save project", exact: true }).click();
+  await page.locator(".busy-shield").waitFor({ state: "hidden" });
   await page.getByLabel("Open PDF or project").setInputFiles(output);
+  await page.getByText("Document opened locally", { exact: true }).waitFor();
   await page.getByTestId("drawing-surface").waitFor();
+  assert.equal(await page.locator("tbody tr").count(), 1);
   await page.screenshot({ path: "test-results/desktop/app.png" });
   assert.deepEqual(errors, []);
   console.log(

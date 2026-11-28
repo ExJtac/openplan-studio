@@ -7,3 +7,5 @@ playwright-report/
 *.log
 
 public/pdfjs/
+
+build/

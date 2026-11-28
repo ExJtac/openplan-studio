@@ -32,9 +32,8 @@ import {
   X,
   Check,
   Search,
-  Plus,
+  Copy,
   Trash2,
-  Menu,
   Maximize,
 } from "lucide-react";
 import {
@@ -43,7 +42,7 @@ import {
   ratioScale,
   label,
   markupCSV,
-  measurement,
+  measurementKinds,
   distance,
   units,
   type Project,
@@ -55,6 +54,7 @@ import {
 import { demoPDF, openPDF, exportPDF } from "./pdf";
 import { loadProject, saveProject, download } from "./project";
 import DocumentView from "./DocumentView";
+import PageThumbnail from "./PageThumbnail";
 const tools = [
   ["select", "Select", MousePointer2],
   ["line", "Line", Minus],
@@ -390,6 +390,17 @@ export default function App() {
     return () => window.removeEventListener("keydown", handler);
   });
   const selectedMarkup = project.markups.find((m) => m.id === selected);
+  const duplicate = () => {
+    if (!selectedMarkup) return;
+    const copy = {
+      ...selectedMarkup,
+      id: crypto.randomUUID(),
+      created: new Date().toISOString(),
+      points: selectedMarkup.points.map((p) => ({ x: p.x + 12, y: p.y - 12 })),
+    };
+    change({ ...project, markups: [...project.markups, copy] });
+    setSelected(copy.id);
+  };
   const edit = (update: Partial<Markup>) => {
     if (selected)
       change({
@@ -559,10 +570,11 @@ export default function App() {
                       className={"page-card " + (page === i ? "selected" : "")}
                       onClick={() => switchPage(i)}
                     >
-                      <div className="page-preview">
-                        <FileText size={32} />
-                        <span>{String(i + 1).padStart(2, "0")}</span>
-                      </div>
+                      <PageThumbnail
+                        doc={doc}
+                        index={i}
+                        rotation={project.rotations[i] ?? 0}
+                      />
                       <span>Sheet {String(i + 1).padStart(2, "0")}</span>
                       <small>
                         {project.markups.filter((m) => m.page === i).length}{" "}
@@ -680,6 +692,15 @@ export default function App() {
                 onSelect={setSelected}
                 onReady={setUserUnit}
                 onError={reportError}
+                onCancel={() => setWorkingDraft(null)}
+                onEdit={(id, points) =>
+                  change({
+                    ...project,
+                    markups: project.markups.map((m) =>
+                      m.id === id ? { ...m, points } : m,
+                    ),
+                  })
+                }
               />
             ) : (
               <div className="welcome">
@@ -900,6 +921,12 @@ export default function App() {
               </label>
             )}
             {selectedMarkup && (
+              <button onClick={duplicate}>
+                <Copy size={14} />
+                Duplicate markup
+              </button>
+            )}
+            {selectedMarkup && (
               <button className="danger-button" onClick={remove}>
                 <Trash2 size={14} />
                 Delete markup
@@ -1017,8 +1044,9 @@ export default function App() {
                   </td>
                   <td>{m.page + 1}</td>
                   <td>
-                    {label(m, project.scales[m.page]) ||
-                      (measurement(m, project.scales[m.page]) ? "" : "—")}
+                    {measurementKinds.has(m.kind)
+                      ? label(m, project.scales[m.page])
+                      : "—"}
                   </td>
                   <td>{m.text}</td>
                   <td>{m.author}</td>

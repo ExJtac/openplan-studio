@@ -17,12 +17,12 @@ For browser-based development, run `npm run dev` and open the local URL printed 
 
 ## Current features
 
-- Local PDF opening, sheet navigation, zoom, fit, rotation, and text search.
+- Local PDF opening, real page thumbnails, sheet navigation, zoom, fit, rotation, and text search.
 - Lines, arrows, rectangles, ellipses, revision clouds, freehand pen, highlights, and text labels.
 - Length, polyline, area, perimeter, angle, count, and volume measurements.
 - Per-page scale ratios and two-point calibration; feet, inches, meters, and millimeters.
 - Markup colors, line weights, comments, authors, review statuses, and layers.
-- Markup register with filtering, CSV export, selection, deletion, undo, and redo.
+- Markup register with filtering, CSV export, direct dragging, vertex resizing, duplication, deletion, undo, and redo.
 - Editable `.ops` project archives containing the original PDF and versioned markup data.
 - Separate PDF exports with visible markup layers flattened into transparent image overlays. Original PDF page content remains in the exported document.
 - Isolated, sandboxed desktop renderer; narrow native Save As bridge; unsaved-change prompts.
@@ -43,7 +43,7 @@ Opening or marking a drawing does not modify the original file. `.ops` files are
 
 Measurements depend on the supplied scale and source drawing. Verify a known dimension before relying on quantities. Scale applies to an entire page; separate scale viewports and independent X/Y scales are not implemented. Volume uses polygon area times the entered depth, stored in meters so changing display units preserves physical depth. Area uses a simple polygon without holes; self-intersecting boundaries are not supported.
 
-Text search searches embedded PDF text; it does not perform OCR. Existing PDF annotations may be rendered by PDF.js but are not imported into the editable OpenPlan register. Password entry, form editing, signatures, redaction, page insertion/deletion/reordering, multi-document tabs, comparison/overlay, tool-chest libraries, batch workflows, OCR, 3D/CAD integrations, and shared collaboration are not yet implemented. See GitHub issues for further feature work.
+Text search searches embedded PDF text; it does not perform OCR. Existing PDF annotations may be rendered by PDF.js but are not imported into the editable OpenPlan register. Password entry, form editing, signatures, redaction, page insertion/deletion/reordering, multi-document tabs, comparison/overlay, tool-chest libraries, batch workflows, OCR, 3D/CAD integrations, and shared collaboration are not yet implemented. See the [feature coverage tracking issue](https://github.com/ExJtac/openplan-studio/issues/1) for further work.
 
 Large pages use a bounded canvas resolution (16 million pixels); project archives and document data currently reside in memory. This alpha is not yet qualified for large production drawing sets. Desktop installers are unsigned; a signed and notarized distribution pipeline is not configured.
 

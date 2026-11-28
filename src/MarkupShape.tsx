@@ -11,7 +11,7 @@ export function MarkupShape({
   projectPoint: (p: Point) => Point;
   scale?: Scale;
   selected?: boolean;
-  onSelect?: () => void;
+  onSelect?: (event: React.PointerEvent<SVGGElement>) => void;
 }) {
   const p = m.points.map(projectPoint),
     a = p[0],
@@ -140,7 +140,7 @@ export function MarkupShape({
         onSelect
           ? (e) => {
               e.stopPropagation();
-              onSelect();
+              onSelect(e);
             }
           : undefined
       }
@@ -166,6 +166,15 @@ export function MarkupShape({
           strokeWidth="1"
           strokeDasharray="4 3"
         />
+      )}
+      {onSelect && (
+        <g
+          opacity="0"
+          strokeWidth={Math.max(10, m.width)}
+          pointerEvents="stroke"
+        >
+          {shape}
+        </g>
       )}
       {shape}
       {caption && (
