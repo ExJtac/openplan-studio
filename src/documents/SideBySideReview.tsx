@@ -1,4 +1,5 @@
 import OverlayDialog from "../comparison/OverlayDialog";
+import NumberField from "../inputs/NumberField";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowLeftRight,
@@ -453,17 +454,13 @@ export default function SideBySideReview({
                     <ZoomOut size={16} />
                   </button>
                   <label className="review-zoom">
-                    <input
-                      type="number"
+                    <NumberField
                       aria-label={`${title} zoom percent`}
-                      min="1"
-                      max="400"
+                      min={1}
+                      max={400}
                       value={Math.round(zoomFor(side) * 100)}
                       disabled={!pane.document}
-                      onChange={(event) => {
-                        if (Number.isFinite(event.target.valueAsNumber))
-                          zoom(side, event.target.valueAsNumber / 100);
-                      }}
+                      onValue={(value) => zoom(side, value / 100)}
                     />
                     %
                   </label>

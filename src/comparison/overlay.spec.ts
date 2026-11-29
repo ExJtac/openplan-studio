@@ -277,7 +277,10 @@ test("anchor alignment, multiple drawing layers and reference changes keep place
     .getByRole("button", { name: "Apply alignment", exact: true })
     .click();
   await ready(page);
-  await page.getByLabel("Horizontal offset (mm)").fill("-25.4");
+  await page.getByLabel("Horizontal offset (mm)").fill("");
+  await expect(page.getByLabel("Horizontal offset (mm)")).toHaveValue("");
+  await page.getByLabel("Horizontal offset (mm)").pressSequentially("-25.4");
+  await expect(page.getByLabel("Horizontal offset (mm)")).toHaveValue("-25.4");
   await page.getByLabel("Rotation adjustment (°)").fill("15");
   const adjusted = await exported(page, info, "adjusted-overlay.pdf");
   expect(adjusted.recipe.bounds.x).toBeLessThan(-72);

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { ReviewDocument } from "../documents/session";
 import { orderedPages, sourcePageDescription } from "../model";
 import { download } from "../project";
+import NumberField from "../inputs/NumberField";
 import {
   adjustment,
   alignPoints,
@@ -449,21 +450,12 @@ export default function OverlayDialog({
               </label>
               <label>
                 Opacity %{" "}
-                <input
-                  type="number"
-                  min="0"
-                  max="100"
+                <NumberField
+                  min={0}
+                  max={100}
                   aria-label="Overlay layer opacity"
                   value={Math.round(chosen.opacity * 100)}
-                  onChange={(e) => {
-                    if (Number.isFinite(e.target.valueAsNumber))
-                      edit(index, {
-                        opacity: Math.max(
-                          0,
-                          Math.min(1, e.target.valueAsNumber / 100),
-                        ),
-                      });
-                  }}
+                  onValue={(value) => edit(index, { opacity: value / 100 })}
                 />
               </label>
             </div>
@@ -539,17 +531,13 @@ export default function OverlayDialog({
                   ).map(([key, label, factor]) => (
                     <label key={key}>
                       {label}
-                      <input
-                        type="number"
+                      <NumberField
                         step="any"
                         aria-label={label}
                         value={Number((chosen[key] * factor).toFixed(6))}
-                        onChange={(e) => {
-                          if (Number.isFinite(e.target.valueAsNumber))
-                            edit(index, {
-                              [key]: e.target.valueAsNumber / factor,
-                            });
-                        }}
+                        onValue={(value) =>
+                          edit(index, { [key]: value / factor })
+                        }
                       />
                     </label>
                   ))}

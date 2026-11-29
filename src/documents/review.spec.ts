@@ -266,6 +266,18 @@ test("same-document pages, failed opening, rapid view changes and closing during
   await expect(page.getByLabel("Right sheet", { exact: true })).toHaveValue(
     "1",
   );
+  const zoomInput = page.getByLabel("Left zoom percent");
+  await zoomInput.fill("");
+  await expect(zoomInput).toHaveValue("");
+  await page.setViewportSize({ width: 980, height: 700 });
+  await expect(zoomInput).toHaveValue("");
+  await zoomInput.pressSequentially("150");
+  await expect(zoomInput).toHaveValue("150");
+  await zoomInput.fill("500");
+  await expect(zoomInput).toHaveValue("500");
+  await zoomInput.press("Enter");
+  await expect(zoomInput).toHaveValue("400");
+  await page.setViewportSize({ width: 1440, height: 1050 });
   for (const value of ["200", "50", "300", "100"])
     await page.getByLabel("Left zoom percent").fill(value);
   await expect(page.getByLabel("Left zoom percent")).toHaveValue("100");

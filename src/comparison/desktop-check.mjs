@@ -22,7 +22,9 @@ export async function verifyDesktopOverlay(app, page, directory) {
     await expect(
       page.getByRole("status", { name: "Overlay status" }),
     ).toContainText("Save canceled");
-    await page.getByLabel("Horizontal offset (mm)").fill("12.7");
+    await page.getByLabel("Horizontal offset (mm)").fill("");
+    await expect(page.getByLabel("Horizontal offset (mm)")).toHaveValue("");
+    await page.getByLabel("Horizontal offset (mm)").pressSequentially("12.7");
     await page.getByLabel("Overlay layer opacity").fill("65");
     const filePath = path.join(directory, "native-layered-overlay.pdf");
     await app.evaluate(({ dialog }, filePath) => {

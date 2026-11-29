@@ -125,6 +125,11 @@ export async function verifyDesktopDocuments(app, page, directory) {
   await expect(page.getByTestId("review-surface-left")).toBeVisible();
   await expect(page.getByTestId("review-surface-right")).toBeVisible();
   await page.getByLabel("Left zoom percent").fill("150");
+  await expect(page.getByLabel("Left zoom percent")).toHaveValue("150");
+  await page.getByLabel("Left zoom percent").fill("");
+  await expect(page.getByLabel("Left zoom percent")).toHaveValue("");
+  await page.getByLabel("Left zoom percent").pressSequentially("150");
+  await expect(page.getByLabel("Left zoom percent")).toHaveValue("150");
   await page.getByLabel("Link pan and zoom").check();
   await expect(page.getByLabel("Right zoom percent")).toHaveValue("150");
   await verifyDesktopOverlay(app, page, directory);
