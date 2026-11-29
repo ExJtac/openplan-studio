@@ -1,3 +1,4 @@
+import { verifyDesktopOverlay } from "../comparison/desktop-check.mjs";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
@@ -126,6 +127,7 @@ export async function verifyDesktopDocuments(app, page, directory) {
   await page.getByLabel("Left zoom percent").fill("150");
   await page.getByLabel("Link pan and zoom").check();
   await expect(page.getByLabel("Right zoom percent")).toHaveValue("150");
+  await verifyDesktopOverlay(app, page, directory);
   await page.getByLabel("Rotate right review view").click();
   await page.getByLabel("Left drawing viewport").focus();
   await page.keyboard.press(`${modifier}+z`);

@@ -1,3 +1,4 @@
+import OverlayDialog from "../comparison/OverlayDialog";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   ArrowLeftRight,
@@ -66,6 +67,7 @@ export default function SideBySideReview({
     left: { zoom: 1, fit: 1 },
     right: { zoom: 1, fit: 1 },
   });
+  const [overlay, setOverlay] = useState(false);
   const [active, setActive] = useState<Side>("left");
   const [linkViews, setLinkViews] = useState(false);
   const [pageOffset, setPageOffset] = useState<number | null>(null);
@@ -121,7 +123,7 @@ export default function SideBySideReview({
   }, [left, right, prepare]);
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
-      if (event.key === "Escape") {
+      if (event.key === "Escape" && !overlay) {
         event.preventDefault();
         onClose();
       }
@@ -139,7 +141,7 @@ export default function SideBySideReview({
       window.removeEventListener("keydown", key);
       unsubscribe?.();
     };
-  }, [onClose]);
+  }, [onClose, overlay]);
   const updateMetrics = useCallback((side: Side, next: ReviewMetrics) => {
     setMetrics((previous) =>
       previous[side].zoom === next.zoom && previous[side].fit === next.fit
@@ -202,6 +204,25 @@ export default function SideBySideReview({
     );
   };
   const ready = !!panes.left.document && !!panes.right.document;
+  if (overlay && ready)
+    return (
+      <OverlayDialog
+        initial={(["left", "right"] as const).map((side) => ({
+          document: panes[side].document!,
+          page: panes[side].page,
+          rotation: panes[side].rotation,
+          markups: panes[side].showMarkups,
+        }))}
+        documents={documents}
+        prepare={prepare}
+        onClose={() => {
+          setOverlay(false);
+          requestAnimationFrame(() =>
+            document.getElementById("open-drawing-overlay")?.focus(),
+          );
+        }}
+      />
+    );
   return (
     <div
       className="side-review"
@@ -239,6 +260,13 @@ export default function SideBySideReview({
         </button>
       </header>
       <div className="review-options">
+        <button
+          id="open-drawing-overlay"
+          disabled={!ready}
+          onClick={() => setOverlay(true)}
+        >
+          Overlay drawings
+        </button>
         <label>
           Arrangement
           <select
