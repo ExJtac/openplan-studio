@@ -72,18 +72,25 @@ const clipboardSchema = z
     for (const message of groupIssues(data.markups))
       ctx.addIssue({ code: "custom", message });
   });
+export function captureMarkups(
+  project: Project,
+  marks: Markup[],
+  frame: Frame,
+) {
+  return normalizeGroups(marks).map((m) => ({
+    ...transformMarkupCoordinates(
+      freezeCalibration(m, project),
+      frame.transform,
+    ),
+    page: 0,
+  }));
+}
 export function copyMarkups(project: Project, marks: Markup[], frame: Frame) {
   return JSON.stringify(
     clipboardSchema.parse({
       format: "openplan-markups",
       version: 2,
-      markups: normalizeGroups(marks).map((m) => ({
-        ...transformMarkupCoordinates(
-          freezeCalibration(m, project),
-          frame.transform,
-        ),
-        page: 0,
-      })),
+      markups: captureMarkups(project, marks, frame),
     }),
   );
 }
@@ -115,7 +122,15 @@ export function pasteMarkups(text: string, frame: Frame, page: number) {
     throw new Error(
       "The clipboard contains unsupported or invalid OpenPlan markup data.",
     );
-  const source = remapGroups(parsed.data.markups);
+  return placePaperMarkups(parsed.data.markups, frame, page);
+}
+export function placePaperMarkups(
+  marks: Markup[],
+  frame: Frame,
+  page: number,
+  anchor = { x: frame.width / 2, y: frame.height / 2 },
+) {
+  const source = remapGroups(marks);
   // Copied measurements must carry a fixed calibration; never inherit the destination page's scale.
   if (
     source.some(
@@ -129,8 +144,8 @@ export function pasteMarkups(text: string, frame: Frame, page: number) {
       "Copied measurements are missing their calibration snapshots.",
     );
   const bounds = pointBounds(source.flatMap((m) => m.points));
-  const dx = frame.width / 2 - (bounds.left + bounds.right) / 2;
-  const dy = frame.height / 2 - (bounds.top + bounds.bottom) / 2;
+  const dx = anchor.x - (bounds.left + bounds.right) / 2;
+  const dy = anchor.y - (bounds.top + bounds.bottom) / 2;
   const inverse = inverseFrame(frame);
   const created = new Date().toISOString();
   return source.map((m) =>

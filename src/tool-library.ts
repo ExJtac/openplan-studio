@@ -1,0 +1,239 @@
+import { z } from "zod";
+import {
+  markupSchema,
+  scaleSchema,
+  transformScale,
+  transformMarkupCoordinates,
+  calibrationForMarkup,
+  type Markup,
+  type Project,
+  type Point,
+  type ScaleScope,
+} from "./model";
+import { groupIssues, remapGroups } from "./markup-groups";
+import {
+  captureMarkups,
+  placePaperMarkups,
+  type Frame,
+} from "./markup-editing";
+export const savedToolSchema = z
+  .object({
+    id: z.string().min(1),
+    name: z.string().trim().min(1),
+    mode: z.enum(["drawing", "properties"]),
+    markups: z.array(markupSchema).min(1),
+  })
+  .superRefine((tool, ctx) => {
+    if (
+      tool.mode === "properties" &&
+      (tool.markups.length !== 1 || tool.markups[0].groupPath)
+    )
+      ctx.addIssue({
+        code: "custom",
+        message: "Groups and collections require drawing mode.",
+      });
+    if (
+      tool.markups.some((m) => m.page !== 0) ||
+      new Set(tool.markups.map((m) => m.id)).size !== tool.markups.length
+    )
+      ctx.addIssue({
+        code: "custom",
+        message:
+          "Saved tools require unique markup identities in paper coordinates.",
+      });
+    if (
+      tool.markups.some(
+        (m) =>
+          [
+            "length",
+            "polyline",
+            "area",
+            "perimeter",
+            "angle",
+            "volume",
+          ].includes(m.kind) && !m.calibration,
+      )
+    )
+      ctx.addIssue({
+        code: "custom",
+        message: "Saved measurements require calibration snapshots.",
+      });
+    for (const message of groupIssues(tool.markups))
+      ctx.addIssue({ code: "custom", message });
+  });
+export type SavedTool = z.infer<typeof savedToolSchema>;
+export const toolSetSchema = z
+  .object({
+    id: z.string().min(1),
+    name: z.string().trim().min(1),
+    tools: z.array(savedToolSchema),
+    baseline: scaleSchema.optional(),
+    scaleEnabled: z.boolean().default(false),
+  })
+  .refine(
+    (set) => !set.scaleEnabled || !!set.baseline,
+    "Set a baseline before enabling scaling.",
+  );
+export type ToolSet = z.infer<typeof toolSetSchema>;
+export const toolLibrarySchema = z
+  .object({
+    format: z.literal("openplan-tools"),
+    version: z.literal(1),
+    sets: z.array(toolSetSchema).min(1),
+  })
+  .superRefine((library, ctx) => {
+    if (new Set(library.sets.map((s) => s.id)).size !== library.sets.length)
+      ctx.addIssue({ code: "custom", message: "Tool set IDs must be unique." });
+    const tools = library.sets.flatMap((s) => s.tools);
+    if (new Set(tools.map((t) => t.id)).size !== tools.length)
+      ctx.addIssue({ code: "custom", message: "Tool IDs must be unique." });
+  });
+export type ToolLibrary = z.infer<typeof toolLibrarySchema>;
+export const toolLibraryKey = "openplan.tool-library.v1";
+export function emptyToolLibrary(): ToolLibrary {
+  return {
+    format: "openplan-tools",
+    version: 1,
+    sets: [
+      {
+        id: crypto.randomUUID(),
+        name: "My tools",
+        tools: [],
+        scaleEnabled: false,
+      },
+    ],
+  };
+}
+export function readToolLibrary(storage: Pick<Storage, "getItem">) {
+  const raw = storage.getItem(toolLibraryKey);
+  return raw === null
+    ? emptyToolLibrary()
+    : toolLibrarySchema.parse(JSON.parse(raw));
+}
+export function writeToolLibrary(
+  storage: Pick<Storage, "setItem">,
+  library: ToolLibrary,
+) {
+  const valid = toolLibrarySchema.parse(library);
+  storage.setItem(toolLibraryKey, JSON.stringify(valid));
+  return valid;
+}
+export function parseToolLibrary(text: string) {
+  try {
+    return toolLibrarySchema.parse(JSON.parse(text));
+  } catch {
+    throw new Error(
+      "This is not a supported OpenPlan tool library. Choose an exported .optools.json file.",
+    );
+  }
+}
+export function mergeToolLibraries(
+  library: ToolLibrary,
+  incoming: ToolLibrary,
+): ToolLibrary {
+  return toolLibrarySchema.parse({
+    ...library,
+    sets: [
+      ...library.sets,
+      ...incoming.sets.map((set) => ({
+        ...set,
+        id: crypto.randomUUID(),
+        tools: set.tools.map(cloneTool),
+      })),
+    ],
+  });
+}
+export function cloneTool(tool: SavedTool): SavedTool {
+  return {
+    ...tool,
+    id: crypto.randomUUID(),
+    markups: remapGroups(tool.markups).map((m) => ({
+      ...m,
+      id: crypto.randomUUID(),
+    })),
+  };
+}
+export function saveTool(
+  name: string,
+  project: Project,
+  marks: Markup[],
+  frame: Frame,
+): SavedTool {
+  return savedToolSchema.parse({
+    id: crypto.randomUUID(),
+    name,
+    mode: marks.length === 1 && !marks[0].groupPath ? "properties" : "drawing",
+    markups: captureMarkups(project, marks, frame),
+  });
+}
+export function toolProperties(tool: SavedTool) {
+  const m = tool.markups[0];
+  return {
+    color: m.color,
+    width: m.width,
+    opacity: m.opacity,
+    fillColor: m.fillColor,
+    fillOpacity: m.fillOpacity,
+    dash: m.dash,
+    subject: m.subject,
+    layer: m.layer,
+    depthMeters: m.depthMeters,
+  };
+}
+export function placeTool(
+  tool: SavedTool,
+  set: ToolSet,
+  project: Project,
+  frame: Frame,
+  page: number,
+  anchor: Point,
+  scope: ScaleScope,
+): Markup[] {
+  const [a, b, c, d, e, f] = frame.transform;
+  const paperAnchor = {
+    x: a * anchor.x + c * anchor.y + e,
+    y: b * anchor.x + d * anchor.y + f,
+  };
+  let marks = tool.markups;
+  let target: ReturnType<typeof calibrationForMarkup> | undefined;
+  if (set.scaleEnabled) {
+    if (!set.baseline)
+      throw new Error(
+        "Set a tool-set baseline before matching the drawing scale.",
+      );
+    target = calibrationForMarkup(
+      project,
+      { ...marks[0], page, points: [anchor] },
+      scope,
+    );
+    if (target.kind === "unresolved" || !target.scale)
+      throw new Error(
+        "The placement point has no unambiguous scale. Select a page or region scale, or turn off Match drawing scale.",
+      );
+    const scale = transformScale(target.scale, frame.transform);
+    const sx = set.baseline.metersPerPoint / scale.metersPerPoint,
+      sy =
+        (set.baseline.metersPerPointY ?? set.baseline.metersPerPoint) /
+        (scale.metersPerPointY ?? scale.metersPerPoint);
+    marks = marks.map((m) =>
+      transformMarkupCoordinates(m, [sx, 0, 0, sy, 0, 0]),
+    );
+  }
+  const placed = placePaperMarkups(marks, frame, page, paperAnchor);
+  if (target && target.kind !== "unresolved" && target.scale) {
+    for (const m of placed) {
+      const resolved = calibrationForMarkup(project, m, scope);
+      if (
+        resolved.kind === "unresolved" ||
+        !resolved.scale ||
+        resolved.scale.metersPerPoint !== target.scale.metersPerPoint ||
+        (resolved.scale.metersPerPointY ?? resolved.scale.metersPerPoint) !==
+          (target.scale.metersPerPointY ?? target.scale.metersPerPoint)
+      )
+        throw new Error(
+          "The scaled tool crosses different or unresolved scales. Choose an explicit page or region scale, or turn off Match drawing scale.",
+        );
+    }
+  }
+  return placed;
+}

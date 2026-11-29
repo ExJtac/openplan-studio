@@ -999,7 +999,31 @@ export function transformMarkupCoordinates(
   markup: Markup,
   matrix: number[],
 ): Markup {
+  validateMarkupTransform(matrix);
   const [a, b, c, d, e, f] = matrix;
+  const original = markup.calibration;
+  let calibration = original;
+  if (original?.kind === "unresolved")
+    calibration = { ...original, regionIds: [] };
+  else if (original) {
+    const scale = original.scale;
+    calibration = {
+      kind: "imported",
+      scale: scale ? transformScale(scale, matrix) : null,
+    };
+  }
+  return markupSchema.parse({
+    ...markup,
+    calibration,
+    points: markup.points.map((p) => ({
+      x: a * p.x + c * p.y + e,
+      y: b * p.x + d * p.y + f,
+    })),
+  });
+}
+
+function validateMarkupTransform(matrix: number[]) {
+  const [a, b, c, d] = matrix;
   if (
     matrix.length !== 6 ||
     !matrix.every(Number.isFinite) ||
@@ -1011,35 +1035,19 @@ export function transformMarkupCoordinates(
     throw new Error(
       "Markup transfer requires an orthogonal PDF page transform.",
     );
-  const original = markup.calibration;
-  let calibration = original;
-  if (original?.kind === "unresolved")
-    calibration = { ...original, regionIds: [] };
-  else if (original) {
-    const scale = original.scale;
-    calibration = {
-      kind: "imported",
-      scale: scale
-        ? scaleSchema.parse({
-            ...scale,
-            metersPerPoint:
-              a !== 0
-                ? scale.metersPerPoint / Math.abs(a)
-                : (scale.metersPerPointY ?? scale.metersPerPoint) / Math.abs(c),
-            metersPerPointY:
-              b !== 0
-                ? scale.metersPerPoint / Math.abs(b)
-                : (scale.metersPerPointY ?? scale.metersPerPoint) / Math.abs(d),
-          })
-        : null,
-    };
-  }
-  return markupSchema.parse({
-    ...markup,
-    calibration,
-    points: markup.points.map((p) => ({
-      x: a * p.x + c * p.y + e,
-      y: b * p.x + d * p.y + f,
-    })),
+}
+export function transformScale(scale: Scale, matrix: number[]): Scale {
+  validateMarkupTransform(matrix);
+  const [a, b, c, d] = matrix;
+  return scaleSchema.parse({
+    ...scale,
+    metersPerPoint:
+      a !== 0
+        ? scale.metersPerPoint / Math.abs(a)
+        : (scale.metersPerPointY ?? scale.metersPerPoint) / Math.abs(c),
+    metersPerPointY:
+      b !== 0
+        ? scale.metersPerPoint / Math.abs(b)
+        : (scale.metersPerPointY ?? scale.metersPerPoint) / Math.abs(d),
   });
 }

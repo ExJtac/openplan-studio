@@ -1,3 +1,18 @@
+import ToolChest from "./ToolChest";
+import {
+  emptyToolLibrary,
+  readToolLibrary,
+  writeToolLibrary,
+  toolLibraryKey,
+  saveTool,
+  toolProperties,
+  placeTool,
+  parseToolLibrary,
+  mergeToolLibraries,
+  type SavedTool,
+  type ToolSet,
+  type ToolLibrary,
+} from "./tool-library";
 import {
   groupMarkups,
   ungroupMarkups,
@@ -66,6 +81,7 @@ import {
   markupSchema,
   calibrationForMarkup,
   markupScale,
+  transformScale,
   updatePageScales,
   scaleForPage,
   type ScalePage,
@@ -214,11 +230,34 @@ export default function App() {
         ? { kind: "region", id: scaleScopeValue.slice(7) }
         : { kind: "auto" };
   const [filter, setFilter] = useState(""),
-    [tab, setTab] = useState<"pages" | "bookmarks" | "layers">("pages"),
+    [tab, setTab] = useState<"pages" | "bookmarks" | "layers" | "tools">(
+      "pages",
+    ),
     [search, setSearch] = useState(""),
     [searchResults, setSearchResults] = useState<
       { page: number; text: string }[]
     >([]);
+  const [initialLibrary] = useState(() => {
+    try {
+      return { library: readToolLibrary(localStorage), error: "" };
+    } catch (error) {
+      return {
+        library: emptyToolLibrary(),
+        error:
+          error instanceof Error
+            ? error.message
+            : "Tool library could not be read.",
+      };
+    }
+  });
+  const [library, setLibrary] = useState(initialLibrary.library),
+    [libraryError, setLibraryError] = useState(initialLibrary.error);
+  const [recentTools, setRecentTools] = useState<SavedTool[]>([]),
+    [repeatTool, setRepeatTool] = useState(true);
+  const [activeSaved, setActiveSaved] = useState<{
+    tool: SavedTool;
+    set: ToolSet;
+  } | null>(null);
   const insertInput = useRef<HTMLInputElement>(null);
   const input = useRef<HTMLInputElement>(null),
     workspace = useRef<HTMLDivElement>(null);
@@ -285,6 +324,7 @@ export default function App() {
     setBytes(data);
     setOriginals(sourceFiles);
     setPendingInsert(null);
+    setActiveSaved(null);
     setSourcesOpen(false);
     setCropSession(null);
     setScaleSession(null);
@@ -334,6 +374,7 @@ export default function App() {
       throw error;
     }
     onCommit();
+    setActiveSaved(null);
     setProject(next);
     setBytes(nextState.pdf);
     setOriginals(nextState.originals);
@@ -642,15 +683,15 @@ export default function App() {
           ? await window.desktop.readMarkupClipboard()
           : await navigator.clipboard.readText());
       const copies = pasteMarkups(content, await frameForPage(), page);
-      change({ ...project, markups: [...project.markups, ...copies] });
+      appendMarkups(copies);
+      setActiveSaved(null);
       setTool("select");
-      setWorkingDraft(null);
-      setSelected(copies.map((m) => m.id));
       setNotice(
         `${copies.length} markup(s) pasted at original paper size with fixed calibration.`,
       );
     });
   const selectAll = () => {
+    setActiveSaved(null);
     setTool("select");
     setWorkingDraft(null);
     setSelected(
@@ -760,7 +801,168 @@ export default function App() {
     void run("Exporting markup register…", async () => {
       await saveFile(markupCSV(project), "markup-register.csv", "text/csv");
     });
+  const updateLibrary = (next: ToolLibrary) => {
+    if (libraryError)
+      throw new Error("Recover the stored tool library before changing it.");
+    const saved = writeToolLibrary(localStorage, next);
+    setLibrary(saved);
+    setActiveSaved(null);
+    setWorkingDraft(null);
+  };
+  const useSavedTool = (saved: SavedTool, set: ToolSet) => {
+    if (!doc || busy) return;
+    setWorkingDraft(null);
+    setSelected([]);
+    setActiveSaved({ tool: saved, set });
+    setTool(saved.mode === "drawing" ? "select" : saved.markups[0].kind);
+    if (saved.mode === "properties") {
+      const style = toolProperties(saved);
+      setColor(style.color);
+      setWidth(style.width);
+      setSubject(style.subject ?? "");
+      setLayer(style.layer);
+      setDepth(style.depthMeters / units[depthUnit]);
+      setComment("");
+    }
+    setNotice(
+      saved.mode === "drawing"
+        ? `Click to place ${saved.name}. Escape cancels.`
+        : `Draw new geometry using ${saved.name}. Destination calibration applies.`,
+    );
+  };
+  const recordRecent = async (marks: Markup[]) => {
+    try {
+      const recent = saveTool(
+        marks.length === 1
+          ? marks[0].subject || marks[0].kind
+          : marks[0].groupPath?.[0].name || "Collection",
+        project,
+        marks,
+        await frameForPage(),
+      );
+      setRecentTools((tools) => [recent, ...tools].slice(0, 20));
+    } catch (error) {
+      reportError(error);
+    }
+  };
+  const appendMarkups = (marks: Markup[]) => {
+    change({ ...project, markups: [...project.markups, ...marks] });
+    setSelected(marks.map((m) => m.id));
+    setWorkingDraft(null);
+    void recordRecent(marks);
+  };
+  const saveSelectionTool = (setId: string, name: string) =>
+    void run("Saving reusable tool…", async () => {
+      const saved = saveTool(
+        name,
+        project,
+        selectedMarkups,
+        await frameForPage(),
+      );
+      updateLibrary({
+        ...library,
+        sets: library.sets.map((set) =>
+          set.id === setId ? { ...set, tools: [...set.tools, saved] } : set,
+        ),
+      });
+      setNotice(`Saved ${saved.name} to the tool library.`);
+    });
+  const setToolBaseline = (setId: string, source: "page" | "selection") =>
+    void run("Setting tool scale…", async () => {
+      const scales =
+        source === "page"
+          ? [project.scales[page]]
+          : selectedMarkups.map((m) => {
+              if (measurementKinds.has(m.kind) && m.kind !== "count")
+                return markupScale(m, project.scales[page]);
+              const c = calibrationForMarkup(project, m, scaleScope);
+              return c.kind === "unresolved" ? undefined : c.scale;
+            });
+      if (!scales.length || scales.some((s) => !s))
+        throw new Error(
+          "Assign an unambiguous scale before using it as a tool-set baseline.",
+        );
+      const scale = scales[0]!;
+      if (
+        scales.some(
+          (s) =>
+            s!.metersPerPoint !== scale.metersPerPoint ||
+            (s!.metersPerPointY ?? s!.metersPerPoint) !==
+              (scale.metersPerPointY ?? scale.metersPerPoint),
+        )
+      )
+        throw new Error(
+          "The selection uses different scales. Choose one scale or use the page scale.",
+        );
+      const baseline = transformScale(scale, (await frameForPage()).transform);
+      updateLibrary({
+        ...library,
+        sets: library.sets.map((set) =>
+          set.id === setId ? { ...set, baseline, scaleEnabled: true } : set,
+        ),
+      });
+      setNotice(
+        "Tool-set baseline saved. Saved drawings will match the destination scale when placed.",
+      );
+    });
+  const placeSavedTool = (point: Point) =>
+    void run("Placing saved tool…", async () => {
+      if (!activeSaved) return;
+      const marks = placeTool(
+        activeSaved.tool,
+        activeSaved.set,
+        project,
+        await frameForPage(),
+        page,
+        point,
+        scaleScope,
+      );
+      appendMarkups(marks);
+      if (!repeatTool) {
+        setActiveSaved(null);
+        setTool("select");
+      }
+      setNotice(
+        `Placed ${activeSaved.tool.name}. Measurement quantities retained.${marks.some((m) => project.hiddenLayers.includes(m.layer)) ? " Some placed layers are hidden." : ""}`,
+      );
+    });
+  const importTools = (file: File) =>
+    void run("Importing tool library…", async () => {
+      const incoming = parseToolLibrary(await file.text());
+      updateLibrary(mergeToolLibraries(library, incoming));
+      setNotice(
+        `Imported ${incoming.sets.length} tool set(s). Existing sets retained.`,
+      );
+    });
+  const resetTools = () => {
+    if (
+      !window.confirm(
+        "Back up the unreadable library and start with an empty library?",
+      )
+    )
+      return;
+    void run("Backing up tool library…", async () => {
+      const raw = localStorage.getItem(toolLibraryKey);
+      if (
+        raw !== null &&
+        !(await saveFile(
+          raw,
+          "OpenPlan-library-backup.optools.json",
+          "application/json",
+        ))
+      )
+        return;
+      const next = writeToolLibrary(localStorage, emptyToolLibrary());
+      setLibrary(next);
+      setLibraryError("");
+      setActiveSaved(null);
+      setNotice("Stored library backed up and reset.");
+    });
+  };
   const createMarkup = (p: Point): Markup => ({
+    ...(activeSaved?.tool.mode === "properties"
+      ? toolProperties(activeSaved.tool)
+      : {}),
     id: crypto.randomUUID(),
     page,
     kind:
@@ -787,9 +989,12 @@ export default function App() {
       ? { ...m, calibration: calibrationForMarkup(project, m, scaleScope) }
       : m;
   const commit = (m: Markup) => {
-    change({ ...project, markups: [...project.markups, withCalibration(m)] });
-    setSelected([m.id]);
-    setWorkingDraft(null);
+    const markup = withCalibration(m);
+    appendMarkups([markup]);
+    if (activeSaved && !repeatTool) {
+      setActiveSaved(null);
+      setTool("select");
+    }
   };
   const start = (p: Point) => {
     if (tool === "text" || tool === "count") {
@@ -881,12 +1086,14 @@ export default function App() {
     commit(current);
   };
   const pickTool = (t: Tool) => {
+    setActiveSaved(null);
     setWorkingDraft(null);
     setTool(t);
     setRegionToRedraw(null);
     setSelected([]);
   };
   const switchPage = (p: number) => {
+    setActiveSaved(null);
     setPage(p);
     setScaleScopeValue("auto");
     setRegionToRedraw(null);
@@ -941,12 +1148,27 @@ export default function App() {
         }
       }
       if (e.key === "Escape") {
+        setActiveSaved(null);
         setOrganizerOpen(false);
         setSourcesOpen(false);
         setWorkingDraft(null);
         setSelected([]);
         setTool("select");
         setRegionToRedraw(null);
+      }
+      if (
+        !e.metaKey &&
+        !e.ctrlKey &&
+        !e.altKey &&
+        /^[1-9]$/.test(e.key) &&
+        doc
+      ) {
+        const set = library.sets[0],
+          saved = set.tools[Number(e.key) - 1];
+        if (saved) {
+          e.preventDefault();
+          useSavedTool(saved, set);
+        }
       }
       if (e.key === "Enter") finish();
       if (e.key === "Delete" || e.key === "Backspace") {
@@ -991,8 +1213,7 @@ export default function App() {
         selectedMarkups,
         await frameForPage(),
       );
-      change({ ...project, markups: [...project.markups, ...copies] });
-      setSelected(copies.map((m) => m.id));
+      appendMarkups(copies);
     });
   const editSelection = (update: Partial<Markup>) => {
     try {
@@ -1201,8 +1422,53 @@ export default function App() {
               <Layers size={15} />
               Layers
             </button>
+            <button
+              className={tab === "tools" ? "active" : ""}
+              onClick={() => setTab("tools")}
+            >
+              Tools
+            </button>
           </div>
-          {tab === "pages" ? (
+          {tab === "tools" ? (
+            <ToolChest
+              library={library}
+              error={libraryError}
+              recent={recentTools}
+              repeat={repeatTool}
+              busy={!!busy}
+              canSave={!!selectedMarkups.length}
+              activeId={activeSaved?.tool.id}
+              onChange={updateLibrary}
+              onSave={saveSelectionTool}
+              onUse={useSavedTool}
+              onRepeat={setRepeatTool}
+              onClearRecent={() => setRecentTools([])}
+              onBaseline={setToolBaseline}
+              onExport={(name, content) =>
+                void run("Exporting tools…", async () => {
+                  if (await saveFile(content, name, "application/json"))
+                    setNotice("Tool library exported.");
+                })
+              }
+              onImport={importTools}
+              onReset={resetTools}
+              onRecover={() =>
+                void run("Recovering stored library…", async () => {
+                  const raw = localStorage.getItem(toolLibraryKey);
+                  if (raw === null)
+                    throw new Error(
+                      "No stored library is available to download.",
+                    );
+                  await saveFile(
+                    raw,
+                    "OpenPlan-library-recovery.optools.json",
+                    "application/json",
+                  );
+                })
+              }
+              onError={reportError}
+            />
+          ) : tab === "pages" ? (
             <>
               <div className="panel-heading">
                 DOCUMENT <span>{pages.length} pages</span>
@@ -1532,6 +1798,11 @@ export default function App() {
                 draft={draft}
                 selected={selected}
                 groupMembers={groupMembers}
+                onPlace={
+                  activeSaved?.tool.mode === "drawing"
+                    ? placeSavedTool
+                    : undefined
+                }
                 onPoint={start}
                 onDrag={drag}
                 onFinish={finish}
@@ -1903,13 +2174,15 @@ export default function App() {
           <div className="tool-hint">
             <span>QUICK TIP</span>
             <p>
-              {multiTools.has(tool)
-                ? "Click each vertex, then press Enter or Finish. Escape cancels."
-                : tool === "text"
-                  ? "Enter your text in Label / comment, then click the drawing."
-                  : tool === "select"
-                    ? "Shift-click or drag a box to select multiple markups. Drag a selection to move it; use Delete to remove it."
-                    : "Click and drag on the drawing. Escape returns to Select."}
+              {activeSaved?.tool.mode === "drawing"
+                ? `Click to place ${activeSaved.tool.name}. Escape cancels. ${repeatTool ? "Repeat placement is on." : "Place once, then select."}`
+                : multiTools.has(tool)
+                  ? "Click each vertex, then press Enter or Finish. Escape cancels."
+                  : tool === "text"
+                    ? "Enter your text in Label / comment, then click the drawing."
+                    : tool === "select"
+                      ? "Shift-click or drag a box to select multiple markups. Drag a selection to move it; use Delete to remove it."
+                      : "Click and drag on the drawing. Escape returns to Select."}
             </p>
             {draft && multiTools.has(tool) && (
               <button className="primary" onClick={finish}>
@@ -1990,6 +2263,7 @@ export default function App() {
                       reportError(error);
                       return;
                     }
+                    setActiveSaved(null);
                     setTool("select");
                     setWorkingDraft(null);
                   }}

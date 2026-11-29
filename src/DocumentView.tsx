@@ -15,6 +15,7 @@ export default function DocumentView({
   selected,
   groupMembers,
   onPoint,
+  onPlace,
   onDrag,
   onFinish,
   onSelect,
@@ -33,6 +34,7 @@ export default function DocumentView({
   selected: string[];
   groupMembers: boolean;
   onPoint: (p: Point) => void;
+  onPlace?: (p: Point) => void;
   onDrag: (p: Point) => void;
   onFinish: () => void;
   onSelect: (ids: string[]) => void;
@@ -217,12 +219,17 @@ export default function DocumentView({
           data-testid="drawing-surface"
           data-source-page={page + 1}
           className={
-            "drawing-surface " + (tool === "select" ? "" : "crosshair")
+            "drawing-surface " +
+            (tool === "select" && !onPlace ? "" : "crosshair")
           }
           viewBox={`0 0 ${view.width} ${view.height}`}
           onPointerDown={(e) => {
             if (e.button !== 0) return;
             e.preventDefault();
+            if (onPlace) {
+              onPlace(point(e));
+              return;
+            }
             if (tool === "select") {
               const p = point(e);
               const initial =
@@ -349,11 +356,14 @@ export default function DocumentView({
                 scale={project.scales[page]}
                 selected={selected.includes(m.id)}
                 onSelect={
-                  tool === "select" ? (e) => startEdit(e, m) : undefined
+                  tool === "select" && !onPlace
+                    ? (e) => startEdit(e, m)
+                    : undefined
                 }
               />
             ))}
           {tool === "select" &&
+            !onPlace &&
             selectedShape &&
             selectedShape.points.map((p, i) => {
               if (

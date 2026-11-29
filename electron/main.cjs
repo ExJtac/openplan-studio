@@ -141,7 +141,10 @@ app
         throw new Error("Invalid save request");
       const name = path.basename(input.name);
       const extension = path.extname(name).slice(1);
-      if (!["pdf", "ops", "csv"].includes(extension))
+      if (
+        !["pdf", "ops", "csv"].includes(extension) &&
+        !name.endsWith(".optools.json")
+      )
         throw new Error("Unsupported export format");
       const result = await dialog.showSaveDialog(main, {
         defaultPath: name,

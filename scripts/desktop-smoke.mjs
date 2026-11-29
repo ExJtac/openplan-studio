@@ -12,13 +12,21 @@ import {
 } from "pdf-lib";
 import JSZip from "jszip";
 await fs.mkdir("test-results/desktop", { recursive: true });
+const profile = await fs.mkdtemp(path.resolve("test-results/desktop/profile-"));
 const app = await electron.launch({
-  args: process.env.OPENPLAN_EXECUTABLE ? [] : ["."],
+  args: [
+    ...(process.env.OPENPLAN_EXECUTABLE ? [] : ["."]),
+    `--user-data-dir=${profile}`,
+  ],
   ...(process.env.OPENPLAN_EXECUTABLE
     ? { executablePath: process.env.OPENPLAN_EXECUTABLE }
     : {}),
 });
 try {
+  assert.equal(
+    path.resolve(await app.evaluate(({ app }) => app.getPath("userData"))),
+    path.resolve(profile),
+  );
   const page = await app.firstWindow();
   page.setDefaultTimeout(30_000);
   const errors = [];
@@ -583,6 +591,58 @@ try {
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await page.locator(".busy-shield").waitFor({ state: "hidden" });
   assert.equal(await page.locator("tbody tr").count(), 2);
+  await page.locator("tbody tr").first().click();
+  await page.getByRole("button", { name: "Tools", exact: true }).click();
+  await page
+    .getByLabel("Tool or set name", { exact: true })
+    .fill("Desktop assembly");
+  await page
+    .getByRole("button", { name: "Save selection as tool", exact: true })
+    .click();
+  await page
+    .getByText("Saved Desktop assembly to the tool library.", { exact: true })
+    .waitFor();
+  const toolsOutput = path.resolve("test-results/desktop/library.optools.json");
+  await app.evaluate(({ dialog }, target) => {
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath: target });
+  }, toolsOutput);
+  await page
+    .getByRole("button", { name: "Export library", exact: true })
+    .click();
+  await page.locator(".busy-shield").waitFor({ state: "hidden" });
+  await page.getByText("Tool library exported.", { exact: true }).waitFor();
+  const library = JSON.parse(await fs.readFile(toolsOutput, "utf8"));
+  assert.equal(library.sets[0].tools[0].name, "Desktop assembly");
+  assert.equal(library.sets[0].tools[0].markups.length, 2);
+  // Save generated document before reloading so this is a normal renderer restart.
+  await app.evaluate(({ dialog }, target) => {
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath: target });
+  }, groupOutput);
+  await page.getByRole("button", { name: "Save project", exact: true }).click();
+  await page.getByText("Editable project saved", { exact: true }).waitFor();
+  await page.reload();
+  await page.getByLabel("Open PDF or project").setInputFiles(groupOutput);
+  await page.getByText("Document opened locally", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Tools", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Use tool Desktop assembly", exact: true })
+    .click();
+  await page
+    .getByTestId("drawing-surface")
+    .click({ position: { x: 180, y: 180 } });
+  await page.locator(".busy-shield").waitFor({ state: "hidden" });
+  assert.equal(await page.locator("tbody tr").count(), 4);
+  assert.match(await page.locator("tbody tr").last().innerText(), /40 m/);
+  await page.keyboard.press("Escape");
+  await page.getByLabel("Import tool library").setInputFiles(toolsOutput);
+  await page.getByText(/Imported 1 tool set/).waitFor();
+  assert.equal(
+    await page
+      .getByLabel("Tool set", { exact: true })
+      .locator("option")
+      .count(),
+    2,
+  );
   assert.deepEqual(errors, []);
 } finally {
   try {
@@ -605,9 +665,10 @@ try {
       });
     } finally {
       await app.close();
+      await fs.rm(profile, { recursive: true, force: true });
     }
   }
 }
 console.log(
-  "Desktop smoke passed: sandboxed PDF viewing, native project save/reopen, cancellation, editable PDF export/reopen, native sheet extraction, PDF insertion, original-file recovery, bookmark navigation and non-destructive crop save/export/reopen, fixed scale-region measurements, scale presets, batch assignment, region boundary redraw, native viewport import/export/reopen, foreign measurement conversion/project reopening, system markup clipboard, multi-selection batch edit/delete/undo and persistent group save/reopen/copy/paste.",
+  "Desktop smoke passed: sandboxed PDF viewing, native project save/reopen, cancellation, editable PDF export/reopen, native sheet extraction, PDF insertion, original-file recovery, bookmark navigation and non-destructive crop save/export/reopen, fixed scale-region measurements, scale presets, batch assignment, region boundary redraw, native viewport import/export/reopen, foreign measurement conversion/project reopening, system markup clipboard, multi-selection batch edit/delete/undo and persistent group save/reopen/copy/paste and tool-library save/reload/place/export/import in an isolated profile.",
 );
