@@ -1,0 +1,54 @@
+import type { ReactNode } from "react";
+
+export type DocumentSeed = File | "sample";
+export function documentName(seed?: DocumentSeed) {
+  return seed === "sample" ? "Sample drawing" : (seed?.name ?? "Drawing desk");
+}
+export type DocumentStatus = {
+  name: string;
+  loaded: boolean;
+  dirty: boolean;
+  busy: string;
+};
+export type DocumentActions = {
+  save: () => Promise<boolean | undefined>;
+  dispose: () => Promise<void>;
+};
+export type DocumentSessionProps = {
+  id: string;
+  active: boolean;
+  blocked: boolean;
+  seed?: DocumentSeed;
+  tabs: ReactNode;
+  onOpen: () => void;
+  onFiles: (files: File[]) => void;
+  onSample: () => void;
+  onStatus: (id: string, status: DocumentStatus) => void;
+  onLoaded: (id: string) => void;
+  onRegister: (id: string, actions: DocumentActions | null) => void;
+};
+
+/** A document keeps ownership until PDF.js confirms worker cleanup. */
+export class DocumentResources<
+  T extends { loadingTask: { destroy(): Promise<void> } },
+> {
+  private owned = new Set<T>();
+  own(document: T): T {
+    this.owned.add(document);
+    return document;
+  }
+  async release(document: T) {
+    await document.loadingTask.destroy();
+    this.owned.delete(document);
+  }
+  async dispose() {
+    const results = await Promise.allSettled(
+      [...this.owned].map((document) => this.release(document)),
+    );
+    const failures = results.filter((result) => result.status === "rejected");
+    if (failures.length)
+      throw new Error(
+        "PDF resources could not be closed. Retry closing this document.",
+      );
+  }
+}

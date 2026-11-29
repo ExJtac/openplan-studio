@@ -52,6 +52,7 @@ test("review, measure, undo, save, reopen and export", async ({
   const projectPath = info.outputPath("review.ops");
   await saved.saveAs(projectPath);
   await page.getByRole("button", { name: "Open sample drawing" }).click();
+  await expect(page.getByTestId("drawing-surface")).toBeVisible();
   await expect(page.locator("tbody tr")).toHaveCount(0);
   await page.getByLabel("Open PDF or project").setInputFiles(projectPath);
   await expect(page.locator("tbody tr")).toHaveCount(3);
@@ -104,6 +105,7 @@ test("calibration, text search, CSV and invalid files", async ({
     buffer: Buffer.from("not a pdf"),
   });
   await expect(page.getByRole("alert")).toBeVisible();
+  await page.getByRole("tab", { name: "North House — A-101.pdf" }).click();
   await expect(page.locator("tbody tr")).toHaveCount(1);
 });
 

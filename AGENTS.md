@@ -4,6 +4,7 @@ Build an independent, open-source desktop drawing review application. Preserve o
 
 - PDF geometry is stored in PDF user-space coordinates. Page viewport transforms own display conversion. Scale and measurement semantics belong to `src/model.ts`.
 - The shared markup renderer owns appearance in both the workspace and export. Fix producing representations before downstream workarounds.
+- Each document session owns its project, original files, PDF resources, undo history and view state. The workspace owns document commands, aggregate close protection and shared tool libraries. Only the active session may subscribe to edit/clipboard events; retain failed PDF cleanup ownership for retry.
 - Keep Electron renderer isolation and sandboxing enabled. Native code owns dialogs and writes; the renderer must not receive arbitrary filesystem authority.
 - Preserve document bytes, markup identity, layers, units, and source page associations across save/reopen and page operations. Project format 11 maps working pages through `pageSources` to immutable original files; repeated sheets must not create fake originals or share mutable markup/group/scale identities. Interpret older contiguous ranges only at the project migration boundary. Sheet revisions retain predecessors and record lineage; navigation resolves excluded predecessors to included revisions through the shared model owner.
 - Add tests for meaningful behavior at public UI or owning boundaries. Use numeric tolerances for floating-point measurements.

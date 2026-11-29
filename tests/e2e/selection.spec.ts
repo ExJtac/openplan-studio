@@ -262,6 +262,7 @@ test("Escape cancels selection gestures, shortcuts respect text fields and a fai
     mimeType: "application/pdf",
     buffer: Buffer.from(input.pdf),
   });
+  await expect(page.getByTestId("drawing-surface")).toBeVisible();
   await expect(page.locator(".register tbody tr")).toHaveCount(0);
   await page.keyboard.press("ControlOrMeta+v");
   await expect(page.locator(".register tbody tr")).toHaveCount(3);

@@ -1,5 +1,11 @@
 const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("desktop", {
+  openFiles: () => ipcRenderer.invoke("open-files"),
+  onDocumentCommand: (callback) => {
+    const listener = (_event, command) => callback(command);
+    ipcRenderer.on("document-command", listener);
+    return () => ipcRenderer.removeListener("document-command", listener);
+  },
   onEditCommand: (callback) => {
     const listener = (_event, command) => callback(command);
     ipcRenderer.on("edit-command", listener);

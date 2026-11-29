@@ -70,6 +70,7 @@ test("bookmarks navigate stable sheets after reorder, exclusion, insertion and p
   await expect(
     page.getByText("Document opened locally", { exact: true }),
   ).toBeVisible();
+  await page.getByRole("button", { name: "Bookmarks", exact: true }).click();
   await bookmark("Legacy destination").last().click();
   await expect(current).toContainText("Page 4 / 5");
   await expect(bookmark("Legacy destination").first()).toBeDisabled();
@@ -77,6 +78,7 @@ test("bookmarks navigate stable sheets after reorder, exclusion, insertion and p
   await page
     .getByRole("button", { name: "Open sample drawing", exact: true })
     .click();
+  await page.getByRole("button", { name: "Bookmarks", exact: true }).click();
   await expect(
     page.getByText("This PDF has no readable bookmarks."),
   ).toBeVisible();

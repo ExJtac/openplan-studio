@@ -48,6 +48,27 @@ async function createWindow() {
     )
       return;
     const key = input.key.toLowerCase();
+    const documentCommand =
+      key === "tab" && input.control
+        ? input.shift
+          ? "previous"
+          : "next"
+        : key === "s"
+          ? input.shift
+            ? "save-all"
+            : "save"
+          : !input.shift && key === "o"
+            ? "open"
+            : !input.shift && key === "n"
+              ? "new"
+              : !input.shift && key === "w"
+                ? "close"
+                : null;
+    if (documentCommand) {
+      event.preventDefault();
+      contents.send("document-command", documentCommand);
+      return;
+    }
     const command =
       key === "a"
         ? "select-all"
@@ -73,10 +94,10 @@ async function createWindow() {
       buttons: ["Keep editing", "Discard changes"],
       defaultId: 0,
       cancelId: 0,
-      title: "Unsaved project",
-      message: "Discard unsaved project changes?",
+      title: "Close workspace",
+      message: "Close all documents and discard unsaved changes?",
       detail:
-        "Save an editable .ops project to keep your markups and page scales.",
+        "Documents have unsaved changes or an operation is still running. Keep editing to finish operations and save editable .ops projects.",
     });
     if (choice === 1) event.preventDefault();
   });
@@ -142,6 +163,25 @@ app
       )
         throw new Error("Untrusted desktop request");
     };
+    ipcMain.handle("open-files", async (event) => {
+      trustedRequest(event);
+      const result = await dialog.showOpenDialog(main, {
+        title: "Open PDFs or projects",
+        properties: ["openFile", "multiSelections"],
+        filters: [
+          { name: "PDFs and OpenPlan projects", extensions: ["pdf", "ops"] },
+        ],
+      });
+      if (result.canceled) return [];
+      const files = [];
+      for (const selected of result.filePaths) {
+        files.push({
+          name: path.basename(selected),
+          data: await fs.readFile(selected),
+        });
+      }
+      return files;
+    });
     ipcMain.handle("edit-text", (event, command) => {
       trustedRequest(event);
       if (!["undo", "redo", "select-all"].includes(command))
@@ -221,7 +261,31 @@ app
               },
             ]
           : []),
-        { label: "File", submenu: [{ role: "close" }] },
+        {
+          label: "File",
+          submenu: [
+            ...[
+              ["new", "New Document Tab", "CmdOrCtrl+N"],
+              ["open", "Open PDFs or Projects…", "CmdOrCtrl+O"],
+              ["save", "Save Project…", "CmdOrCtrl+S"],
+              ["save-all", "Save All Edited Projects…", "CmdOrCtrl+Shift+S"],
+              ["close", "Close Document", "CmdOrCtrl+W"],
+              ["next", "Next Document", "Ctrl+Tab"],
+              ["previous", "Previous Document", "Ctrl+Shift+Tab"],
+            ].map(([command, label, accelerator]) => ({
+              id: `document-${command}`,
+              label,
+              accelerator,
+              click: () => main?.webContents.send("document-command", command),
+            })),
+            { type: "separator" },
+            {
+              role: "close",
+              label: "Close Window",
+              accelerator: "CmdOrCtrl+Shift+W",
+            },
+          ],
+        },
         {
           label: "Edit",
           submenu: [

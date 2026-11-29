@@ -1,3 +1,4 @@
+import { verifyDesktopDocuments } from "../src/documents/desktop-check.mjs";
 import { _electron as electron } from "playwright";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
@@ -122,6 +123,7 @@ try {
     .getByRole("button", { name: "Move source page 2 up", exact: true })
     .click();
   await page.getByLabel("Select source page 1").check();
+  await page.getByLabel("PDF export mode").selectOption("annotations");
   const extractOutput = path.join(outputDirectory, "extracted.pdf");
   await app.evaluate(({ dialog }, target) => {
     dialog.showSaveDialog = async () => ({ canceled: false, filePath: target });
@@ -212,6 +214,7 @@ try {
   await app.evaluate(({ dialog }, target) => {
     dialog.showSaveDialog = async () => ({ canceled: false, filePath: target });
   }, croppedOutput);
+  await page.getByLabel("PDF export mode").selectOption("annotations");
   await page.getByRole("button", { name: "Export PDF", exact: true }).click();
   await page
     .getByText(/^PDF exported with editable annotation objects/)
@@ -633,7 +636,14 @@ try {
   }, groupOutput);
   await page.getByRole("button", { name: "Save project", exact: true }).click();
   await page.getByText("Editable project saved", { exact: true }).waitFor();
+  // Other generated tabs may still be dirty; this verifier owns and discards
+  // them for the renderer-restart check. The tab checkpoint separately proves
+  // that a dirty background document protects native window close.
+  await app.evaluate(({ dialog }) => {
+    dialog.showMessageBoxSync = () => 1;
+  });
   await page.reload();
+  await verifyDesktopDocuments(app, page, outputDirectory);
   await page.getByLabel("Open PDF or project").setInputFiles(groupOutput);
   await page.getByText("Document opened locally", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Tools", exact: true }).click();
@@ -1137,5 +1147,5 @@ try {
   }
 }
 console.log(
-  "Desktop smoke passed: sandboxed PDF viewing, native project save/reopen, cancellation, editable PDF export/reopen, native sheet extraction, PDF insertion, original-file recovery, bookmark navigation and non-destructive crop save/export/reopen, fixed scale-region measurements, scale presets, batch assignment, region boundary redraw, native viewport import/export/reopen, foreign measurement conversion/project reopening, system markup clipboard, multi-selection batch edit/delete/undo and persistent group save/reopen/copy/paste and tool-library save/reload/place/export/import, PDF text selection and toolbar/native menu clipboard copying, text annotation save/export/reopen and native input/project undo/redo and PDF search navigation/highlight cleanup and blank-sheet insertion/undo/redo/save/reopen and independent sheet duplication/original provenance/undo/redo/native save/reopen and sheet replacement/review/markup transfer/revision history/undo/redo/native save/reopen and batch crop/review/physical margins/undo/redo/native save/reopen/source-crop restoration in an isolated profile.",
+  "Desktop smoke passed: sandboxed PDF viewing, native project save/reopen, cancellation, editable PDF export/reopen, native sheet extraction, PDF insertion, original-file recovery, bookmark navigation and non-destructive crop save/export/reopen, fixed scale-region measurements, scale presets, batch assignment, region boundary redraw, native viewport import/export/reopen, foreign measurement conversion/project reopening, system markup clipboard, multi-selection batch edit/delete/undo and persistent group save/reopen/copy/paste and tool-library save/reload/place/export/import, PDF text selection and toolbar/native menu clipboard copying, text annotation save/export/reopen and native input/project undo/redo and PDF search navigation/highlight cleanup and blank-sheet insertion/undo/redo/save/reopen and independent sheet duplication/original provenance/undo/redo/native save/reopen and sheet replacement/review/markup transfer/revision history/undo/redo/native save/reopen and independent document tabs/native File commands/Save All/background-close protection/save-and-close cancellation and batch crop/review/physical margins/undo/redo/native save/reopen/source-crop restoration in an isolated profile.",
 );

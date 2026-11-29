@@ -4,7 +4,14 @@ import PDFTextLayer, {
   type TextSelectionState,
 } from "./PDFTextLayer";
 import { selectableUnits, selectMarkup } from "./markup-groups";
-import { useEffect, useMemo, useRef, useState, type Ref } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type Ref,
+} from "react";
 import type { PDFDocumentProxy, PageViewport, RenderTask } from "pdfjs-dist";
 import type { Markup, Point, Project, Tool } from "./model";
 import { pointBounds, sheetMarkups } from "./markup-editing";
@@ -31,6 +38,7 @@ export default function DocumentView({
   onError,
   onEdit,
   onCancel,
+  onViewReady,
 }: {
   doc: PDFDocumentProxy;
   page: number;
@@ -53,6 +61,7 @@ export default function DocumentView({
   onError: (error: unknown) => void;
   onEdit: (updates: { id: string; points: Point[] }[]) => void;
   onCancel: () => void;
+  onViewReady: () => void;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null),
     dragging = useRef(false);
@@ -160,6 +169,9 @@ export default function DocumentView({
       render?.cancel();
     };
   }, [doc, page, rotation, zoom, onError]);
+  useLayoutEffect(() => {
+    if (view) onViewReady();
+  }, [view, onViewReady]);
   const projectPoint = (p: Point) => {
     const [x, y] = view!.convertToViewportPoint(p.x, p.y);
     return { x, y };

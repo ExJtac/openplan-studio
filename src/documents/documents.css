@@ -1,0 +1,67 @@
+.document-workspace,
+.document-panels {
+  height: 100%;
+}
+.document-bar {
+  display: flex;
+  align-items: center;
+  min-height: 38px;
+  background: #e6eeea;
+  border-bottom: 1px solid #d2ded7;
+  padding: 0 12px;
+  gap: 5px;
+}
+.document-tabs {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  overflow-x: auto;
+  align-self: stretch;
+}
+.document-tab {
+  display: flex;
+  align-items: center;
+  border-right: 1px solid #d2ded7;
+  flex-shrink: 0;
+  max-width: 260px;
+}
+.document-tab.active {
+  background: white;
+  box-shadow: inset 0 -2px #25785d;
+}
+.document-tab [role="tab"] {
+  min-width: 0;
+  height: 100%;
+  border-radius: 0;
+}
+.document-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.close-document {
+  padding: 5px;
+  margin-right: 4px;
+}
+.workspace-message {
+  position: fixed;
+  z-index: 120;
+  bottom: 34px;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 90vw;
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  background: #233d35;
+  color: white;
+  padding: 10px 16px;
+  border-radius: 6px;
+  box-shadow: 0 4px 20px #0003;
+}
+.modal.document-close {
+  width: min(530px, 90vw);
+  padding: 25px;
+}
+.document-close p {
+  overflow-wrap: anywhere;
+}

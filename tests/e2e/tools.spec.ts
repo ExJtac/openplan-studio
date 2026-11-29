@@ -128,6 +128,7 @@ test("saved grouped drawings persist in named sets, scale on placement, repeat i
   );
   expect(library.sets[0].tools[0].markups[0].groupPath).toBeDefined();
   await open(page, await fixture(true, true));
+  await page.getByRole("button", { name: "Tools", exact: true }).click();
   await page
     .getByRole("button", { name: "Use tool Assembly tool", exact: true })
     .click();
@@ -221,6 +222,7 @@ test("appearance presets use fresh geometry, text, author/status and destination
     "properties",
   );
   await open(page, await fixture(false, true));
+  await page.getByRole("button", { name: "Tools", exact: true }).click();
   await page.getByLabel("Tool or set name", { exact: true }).fill("");
   await page.keyboard.press("1");
   await expect(
@@ -277,6 +279,8 @@ test("corrupt storage is recoverable, failed writes retain library state, and in
   await page.evaluate(() => {
     window.desktop = {
       saveFile: async () => false,
+      openFiles: async () => [],
+      onDocumentCommand: () => () => {},
       onEditCommand: () => () => {},
       editText: async () => {},
       writeTextClipboard: async () => {},
@@ -360,6 +364,8 @@ test("Escape stops repeat placement during a pending save without canceling or c
     .click();
   await page.evaluate(() => {
     window.desktop = {
+      openFiles: async () => [],
+      onDocumentCommand: () => () => {},
       onEditCommand: () => () => {},
       editText: async () => {},
       writeTextClipboard: async () => {},

@@ -130,6 +130,7 @@ test("reorder, exclude, undo, restore and extract keep source sheets, measuremen
   await page
     .getByRole("button", { name: "Organize sheets", exact: true })
     .click();
+  await page.getByLabel("PDF export mode").selectOption("annotations");
   await page.getByLabel("Select source page 3").check();
   await page.getByLabel("Select source page 2").check();
   const extracting = page.waitForEvent("download");

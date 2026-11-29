@@ -1,6 +1,10 @@
 /// <reference types="vite/client" />
+type DocumentCommand =
+  "open" | "new" | "save" | "save-all" | "close" | "next" | "previous";
 interface Window {
   desktop?: {
+    openFiles(): Promise<{ name: string; data: Uint8Array }[]>;
+    onDocumentCommand(callback: (command: DocumentCommand) => void): () => void;
     onEditCommand(
       callback: (command: "undo" | "redo" | "select-all") => void,
     ): () => void;

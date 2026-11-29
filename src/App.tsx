@@ -1,3 +1,9 @@
+import {
+  DocumentResources,
+  documentName,
+  type DocumentSessionProps,
+} from "./documents/session";
+import { useToolLibrary } from "./documents/ToolLibraryProvider";
 import SheetRevisionDialog from "./page-authoring/SheetRevisionDialog";
 import {
   prepareSheetRevisions,
@@ -16,7 +22,6 @@ import { loadingText, type PDFTextSelection } from "./PDFTextLayer";
 import ToolChest from "./ToolChest";
 import {
   emptyToolLibrary,
-  readToolLibrary,
   writeToolLibrary,
   toolLibraryKey,
   saveTool,
@@ -196,7 +201,20 @@ const colors = [
   "#9254b8",
   "#253c45",
 ];
-export default function App() {
+export default function App({
+  id,
+  active,
+  blocked,
+  seed,
+  tabs,
+  onOpen,
+  onFiles,
+  onSample,
+  onStatus,
+  onLoaded,
+  onRegister,
+}: DocumentSessionProps) {
+  const resources = useRef(new DocumentResources<PDFDocumentProxy>());
   const [exportMode, setExportMode] = useState<"flattened" | "annotations">(
     "flattened",
   );
@@ -290,30 +308,33 @@ export default function App() {
   const [searchFocus, setSearchFocus] = useState(0);
   const [searchHighlights, setSearchHighlights] =
     useState<SearchHighlights | null>(null);
-  const [initialLibrary] = useState(() => {
-    try {
-      return { library: readToolLibrary(localStorage), error: "" };
-    } catch (error) {
-      return {
-        library: emptyToolLibrary(),
-        error:
-          error instanceof Error
-            ? error.message
-            : "Tool library could not be read.",
-      };
-    }
-  });
-  const [library, setLibrary] = useState(initialLibrary.library),
-    [libraryError, setLibraryError] = useState(initialLibrary.error);
-  const [recentTools, setRecentTools] = useState<SavedTool[]>([]),
-    [repeatTool, setRepeatTool] = useState(true);
+  const {
+    library,
+    setLibrary,
+    libraryError,
+    setLibraryError,
+    recentTools,
+    setRecentTools,
+  } = useToolLibrary();
+  const [repeatTool, setRepeatTool] = useState(true);
   const [activeSaved, setActiveSaved] = useState<{
     tool: SavedTool;
     set: ToolSet;
   } | null>(null);
   const insertInput = useRef<HTMLInputElement>(null);
-  const input = useRef<HTMLInputElement>(null),
-    workspace = useRef<HTMLDivElement>(null);
+  const workspace = useRef<HTMLDivElement>(null);
+  const scroll = useRef({ left: 0, top: 0 });
+  const restoreScroll = useRef(true);
+  const onViewReady = useCallback(() => {
+    if (restoreScroll.current && workspace.current) {
+      workspace.current.scrollTo(scroll.current.left, scroll.current.top);
+      restoreScroll.current = false;
+    }
+  }, []);
+  useLayoutEffect(() => {
+    if (active) restoreScroll.current = true;
+    else setSearchFocus(0);
+  }, [active]);
   const pages = doc ? orderedPages(project, doc.numPages) : [];
   const pagePosition = pages.indexOf(page);
   const dirty = !!doc && JSON.stringify(project) !== saved;
@@ -348,13 +369,16 @@ export default function App() {
     setDraft(m);
   };
   const busyRef = useRef(false);
-  const run = async (title: string, fn: () => Promise<void>) => {
+  const run = async <T,>(
+    title: string,
+    fn: () => Promise<T>,
+  ): Promise<T | undefined> => {
     if (busyRef.current) return;
     busyRef.current = true;
     setBusy(title);
     setError("");
     try {
-      await fn();
+      return await fn();
     } catch (e) {
       reportError(e);
     } finally {
@@ -369,11 +393,11 @@ export default function App() {
     sourceFiles: SourceFiles = {},
   ) => {
     const prepared = await prepareRenderingSource(data, next);
-    const opened = await openPDF(prepared.bytes);
+    const opened = resources.current.own(await openPDF(prepared.bytes));
     try {
       validateProjectPages(next, opened.numPages);
     } catch (error) {
-      await opened.loadingTask.destroy();
+      await resources.current.release(opened);
       throw error;
     }
     const old = doc;
@@ -410,7 +434,7 @@ export default function App() {
     setWorkingDraft(null);
     setTool("select");
     setNotice("Document opened locally");
-    if (old) await old.loadingTask.destroy();
+    if (old) await resources.current.release(old);
   };
   const applySnapshot = async (
     nextState: DocumentSnapshot,
@@ -425,12 +449,14 @@ export default function App() {
     const prepared = changedSources
       ? await prepareRenderingSource(nextState.pdf, next)
       : null;
-    const opened = prepared ? await openPDF(prepared.bytes) : null;
+    const opened = prepared
+      ? resources.current.own(await openPDF(prepared.bytes))
+      : null;
     const pageCount = opened?.numPages ?? doc?.numPages ?? 0;
     try {
       validateProjectPages(next, pageCount);
     } catch (error) {
-      if (opened) await opened.loadingTask.destroy();
+      if (opened) await resources.current.release(opened);
       throw error;
     }
     onCommit();
@@ -460,7 +486,7 @@ export default function App() {
     if (opened) {
       const old = doc;
       setDoc(opened);
-      if (old) await old.loadingTask.destroy();
+      if (old) await resources.current.release(old);
     }
   };
   const openScaleEditor = (
@@ -780,14 +806,8 @@ export default function App() {
         `${result.pairs.length} ${result.pairs.length === 1 ? "sheet replaced" : "sheets replaced"}. Previous sheets remain recoverable in Organize sheets.`,
       );
     });
-  const confirmReplace = () =>
-    !dirty ||
-    window.confirm(
-      "Discard unsaved changes and open another document? Save a project first to keep editable markups.",
-    );
-  const loadFile = (file: File) => {
-    if (!confirmReplace()) return;
-    void run("Opening document…", async () => {
+  const loadFile = (file: File) =>
+    run("Opening document…", async () => {
       const raw = await file.arrayBuffer();
       if (file.name.toLowerCase().endsWith(".ops")) {
         const loaded = await loadProject(raw);
@@ -798,15 +818,26 @@ export default function App() {
         await replace(original, imported.project, imported.coverage);
       }
     });
-  };
-  const openDemo = () => {
-    if (!confirmReplace()) return;
-    void run("Preparing sample…", async () => {
+  const openDemo = () =>
+    run("Preparing sample…", async () => {
       const next = emptyProject("North House — A-101.pdf");
       next.scales[0] = ratioScale(48, "ft");
       await replace(await demoPDF(), next);
     });
-  };
+  const [openedName, setOpenedName] = useState(() => documentName(seed));
+  const startedSeed = useRef<DocumentSessionProps["seed"]>(undefined);
+  useEffect(() => {
+    if (!seed) {
+      startedSeed.current = undefined;
+      return;
+    }
+    if (!active || startedSeed.current === seed) return;
+    startedSeed.current = seed;
+    setOpenedName(documentName(seed));
+    void (seed === "sample" ? openDemo() : loadFile(seed)).finally(() =>
+      onLoaded(id),
+    );
+  }, [active, seed]);
   const undo = () => {
     const previous = past.current.at(-1);
     if (previous)
@@ -944,8 +975,8 @@ export default function App() {
     return true;
   };
   const save = () =>
-    void run("Saving project…", async () => {
-      if (!bytes) return;
+    run("Saving project…", async () => {
+      if (!bytes) return false;
       if (
         await saveFile(
           await saveProject(project, bytes, originals),
@@ -955,8 +986,22 @@ export default function App() {
       ) {
         setSaved(JSON.stringify(project));
         setNotice("Editable project saved");
+        return true;
       }
+      return false;
     });
+  useLayoutEffect(() => {
+    onRegister(id, { save, dispose: () => resources.current.dispose() });
+    return () => onRegister(id, null);
+  });
+  useLayoutEffect(() => {
+    onStatus(id, {
+      name: doc ? project.name : seed ? documentName(seed) : openedName,
+      loaded: !!doc,
+      dirty,
+      busy,
+    });
+  }, [id, doc, project.name, seed, openedName, dirty, busy, onStatus]);
   const exportDocument = (selection?: number[]) =>
     void run("Exporting PDF…", async () => {
       if (!bytes || !doc) return;
@@ -1336,19 +1381,10 @@ export default function App() {
     setWorkingDraft(null);
     setSelected([]);
   };
-  useEffect(() => {
-    const before = (e: BeforeUnloadEvent) => {
-      if (dirty) {
-        e.preventDefault();
-        e.returnValue = "";
-      }
-    };
-    window.addEventListener("beforeunload", before);
-    return () => window.removeEventListener("beforeunload", before);
-  }, [dirty]);
   // Commands must observe the state already committed to the visible UI.
   // A passive subscription refresh can ignore Escape using the previous busy state.
   useLayoutEffect(() => {
+    if (!active || blocked) return;
     const selectContent = () => {
       if (tool === "text-select") textSelection.current?.selectAll();
       else selectAll();
@@ -1397,11 +1433,6 @@ export default function App() {
         e.preventDefault();
         setTab("pages");
         setSearchFocus((value) => value + 1);
-        return;
-      }
-      if ((e.metaKey || e.ctrlKey) && e.key === "s") {
-        e.preventDefault();
-        if (doc && !busy) save();
         return;
       }
       if (input) return;
@@ -1555,14 +1586,25 @@ export default function App() {
       ),
     );
   };
+  if (!active)
+    return (
+      <div
+        id={`document-panel-${id}`}
+        role="tabpanel"
+        aria-labelledby={`document-tab-${id}`}
+        hidden
+      />
+    );
   return (
     <div
+      id={`document-panel-${id}`}
+      role="tabpanel"
+      aria-labelledby={`document-tab-${id}`}
       className="app"
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
         e.preventDefault();
-        const f = e.dataTransfer.files[0];
-        if (f && !busy) loadFile(f);
+        if (!busy && !blocked) onFiles(Array.from(e.dataTransfer.files));
       }}
     >
       <header className="appbar">
@@ -1588,9 +1630,10 @@ export default function App() {
           <span className="avatar">{author.slice(0, 2).toUpperCase()}</span>
         </div>
       </header>
+      {tabs}
       <div className="commandbar">
         <div className="command-group">
-          <button onClick={() => input.current?.click()} disabled={!!busy}>
+          <button onClick={onOpen} disabled={!!busy}>
             <FolderOpen size={16} />
             Open
           </button>
@@ -1642,22 +1685,10 @@ export default function App() {
           </button>
         </div>
         <span className="command-caption">DRAWING REVIEW & TAKEOFF</span>
-        <button className="sample-button" onClick={openDemo} disabled={!!busy}>
+        <button className="sample-button" onClick={onSample} disabled={!!busy}>
           Open sample drawing <ArrowUpRight size={15} />
         </button>
       </div>
-      <input
-        ref={input}
-        aria-label="Open PDF or project"
-        type="file"
-        accept=".pdf,.ops"
-        hidden
-        onChange={(e) => {
-          const f = e.target.files?.[0];
-          if (f) loadFile(f);
-          e.target.value = "";
-        }}
-      />
       <input
         ref={insertInput}
         aria-label="Insert PDF files"
@@ -2093,9 +2124,20 @@ export default function App() {
               )}
             </div>
           )}
-          <div className="viewport" ref={workspace}>
+          <div
+            className="viewport"
+            ref={workspace}
+            onScroll={(event) => {
+              if (!restoreScroll.current)
+                scroll.current = {
+                  left: event.currentTarget.scrollLeft,
+                  top: event.currentTarget.scrollTop,
+                };
+            }}
+          >
             {doc ? (
               <DocumentView
+                onViewReady={onViewReady}
                 doc={doc}
                 page={page}
                 rotation={project.rotations[page] ?? 0}
@@ -2157,14 +2199,11 @@ export default function App() {
                   <br />
                   with confidence. Open source. Yours to keep.
                 </p>
-                <button
-                  className="primary"
-                  onClick={() => input.current?.click()}
-                >
+                <button className="primary" onClick={onOpen}>
                   <FolderOpen size={17} />
                   Open a PDF
                 </button>
-                <button className="text-button" onClick={openDemo}>
+                <button className="text-button" onClick={onSample}>
                   Explore a sample drawing <ArrowUpRight size={14} />
                 </button>
                 <div className="drop-hint">
