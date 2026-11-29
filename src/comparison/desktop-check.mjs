@@ -2,7 +2,14 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
 import { expect } from "@playwright/test";
-import { PDFDocument, PDFName, PDFDict, PDFArray } from "pdf-lib";
+import {
+  PDFDocument,
+  PDFName,
+  PDFDict,
+  PDFArray,
+  PDFRawStream,
+  decodePDFRawStream,
+} from "pdf-lib";
 
 // The surrounding document verifier already opened the native review workspace.
 // Keep the actual preload/IPC/file-write path; replace only its destination picker.
@@ -25,6 +32,61 @@ export async function verifyDesktopOverlay(app, page, directory) {
     await page.getByLabel("Horizontal offset (mm)").fill("");
     await expect(page.getByLabel("Horizontal offset (mm)")).toHaveValue("");
     await page.getByLabel("Horizontal offset (mm)").pressSequentially("12.7");
+    await page
+      .getByRole("button", { name: "Auto-align drawing", exact: true })
+      .click();
+    await page.getByLabel("Alignment rotation range").fill("0");
+    await page.getByLabel("Alignment minimum scale").fill("100");
+    await page.getByLabel("Alignment maximum scale").fill("100");
+    await page
+      .getByRole("button", { name: "Find alignment", exact: true })
+      .click();
+    await expect(
+      page.getByRole("region", { name: "Alignment proposal" }),
+    ).toBeVisible({ timeout: 20_000 });
+    await page
+      .getByRole("button", { name: "Apply proposed alignment", exact: true })
+      .click();
+    await expect(
+      page.getByRole("status", { name: "Overlay status" }),
+    ).toContainText("Automatic alignment applied");
+    await expect(page.getByLabel("Horizontal offset (mm)")).toHaveValue("0");
+    const alignmentPath = path.join(
+      directory,
+      "native-auto-aligned-overlay.pdf",
+    );
+    await app.evaluate(({ dialog }, filePath) => {
+      dialog.showSaveDialog = async () => ({ canceled: false, filePath });
+    }, alignmentPath);
+    await page
+      .getByRole("button", { name: "Export layered PDF", exact: true })
+      .click();
+    await expect(
+      page.getByRole("status", { name: "Overlay status" }),
+    ).toContainText("Overlay PDF saved");
+    const aligned = await PDFDocument.load(await fs.readFile(alignmentPath));
+    const files = aligned.catalog
+      .lookup(PDFName.of("Names"), PDFDict)
+      .lookup(PDFName.of("EmbeddedFiles"), PDFDict)
+      .lookup(PDFName.of("Names"), PDFArray);
+    const stream = files
+      .lookup(1, PDFDict)
+      .lookup(PDFName.of("EF"), PDFDict)
+      .lookup(PDFName.of("F"));
+    assert.ok(stream instanceof PDFRawStream);
+    const recipe = JSON.parse(
+      new TextDecoder().decode(decodePDFRawStream(stream).decode()),
+    );
+    assert.ok(recipe.layers[1].automaticAlignment.score > 0.95);
+    assert.deepEqual(
+      recipe.layers[1].automaticAlignment.matrix,
+      recipe.layers[1].matrix,
+    );
+    for (let i = 0; i < 6; i++)
+      assert.ok(
+        Math.abs(recipe.layers[1].matrix[i] - [1, 0, 0, 1, 0, 0][i]) < 0.5,
+      );
+    await page.getByLabel("Horizontal offset (mm)").fill("12.7");
     await page.getByLabel("Overlay layer opacity").fill("65");
     const filePath = path.join(directory, "native-layered-overlay.pdf");
     await app.evaluate(({ dialog }, filePath) => {

@@ -311,3 +311,20 @@
 .difference-jump input {
   width: 70px;
 }
+.alignment-summary {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 7px;
+  font-size: 11px;
+}
+.alignment-summary dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+.alignment-warning {
+  border-left: 3px solid #ac751d;
+  padding: 8px;
+  background: #fff5da;
+  font-size: 12px;
+  line-height: 1.5;
+}

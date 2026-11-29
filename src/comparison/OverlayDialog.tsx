@@ -20,9 +20,11 @@ import {
   type OverlaySource,
   type SheetRaster,
 } from "./render";
-import { OverlayCanvas, PointPicker } from "./OverlayCanvas";
+import { OverlayCanvas, PointPicker, type PaintedLayer } from "./OverlayCanvas";
 import { exportOverlay, type ExportLayer } from "./export";
 import DifferenceDialog from "./DifferenceDialog";
+import AutoAlignmentDialog from "./AutoAlignmentDialog";
+import type { RegistrationResult } from "./registration";
 import "./comparison.css";
 
 type Layer = OverlaySource & {
@@ -35,6 +37,7 @@ type Layer = OverlaySource & {
   offsetY: number;
   angle: number;
   scale: number;
+  automatic: { result: RegistrationResult; rasterKey: string } | null;
 };
 const colors = ["#e02020", "#00a870", "#306ee8", "#b82ed0", "#b87a00"];
 function layer(source: Omit<OverlaySource, "id">, index: number): Layer {
@@ -50,6 +53,7 @@ function layer(source: Omit<OverlaySource, "id">, index: number): Layer {
     offsetY: 0,
     angle: 0,
     scale: 1,
+    automatic: null,
   };
 }
 const clearAlignment = {
@@ -58,6 +62,7 @@ const clearAlignment = {
   offsetY: 0,
   angle: 0,
   scale: 1,
+  automatic: null,
 };
 const matrixFor = (l: Layer) =>
   multiply(adjustment(l.offsetX, l.offsetY, l.angle, l.scale), l.alignment);
@@ -98,6 +103,10 @@ export default function OverlayDialog({
     [ExportLayer, ExportLayer] | null
   >(null);
   const differenceButton = useRef<HTMLButtonElement>(null);
+  const autoButton = useRef<HTMLButtonElement>(null);
+  const [automatic, setAutomatic] = useState<
+    [PaintedLayer, PaintedLayer] | null
+  >(null);
   const renderKey = `${dpi}|${layers.map(sourceKey).join("|")}`;
   const current = rendered?.key === renderKey ? rendered.rasters : null;
   useEffect(() => {
@@ -139,7 +148,7 @@ export default function OverlayDialog({
   }, [onClose]);
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
-      if (difference) return;
+      if (difference || automatic) return;
       if (event.key === "Escape") {
         event.preventDefault();
         if (!busy.current) {
@@ -160,7 +169,7 @@ export default function OverlayDialog({
       window.removeEventListener("keydown", key);
       window.removeEventListener("beforeunload", before);
     };
-  }, [close, !!anchors, !!difference]);
+  }, [close, !!anchors, !!difference, !!automatic]);
   const colorKey = layers.map((l) => l.color).join(",");
   const painted = useMemo(
     () =>
@@ -194,6 +203,10 @@ export default function OverlayDialog({
     visible: item.visible,
     name: layers[i].name,
     color: layers[i].color,
+    automaticAlignment:
+      layers[i].automatic?.rasterKey === renderKey
+        ? layers[i].automatic.result
+        : undefined,
     source: {
       name: layers[i].document.project.name,
       page: layers[i].page + 1,
@@ -204,6 +217,19 @@ export default function OverlayDialog({
     },
   }));
   const edit = (index: number, patch: Partial<Layer>) => {
+    if (
+      patch.automatic === undefined &&
+      [
+        "alignment",
+        "page",
+        "rotation",
+        "offsetX",
+        "offsetY",
+        "angle",
+        "scale",
+      ].some((key) => key in patch)
+    )
+      patch = { ...patch, automatic: null };
     const referenceChanged =
       index === 0 && (patch.page !== undefined || patch.rotation !== undefined);
     setLayers((previous) =>
@@ -269,6 +295,31 @@ export default function OverlayDialog({
   const chosen = layers[selected] ?? layers[0],
     index = Math.min(selected, layers.length - 1);
   const panelDisabled = working || !!anchors || adding;
+  if (automatic)
+    return (
+      <AutoAlignmentDialog
+        reference={automatic[0]}
+        moving={automatic[1]}
+        referenceName={`${layers[0].name} · sheet ${layers[0].page + 1}`}
+        movingName={`${layers[index].name} · sheet ${layers[index].page + 1}`}
+        onClose={() => {
+          setAutomatic(null);
+          requestAnimationFrame(() => autoButton.current?.focus());
+        }}
+        onApply={(result) => {
+          edit(index, {
+            ...clearAlignment,
+            alignment: result.matrix,
+            automatic: { result, rasterKey: renderKey },
+          });
+          setNotice(
+            "Automatic alignment applied to this overlay layer. Source drawings and calibrations are unchanged.",
+          );
+          setAutomatic(null);
+          requestAnimationFrame(() => autoButton.current?.focus());
+        }}
+      />
+    );
   if (difference)
     return (
       <DifferenceDialog
@@ -516,6 +567,19 @@ export default function OverlayDialog({
             {index > 0 && (
               <>
                 <div className="overlay-actions">
+                  <button
+                    ref={autoButton}
+                    disabled={!geometry.items}
+                    onClick={() => {
+                      if (geometry.items)
+                        setAutomatic([
+                          geometry.items[0],
+                          geometry.items[index],
+                        ]);
+                    }}
+                  >
+                    Auto-align drawing
+                  </button>
                   <button
                     disabled={!painted}
                     onClick={() => {

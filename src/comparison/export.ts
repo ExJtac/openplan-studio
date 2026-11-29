@@ -12,6 +12,7 @@ import {
 } from "pdf-lib";
 import { overlayBounds, pdfPlacement, type Matrix } from "./geometry";
 import { canvasPNG, tint, type SheetRaster } from "./render";
+import type { RegistrationResult } from "./registration";
 
 export type ExportLayer = {
   name: string;
@@ -20,6 +21,7 @@ export type ExportLayer = {
   color: string;
   opacity: number;
   visible: boolean;
+  automaticAlignment?: RegistrationResult;
   source: {
     name: string;
     page: number;
