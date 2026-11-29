@@ -1,15 +1,14 @@
+import { importViewports } from "./pdf-viewports";
 import { sourceFingerprint } from "./digest";
+import { fingerprintPDFObject } from "./pdf-fingerprint";
 import {
   PDFDocument,
   PDFDict,
   PDFArray,
   PDFRef,
-  PDFStream,
   PDFName,
-  PDFNumber,
   PDFString,
   PDFHexString,
-  type PDFObject,
   type PDFContext,
 } from "pdf-lib";
 import { z } from "zod";
@@ -53,57 +52,9 @@ export async function annotationFingerprint(
   dict: PDFDict,
   context: PDFContext,
 ) {
-  const stack = new Set<PDFObject>();
-  const visit = async (
-    value: PDFObject | undefined,
-    root = false,
-  ): Promise<unknown> => {
-    if (!value) return null;
-    if (value instanceof PDFRef) return visit(context.lookup(value));
-    if (stack.has(value))
-      throw new Error("Linked annotation structure needs a native editor.");
-    stack.add(value);
-    try {
-      if (value instanceof PDFStream) {
-        const data: Record<string, unknown> = {};
-        for (const [key, item] of [...value.dict.entries()].sort(([a], [b]) =>
-          a.asString().localeCompare(b.asString()),
-        ))
-          if (key.asString() !== "/Length")
-            data[key.asString()] = await visit(item);
-        return {
-          stream: await sourceFingerprint(value.getContents()),
-          dictionary: data,
-        };
-      }
-      if (value instanceof PDFDict) {
-        const data: Record<string, unknown> = {};
-        for (const [key, item] of [...value.entries()].sort(([a], [b]) =>
-          a.asString().localeCompare(b.asString()),
-        )) {
-          if (root && ["/OpenPlan", "/P"].includes(key.asString())) continue;
-          data[key.asString()] = await visit(item);
-        }
-        return data;
-      }
-      if (value instanceof PDFArray) {
-        const items = [];
-        for (let i = 0; i < value.size(); i++)
-          items.push(await visit(value.get(i)));
-        return items;
-      }
-      if (value instanceof PDFNumber) return { number: value.asNumber() };
-      if (value instanceof PDFString || value instanceof PDFHexString)
-        return { text: value.decodeText() };
-      return { value: value.toString() };
-    } finally {
-      stack.delete(value);
-    }
-  };
-  return sourceFingerprint(
-    new TextEncoder().encode(JSON.stringify(await visit(dict, true))),
-  );
+  return fingerprintPDFObject(dict, context, ["/OpenPlan", "/P"]);
 }
+
 export async function setAnnotationMetadata(
   dict: PDFDict,
   context: PDFContext,
@@ -243,6 +194,7 @@ export async function inspectAnnotations(
     coverage.reasons.push(
       "Different annotation calibrations were retained per markup; a shared page scale was not inferred.",
     );
+  coverage.reasons.push(...(await importViewports(pdf, source, project)));
   coverage.reasons = [...new Set(coverage.reasons)];
   return { project, coverage };
 }

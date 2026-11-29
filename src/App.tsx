@@ -618,6 +618,7 @@ export default function App() {
       ) {
         const report = result.pageReport;
         const details = [
+          ...result.viewportWarnings,
           report.disabledDestinations
             ? `${report.disabledDestinations} destinations to excluded sheets disabled.`
             : "",
@@ -1198,7 +1199,7 @@ export default function App() {
               annotationCoverage.reasons.length > 0 ||
               annotationCoverage.incomplete) && (
               <div className="annotation-coverage">
-                <b>PDF annotations</b>
+                <b>PDF annotations and scales</b>
                 {annotationCoverage.preserved > 0 && (
                   <button
                     onClick={() => setNativeConversionOpen(true)}
@@ -1537,6 +1538,12 @@ export default function App() {
             disabled={!doc || !!busy}
             scope={scaleScopeValue}
             onScope={setScaleScopeValue}
+            onSelection={(policy) =>
+              change({
+                ...project,
+                regionSelection: { ...project.regionSelection, [page]: policy },
+              })
+            }
             highlight={highlightRegions}
             onHighlight={setHighlightRegions}
             selected={selectedMarkup}

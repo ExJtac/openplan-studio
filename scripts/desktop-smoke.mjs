@@ -2,7 +2,14 @@ import { _electron as electron } from "playwright";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
-import { PDFDocument, PDFName, PDFDict, PDFString } from "pdf-lib";
+import {
+  PDFDocument,
+  PDFName,
+  PDFDict,
+  PDFString,
+  PDFArray,
+  PDFNumber,
+} from "pdf-lib";
 import JSZip from "jszip";
 await fs.mkdir("test-results/desktop", { recursive: true });
 const app = await electron.launch({
@@ -320,9 +327,102 @@ try {
     regionProject.scaleRegions[0].bounds,
   );
   assert.deepEqual(batchProject.markups[0].calibration, retainedCalibration);
+  const viewportPDF = await PDFDocument.create();
+  const viewportPage = viewportPDF.addPage([400, 300]);
+  const numberFormat = (unit, factor) => ({ U: PDFString.of(unit), C: factor });
+  viewportPage.node.set(
+    PDFName.of("VP"),
+    viewportPDF.context.obj([
+      {
+        Type: "Viewport",
+        Name: PDFString.of("Imported native region"),
+        BBox: [0, 0, 400, 300],
+        Measure: {
+          Subtype: "RL",
+          R: PDFString.of("0.1 meters per PDF unit"),
+          X: [numberFormat("m", 0.1)],
+          D: [numberFormat("m", 1)],
+          A: [numberFormat("m²", 1)],
+        },
+      },
+    ]),
+  );
+  const viewportInput = path.resolve(
+    "test-results/desktop/viewport-source.pdf",
+  );
+  await fs.writeFile(viewportInput, await viewportPDF.save());
+  await page.getByLabel("Open PDF or project").setInputFiles(viewportInput);
+  await page.getByText("Document opened locally", { exact: true }).waitFor();
+  await page.getByTestId("drawing-surface").waitFor();
+  assert.equal(
+    await page.getByLabel("Automatic region rule").inputValue(),
+    "pdf",
+  );
+  await page.getByRole("button", { name: "Length", exact: true }).click();
+  const nativeSurface = await page.getByTestId("drawing-surface").boundingBox();
+  await page.mouse.move(
+    nativeSurface.x + nativeSurface.width * 0.2,
+    nativeSurface.y + nativeSurface.height * 0.3,
+  );
+  await page.mouse.down();
+  await page.mouse.move(
+    nativeSurface.x + nativeSurface.width * 0.6,
+    nativeSurface.y + nativeSurface.height * 0.3,
+    { steps: 5 },
+  );
+  await page.mouse.up();
+  assert.match(await page.locator("tbody tr").innerText(), /16 m/);
+  await page.getByRole("button", { name: "Save project", exact: true }).click();
+  await page.getByText("Editable project saved", { exact: true }).waitFor();
+  const viewportArchive = await JSZip.loadAsync(await fs.readFile(output));
+  const viewportProject = JSON.parse(
+    await viewportArchive.file("project.json").async("string"),
+  );
+  assert.equal(viewportProject.viewportSources[0].entries.length, 1);
+  assert.equal(
+    viewportProject.markups[0].calibration.id,
+    viewportProject.scaleRegions[0].id,
+  );
+  const viewportOutput = path.resolve(
+    "test-results/desktop/viewport-export.pdf",
+  );
+  await app.evaluate(({ dialog }, target) => {
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath: target });
+  }, viewportOutput);
+  await page.getByLabel("PDF export mode").selectOption("annotations");
+  await page.getByRole("button", { name: "Export PDF", exact: true }).click();
+  await page
+    .getByText(/^PDF exported with editable annotation objects/)
+    .waitFor();
+  const nativeViewportExport = await PDFDocument.load(
+    await fs.readFile(viewportOutput),
+  );
+  const nativeViewports = nativeViewportExport
+    .getPage(0)
+    .node.lookup(PDFName.of("VP"), PDFArray);
+  assert.equal(nativeViewports.size(), 1);
+  assert.equal(
+    nativeViewports
+      .lookup(0, PDFDict)
+      .lookup(PDFName.of("Measure"), PDFDict)
+      .lookup(PDFName.of("X"), PDFArray)
+      .lookup(0, PDFDict)
+      .lookup(PDFName.of("C"), PDFNumber)
+      .asNumber(),
+    0.1,
+  );
+  await page.getByLabel("Open PDF or project").setInputFiles(viewportOutput);
+  await page.getByText("Document opened locally", { exact: true }).waitFor();
+  await page
+    .getByRole("button", {
+      name: "Edit scale region Imported native region",
+      exact: true,
+    })
+    .waitFor();
+  assert.match(await page.locator("tbody tr").innerText(), /16 m/);
   assert.deepEqual(errors, []);
   console.log(
-    "Desktop smoke passed: sandboxed PDF viewing, native project save/reopen, cancellation, editable PDF export/reopen, native sheet extraction, PDF insertion, original-file recovery, bookmark navigation and non-destructive crop save/export/reopen, fixed scale-region measurements, scale presets, batch assignment and region boundary redraw.",
+    "Desktop smoke passed: sandboxed PDF viewing, native project save/reopen, cancellation, editable PDF export/reopen, native sheet extraction, PDF insertion, original-file recovery, bookmark navigation and non-destructive crop save/export/reopen, fixed scale-region measurements, scale presets, batch assignment, region boundary redraw and native viewport import/export/reopen.",
   );
 } finally {
   await app.close();

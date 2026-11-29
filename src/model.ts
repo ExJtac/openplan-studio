@@ -45,7 +45,7 @@ export const calibrationSchema = z.discriminatedUnion("kind", [
   }),
   z.object({
     kind: z.literal("unresolved"),
-    reason: z.enum(["overlap", "crossing", "missing"]),
+    reason: z.enum(["overlap", "crossing", "missing", "unsupported"]),
     regionIds: z.array(z.string()),
   }),
 ]);
@@ -131,10 +131,36 @@ export const scaleRegionSchema = z.object({
   scale: scaleSchema,
 });
 export type ScaleRegion = z.infer<typeof scaleRegionSchema>;
+export const viewportSourceSchema = z.object({
+  digest: z.string().regex(/^[a-f0-9]{64}$/),
+  array: z.boolean(),
+  entries: z
+    .array(
+      z.object({
+        index: z.number().int().nonnegative(),
+        regionId: z.string().min(1).optional(),
+        pageDefault: z.boolean().optional(),
+        name: z.string(),
+        bounds: cropBoxSchema.optional(),
+        reason: z.string().optional(),
+      }),
+    )
+    .refine(
+      (entries) => entries.every((e, i) => e.index === i),
+      "Viewport source order must be contiguous.",
+    ),
+});
+export type ViewportSource = z.infer<typeof viewportSourceSchema>;
 const currentProjectSchema = z
   .object({
     format: z.literal("openplan-studio"),
-    version: z.literal(6),
+    version: z.literal(7),
+    viewportSources: z
+      .record(z.string().regex(/^(0|[1-9]\d*)$/), viewportSourceSchema)
+      .default({}),
+    regionSelection: z
+      .record(z.string().regex(/^(0|[1-9]\d*)$/), z.enum(["strict", "pdf"]))
+      .default({}),
     scaleRegions: z.array(scaleRegionSchema).default([]),
     crops: z
       .record(z.string().regex(/^(0|[1-9]\d*)$/), cropBoxSchema)
@@ -205,6 +231,28 @@ const currentProjectSchema = z
         path: ["pageOrder"],
         message: "Each source page may appear only once in the sheet order.",
       });
+    for (const [page, source] of Object.entries(project.viewportSources)) {
+      const sourceIds = source.entries.flatMap((e) =>
+        e.regionId ? [e.regionId] : [],
+      );
+      if (
+        new Set(sourceIds).size !== sourceIds.length ||
+        source.entries.filter((e) => e.pageDefault).length > 1 ||
+        source.entries.some((e) => e.regionId && e.pageDefault) ||
+        source.entries.some(
+          (e) =>
+            e.regionId &&
+            project.scaleRegions.some(
+              (r) => r.id === e.regionId && r.page !== Number(page),
+            ),
+        )
+      )
+        ctx.addIssue({
+          code: "custom",
+          message:
+            "Viewport source associations must be unique and belong to their source page.",
+        });
+    }
     const refs = new Set<string>();
     project.annotationSources.forEach((source, index) => {
       const key = source.page + ":" + source.ref;
@@ -230,7 +278,24 @@ const currentProjectSchema = z
 export const projectSchema = z.preprocess((value) => {
   if (value && typeof value === "object" && "version" in value) {
     const legacy = value as Record<string, unknown>;
-    if (legacy.version === 6) return value;
+    if (legacy.version === 7) return value;
+    if (
+      [legacy.viewportSources, legacy.regionSelection].some(
+        (v) =>
+          v !== undefined &&
+          (!v ||
+            typeof v !== "object" ||
+            Array.isArray(v) ||
+            Object.keys(v).length),
+      )
+    )
+      return value;
+    if (
+      Array.isArray(legacy.markups) &&
+      legacy.markups.some((m) => m?.calibration?.reason === "unsupported")
+    )
+      return value;
+    if (legacy.version === 6) return { ...legacy, version: 7 };
     if (
       legacy.scaleRegions !== undefined &&
       (!Array.isArray(legacy.scaleRegions) || legacy.scaleRegions.length)
@@ -252,7 +317,7 @@ export const projectSchema = z.preprocess((value) => {
       )
     )
       return value;
-    if (legacy.version === 5) return { ...legacy, version: 6 };
+    if (legacy.version === 5) return { ...legacy, version: 7 };
     if (
       legacy.crops !== undefined &&
       (!legacy.crops ||
@@ -261,13 +326,13 @@ export const projectSchema = z.preprocess((value) => {
         Object.keys(legacy.crops).length)
     )
       return value;
-    if (legacy.version === 4) return { ...legacy, version: 6 };
+    if (legacy.version === 4) return { ...legacy, version: 7 };
     if (
       legacy.sourceDocuments !== undefined ||
       legacy.documentDigest !== undefined
     )
       return value;
-    if (legacy.version === 3) return { ...legacy, version: 6 };
+    if (legacy.version === 3) return { ...legacy, version: 7 };
     if (legacy.pageOrder !== undefined) return value;
     if (
       legacy.version === 2 ||
@@ -276,15 +341,17 @@ export const projectSchema = z.preprocess((value) => {
           (Array.isArray(legacy.annotationSources) &&
             legacy.annotationSources.length === 0)))
     )
-      return { ...legacy, version: 6 };
+      return { ...legacy, version: 7 };
   }
   return value;
 }, currentProjectSchema);
 export type Project = z.infer<typeof projectSchema>;
 export const emptyProject = (name: string): Project => ({
   format: "openplan-studio",
-  version: 6,
+  version: 7,
   scaleRegions: [],
+  viewportSources: {},
+  regionSelection: {},
   crops: {},
   name,
   markups: [],
@@ -313,6 +380,8 @@ export function validateProjectPages(project: Project, pageCount: number) {
       ...Object.keys(project.scales),
       ...Object.keys(project.rotations),
       ...Object.keys(project.crops),
+      ...Object.keys(project.viewportSources),
+      ...Object.keys(project.regionSelection),
     ].some((k) => Number(k) >= pageCount) ||
     (project.sourceDocuments &&
       project.sourceDocuments.reduce((sum, s) => sum + s.pageCount, 0) !==
@@ -509,6 +578,42 @@ function polygonContains(points: Point[], p: Point) {
   }
   return inside;
 }
+type RegionCandidate = {
+  region?: ScaleRegion;
+  bounds?: CropBox;
+  id: string;
+  reason?: string;
+};
+export function orderedScaleRegions(
+  project: Project,
+  page: number,
+): RegionCandidate[] {
+  const regions = project.scaleRegions.filter((r) => r.page === page);
+  const entries = project.viewportSources[page]?.entries ?? [];
+  const imported = new Set(
+    entries.flatMap((e) => (e.regionId ? [e.regionId] : [])),
+  );
+  return [
+    ...entries.flatMap<RegionCandidate>((e) => {
+      if (e.pageDefault) return [];
+      if (e.regionId) {
+        const region = regions.find((r) => r.id === e.regionId);
+        return region ? [{ region, bounds: region.bounds, id: region.id }] : [];
+      }
+      return [
+        {
+          bounds: e.bounds,
+          id: `native:${page}:${e.index}`,
+          reason: e.reason ?? "Viewport calibration unavailable",
+          region: undefined,
+        },
+      ];
+    }),
+    ...regions
+      .filter((r) => !imported.has(r.id))
+      .map((region) => ({ region, bounds: region.bounds, id: region.id })),
+  ];
+}
 export function calibrationForMarkup(
   project: Project,
   markup: Markup,
@@ -529,11 +634,24 @@ export function calibrationForMarkup(
       ? snapshot(region)
       : { kind: "unresolved", reason: "missing", regionIds: [scope.id] };
   }
+  const candidates = orderedScaleRegions(project, markup.page);
+  if (project.regionSelection[markup.page] === "pdf") {
+    const chosen = [...candidates]
+      .reverse()
+      .find((r) => !r.bounds || pointInRegion(markup.points[0], r.bounds));
+    return chosen
+      ? chosen.region
+        ? snapshot(chosen.region)
+        : { kind: "unresolved", reason: "unsupported", regionIds: [chosen.id] }
+      : { kind: "page", scale: project.scales[markup.page] ?? null };
+  }
   const closed = ["area", "volume", "perimeter", "polygon"].includes(
     markup.kind,
   );
-  const touching = regions.filter((r) => {
-    if (markup.points.some((p) => pointInRegion(p, r.bounds))) return true;
+  const touching = candidates.filter((r) => {
+    if (!r.bounds) return true;
+    const bounds = r.bounds;
+    if (markup.points.some((p) => pointInRegion(p, bounds))) return true;
     for (let i = 1; i < markup.points.length; i++)
       if (
         segmentTouchesRegion(markup.points[i - 1], markup.points[i], r.bounds)
@@ -552,13 +670,19 @@ export function calibrationForMarkup(
   });
   if (!touching.length)
     return { kind: "page", scale: project.scales[markup.page] ?? null };
+  if (touching.some((r) => !r.region))
+    return {
+      kind: "unresolved",
+      reason: "unsupported",
+      regionIds: touching.map((r) => r.id),
+    };
   if (touching.length > 1)
     return {
       kind: "unresolved",
       reason: "overlap",
       regionIds: touching.map((r) => r.id),
     };
-  const region = touching[0];
+  const region = touching[0].region!;
   return markup.points.every((p) => pointInRegion(p, region.bounds))
     ? snapshot(region)
     : { kind: "unresolved", reason: "crossing", regionIds: [region.id] };
@@ -666,10 +790,9 @@ export function updateScaleRegion(
 ): Project {
   const next = {
     ...project,
-    scaleRegions: [
-      ...project.scaleRegions.filter((r) => r.id !== region.id),
-      region,
-    ],
+    scaleRegions: project.scaleRegions.some((r) => r.id === region.id)
+      ? project.scaleRegions.map((r) => (r.id === region.id ? region : r))
+      : [...project.scaleRegions, region],
   };
   return {
     ...next,
@@ -707,11 +830,13 @@ export function calibrationDescription(
 ): string {
   const c = markup.calibration;
   if (c?.kind === "unresolved")
-    return c.reason === "missing"
-      ? "The selected scale region is unavailable"
-      : c.reason === "crossing"
-        ? "Measurement crosses a scale-region boundary"
-        : "Measurement touches multiple scale regions";
+    return c.reason === "unsupported"
+      ? "Native viewport calibration is unavailable; choose a scale explicitly"
+      : c.reason === "missing"
+        ? "The selected scale region is unavailable"
+        : c.reason === "crossing"
+          ? "Measurement crosses a scale-region boundary"
+          : "Measurement touches multiple scale regions";
   const scale = markupScale(markup, pageScale);
   if (!scale) return "Missing page scale";
   return `${c?.kind === "region" ? c.name : c?.kind === "imported" ? "Imported calibration" : "Page scale"} · ${scale.label} · ${scale.unit}${c ? " (fixed)" : " (linked)"}`;

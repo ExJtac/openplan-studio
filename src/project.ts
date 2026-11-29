@@ -1,3 +1,4 @@
+import { validateViewportSources } from "./pdf-viewports";
 import JSZip from "jszip";
 import { PDFDocument } from "pdf-lib";
 import { projectSchema, type Project } from "./model";
@@ -14,8 +15,14 @@ export async function validateSourceFiles(
   pdf: Uint8Array,
   originals: SourceFiles,
 ) {
-  if (Object.keys(project.crops).length)
-    validatedPageCrops(await PDFDocument.load(pdf), project.crops);
+  if (
+    Object.keys(project.crops).length ||
+    Object.keys(project.viewportSources).length
+  ) {
+    const parsed = await PDFDocument.load(pdf);
+    validatedPageCrops(parsed, project.crops);
+    await validateViewportSources(parsed, pdf, project);
+  }
   if (
     project.documentDigest &&
     (await sourceFingerprint(pdf)) !== project.documentDigest

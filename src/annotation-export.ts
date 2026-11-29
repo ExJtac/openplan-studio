@@ -1,3 +1,4 @@
+import { measureDictionary } from "./pdf-measure";
 import {
   PDFName,
   PDFHexString,
@@ -11,7 +12,6 @@ import {
   label,
   appearanceStyle,
   measurementKinds,
-  units,
   markupScale,
   type Markup,
   type Scale,
@@ -182,44 +182,7 @@ export async function appendAnnotations(
     if (m.kind === "length")
       dict.set(PDFName.of("IT"), PDFName.of("LineDimension"));
     if (scale && ["length", "polyline", "area", "perimeter"].includes(m.kind)) {
-      const factor = scale.metersPerPoint / units[scale.unit];
-      const numberFormat = (unit: string, value: number) => ({
-        Type: "NumberFormat",
-        U: PDFHexString.fromText(unit),
-        C: value,
-        F: "D",
-        D: 100,
-      });
-      dict.set(
-        PDFName.of("Measure"),
-        context.obj({
-          Type: "Measure",
-          Subtype: "RL",
-          R: PDFHexString.fromText(
-            scale.metersPerPointY !== undefined &&
-              scale.metersPerPointY !== scale.metersPerPoint
-              ? `X: 1 PDF unit = ${factor} ${scale.unit}; Y: 1 PDF unit = ${scale.metersPerPointY / units[scale.unit]} ${scale.unit}`
-              : `1 PDF unit = ${factor} ${scale.unit}`,
-          ),
-          X: [numberFormat(scale.unit, factor)],
-          ...(scale.metersPerPointY !== undefined &&
-          scale.metersPerPointY !== scale.metersPerPoint
-            ? {
-                Y: [
-                  numberFormat(
-                    scale.unit,
-                    scale.metersPerPointY / units[scale.unit],
-                  ),
-                ],
-                CYX: 1,
-              }
-            : {}),
-          // ISO 32000-1 Table 262: D starts in X's units, A in X's units
-          // squared. The coordinate scale is already applied by X.
-          D: [numberFormat(scale.unit, 1)],
-          A: [numberFormat(scale.unit + "²", 1)],
-        }),
-      );
+      dict.set(PDFName.of("Measure"), measureDictionary(context, scale));
     }
     await setAnnotationMetadata(dict, context, m, scale);
     page.node.addAnnot(context.register(dict));

@@ -199,8 +199,8 @@ test("region calibration, ambiguity, fixed quantities and editable/native PDF ro
   expect(imported.project.markups.map((m) => m.calibration)).toEqual(
     reopened.project.markups.map((m) => m.calibration),
   );
-  expect(imported.project.scales).toEqual({});
-  expect(imported.project.scaleRegions).toEqual([]);
+  expect(imported.project.scales).toEqual(reopened.project.scales);
+  expect(imported.project.scaleRegions).toEqual(reopened.project.scaleRegions);
   await page
     .getByLabel("Open PDF or project")
     .setInputFiles(info.outputPath("regions-native.pdf"));

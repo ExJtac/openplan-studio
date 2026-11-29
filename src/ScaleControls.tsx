@@ -14,6 +14,7 @@ export default function ScaleControls({
   disabled,
   scope,
   onScope,
+  onSelection,
   highlight,
   onHighlight,
   selected,
@@ -30,6 +31,7 @@ export default function ScaleControls({
   disabled: boolean;
   scope: string;
   onScope: (value: string) => void;
+  onSelection: (policy: "strict" | "pdf") => void;
   highlight: boolean;
   onHighlight: (value: boolean) => void;
   selected?: Markup;
@@ -76,6 +78,30 @@ export default function ScaleControls({
           ))}
         </select>
       </label>
+      <label>
+        Automatic region rule
+        <select
+          aria-label="Automatic region rule"
+          value={project.regionSelection[page] ?? "strict"}
+          disabled={disabled}
+          onChange={(e) => onSelection(e.target.value as "strict" | "pdf")}
+        >
+          <option value="strict">Require one region</option>
+          <option value="pdf">PDF order and first point</option>
+        </select>
+      </label>
+      <p>
+        {project.regionSelection[page] === "pdf"
+          ? "The last region containing the first measurement point supplies the scale, including measurements crossing its boundary."
+          : "A measurement must stay inside one region and touch no other region. Crossings and overlaps need an explicit scale choice."}
+      </p>
+      {project.viewportSources[page]?.entries
+        .filter((e) => e.reason)
+        .map((e) => (
+          <p className="coverage-warning" key={e.index}>
+            {e.name}: {e.reason}
+          </p>
+        ))}
       {selected &&
         measurementKinds.has(selected.kind) &&
         selected.kind !== "count" && (

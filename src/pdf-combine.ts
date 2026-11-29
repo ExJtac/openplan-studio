@@ -406,10 +406,57 @@ export async function combinePDFs(
       warnings.push(
         `${file.name}: document startup actions and document-level scripts remain in its original PDF.`,
       );
+    const regionIds = new Map<string, string>();
+    const existingRegions = new Set(project.scaleRegions.map((r) => r.id));
+    for (const r of imported.project.scaleRegions) {
+      const regionId = existingRegions.has(r.id) ? crypto.randomUUID() : r.id;
+      existingRegions.add(regionId);
+      regionIds.set(r.id, regionId);
+      project.scaleRegions.push({ ...r, id: regionId, page: offset + r.page });
+    }
+    for (const [page, binding] of Object.entries(
+      imported.project.viewportSources,
+    ))
+      project.viewportSources[offset + Number(page)] = {
+        ...binding,
+        entries: binding.entries.map((e) => ({
+          ...e,
+          ...(e.regionId
+            ? { regionId: regionIds.get(e.regionId) ?? e.regionId }
+            : {}),
+        })),
+      };
+    for (const [page, policy] of Object.entries(
+      imported.project.regionSelection,
+    ))
+      project.regionSelection[offset + Number(page)] = policy;
     for (const m of imported.project.markups) {
       const markupId = ids.has(m.id) ? crypto.randomUUID() : m.id;
       ids.add(markupId);
-      project.markups.push({ ...m, id: markupId, page: offset + m.page });
+      const calibration = m.calibration;
+      project.markups.push({
+        ...m,
+        id: markupId,
+        page: offset + m.page,
+        ...(calibration?.kind === "region" && regionIds.has(calibration.id)
+          ? {
+              calibration: {
+                ...calibration,
+                id: regionIds.get(calibration.id)!,
+              },
+            }
+          : {}),
+        ...(calibration?.kind === "unresolved"
+          ? {
+              calibration: {
+                ...calibration,
+                regionIds: calibration.regionIds.map(
+                  (id) => regionIds.get(id) ?? id,
+                ),
+              },
+            }
+          : {}),
+      });
     }
     for (const [page, scale] of Object.entries(imported.project.scales))
       project.scales[offset + Number(page)] = scale;
@@ -455,6 +502,8 @@ export async function combinePDFs(
   const pdf = await target.save(),
     digest = await sourceFingerprint(pdf);
   project.documentDigest = digest;
+  for (const binding of Object.values(project.viewportSources))
+    binding.digest = digest;
   project.annotationSources = project.annotationSources.map((s) =>
     s.scope === "document" ? { ...s, digest } : s,
   );

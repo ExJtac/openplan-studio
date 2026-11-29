@@ -1,3 +1,4 @@
+import { exportViewports } from "./pdf-viewports";
 import {
   GlobalWorkerOptions,
   getDocument,
@@ -152,6 +153,7 @@ export async function exportPDF(
     throw new Error(
       "Only included sheets can be exported. Restore an excluded sheet first.",
     );
+  const viewportWarnings = await exportViewports(pdf, source, project, order);
   for (const i of order) {
     const page = pdf.getPage(i),
       viewPage = await renderDoc.getPage(i + 1);
@@ -191,5 +193,5 @@ export async function exportPDF(
     order,
     await renderDoc.getPageLabels(),
   );
-  return { bytes: await pdf.save(), pageReport };
+  return { bytes: await pdf.save(), pageReport, viewportWarnings };
 }
