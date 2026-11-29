@@ -141,6 +141,9 @@ import {
 import { combinePDFs, type CombinedDocument } from "./pdf-combine";
 import SourceLibrary from "./SourceLibrary";
 import BookmarkPanel from "./BookmarkPanel";
+import { useNavigation } from "./navigation/useNavigation";
+import { useNavigationSource } from "./navigation/useNavigationSource";
+import { minimumZoom, maximumZoom } from "./navigation/geometry";
 import CropSheet from "./CropSheet";
 import BatchCropDialog from "./page-authoring/BatchCropDialog";
 import {
@@ -324,17 +327,9 @@ export default function App({
   } | null>(null);
   const insertInput = useRef<HTMLInputElement>(null);
   const workspace = useRef<HTMLDivElement>(null);
-  const scroll = useRef({ left: 0, top: 0 });
-  const restoreScroll = useRef(true);
-  const onViewReady = useCallback(() => {
-    if (restoreScroll.current && workspace.current) {
-      workspace.current.scrollTo(scroll.current.left, scroll.current.top);
-      restoreScroll.current = false;
-    }
-  }, []);
+  const [followLinks, setFollowLinks] = useState(true);
   useLayoutEffect(() => {
-    if (active) restoreScroll.current = true;
-    else setSearchFocus(0);
+    if (!active) setSearchFocus(0);
   }, [active]);
   const pages = doc ? orderedPages(project, doc.numPages) : [];
   const pagePosition = pages.indexOf(page);
@@ -365,6 +360,21 @@ export default function App({
   const reportError = useCallback((e: unknown) => {
     setError(e instanceof Error ? e.message : String(e));
   }, []);
+  const navigationSource = useNavigationSource(bytes, page);
+  const navigation = useNavigation({
+    doc,
+    source: bytes,
+    project,
+    page,
+    zoom,
+    active,
+    enabled: !blocked && !busy,
+    workspace,
+    onPage: setCurrentPage,
+    onZoom: setZoom,
+    onNotice: setNotice,
+    onError: reportError,
+  });
   const setWorkingDraft = (m: Markup | null) => {
     draftRef.current = m;
     setDraft(m);
@@ -1026,7 +1036,7 @@ export default function App({
       save,
       dispose: () => resources.current.dispose(),
       review: reviewDocument,
-      navigate: (page) => switchPage(page),
+      navigate: (page) => setCurrentPage(page),
     });
     return () => onRegister(id, null);
   });
@@ -1408,7 +1418,7 @@ export default function App({
     setRegionToRedraw(null);
     setSelected([]);
   };
-  const switchPage = (p: number) => {
+  function setCurrentPage(p: number) {
     setActiveSaved(null);
     setPage(p);
     setScaleScopeValue("auto");
@@ -1416,7 +1426,8 @@ export default function App({
     setCalibrationTarget(null);
     setWorkingDraft(null);
     setSelected([]);
-  };
+  }
+  const switchPage = navigation.goPage;
   // Commands must observe the state already committed to the visible UI.
   // A passive subscription refresh can ignore Escape using the previous busy state.
   useLayoutEffect(() => {
@@ -1604,24 +1615,8 @@ export default function App({
       .toLowerCase()
       .includes(filter.toLowerCase()),
   );
-  const fit = async () => {
-    if (!doc || !workspace.current) return;
-    const p = await doc.getPage(page + 1);
-    const v = p.getViewport({
-      scale: 1,
-      rotation: (p.rotate + (project.rotations[page] ?? 0)) % 360,
-    });
-    setZoom(
-      Math.max(
-        0.1,
-        Math.min(
-          3,
-          (workspace.current.clientWidth - 80) / v.width,
-          (workspace.current.clientHeight - 60) / v.height,
-        ),
-      ),
-    );
-  };
+  const fit = () =>
+    navigation.navigate({ kind: "page", page, view: { kind: "Fit" } });
   if (!active)
     return (
       <div
@@ -1650,6 +1645,9 @@ export default function App({
           </div>
           <span>
             OpenPlan<span className="brand-light"> Studio</span>
+            <small className="brand-subtitle">
+              Open-source PDF review &amp; takeoff
+            </small>
           </span>
           <span className="alpha">ALPHA</span>
         </div>
@@ -1909,10 +1907,11 @@ export default function App({
           ) : tab === "bookmarks" ? (
             bytes && doc ? (
               <BookmarkPanel
-                bytes={bytes}
+                inventory={navigationSource.bookmarks}
+                error={navigationSource.error}
                 project={project}
                 page={page}
-                onNavigate={switchPage}
+                onNavigate={(target) => void navigation.navigate(target)}
               />
             ) : (
               <p className="empty-side">Open a PDF to view its bookmarks.</p>
@@ -2163,17 +2162,13 @@ export default function App({
           <div
             className="viewport"
             ref={workspace}
-            onScroll={(event) => {
-              if (!restoreScroll.current)
-                scroll.current = {
-                  left: event.currentTarget.scrollLeft,
-                  top: event.currentTarget.scrollTop,
-                };
-            }}
+            onScroll={navigation.onScroll}
           >
             {doc ? (
               <DocumentView
-                onViewReady={onViewReady}
+                onViewReady={navigation.onViewReady}
+                links={followLinks ? navigationSource.links : []}
+                onNavigate={(target) => void navigation.navigate(target)}
                 doc={doc}
                 page={page}
                 rotation={project.rotations[page] ?? 0}
@@ -2248,6 +2243,15 @@ export default function App({
               </div>
             )}
           </div>
+          {doc && followLinks && navigationSource.warnings.length > 0 && (
+            <p
+              className="navigation-warning"
+              role="status"
+              aria-label="PDF link status"
+            >
+              {navigationSource.warnings.join(" ")}
+            </p>
+          )}
           {doc && (
             <div className="view-controls">
               <div>
@@ -2271,15 +2275,41 @@ export default function App({
               </div>
               <div>
                 <button
+                  aria-label="Previous view"
+                  disabled={!navigation.canBack || navigation.loading || !!busy}
+                  onClick={navigation.back}
+                >
+                  Back
+                </button>
+                <button
+                  aria-label="Next view"
+                  disabled={
+                    !navigation.canForward || navigation.loading || !!busy
+                  }
+                  onClick={navigation.forward}
+                >
+                  Forward
+                </button>
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={followLinks}
+                    onChange={(e) => setFollowLinks(e.target.checked)}
+                  />
+                  Follow PDF links
+                </label>
+              </div>
+              <div>
+                <button
                   aria-label="Zoom out"
-                  onClick={() => setZoom(Math.max(0.1, zoom - 0.1))}
+                  onClick={() => setZoom(Math.max(minimumZoom, zoom - 0.1))}
                 >
                   <ZoomOut size={16} />
                 </button>
                 <span>{Math.round(zoom * 100)}%</span>
                 <button
                   aria-label="Zoom in"
-                  onClick={() => setZoom(Math.min(4, zoom + 0.1))}
+                  onClick={() => setZoom(Math.min(maximumZoom, zoom + 0.1))}
                 >
                   <ZoomIn size={16} />
                 </button>
@@ -2693,7 +2723,12 @@ export default function App({
         </div>
       </section>
       <footer className="statusbar">
-        <span>{busy || notice || "Ready when you are"}</span>
+        <span>
+          {busy ||
+            (navigation.loading
+              ? "Opening PDF destination…"
+              : notice || "Ready when you are")}
+        </span>
         <span>
           {dirty
             ? "Unsaved changes"

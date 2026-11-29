@@ -11,10 +11,25 @@ test("bookmark hierarchy retains direct and distinct named destination identitie
     result.entries.map((e) => [e.title, e.parent, e.depth, e.target]),
   ).toEqual([
     ["Drawing set", null, 0, { kind: "group" }],
-    ["Direct detail", 0, 1, { kind: "page", page: 2 }],
-    ["Legacy destination", 0, 1, { kind: "page", page: 1 }],
-    ["ASCII destination", 0, 1, { kind: "page", page: 0 }],
-    ["Unicode destination", 0, 1, { kind: "page", page: 2 }],
+    ["Direct detail", 0, 1, { kind: "page", page: 2, view: { kind: "Fit" } }],
+    [
+      "Legacy destination",
+      0,
+      1,
+      { kind: "page", page: 1, view: { kind: "Fit" } },
+    ],
+    [
+      "ASCII destination",
+      0,
+      1,
+      { kind: "page", page: 0, view: { kind: "Fit" } },
+    ],
+    [
+      "Unicode destination",
+      0,
+      1,
+      { kind: "page", page: 2, view: { kind: "Fit" } },
+    ],
     [
       "External reference",
       0,
@@ -25,7 +40,7 @@ test("bookmark hierarchy retains direct and distinct named destination identitie
       "Missing destination",
       0,
       1,
-      { kind: "unavailable", reason: "Unresolved bookmark destination" },
+      { kind: "unavailable", reason: "Unresolved local destination" },
     ],
   ]);
 });
@@ -38,7 +53,11 @@ test("malformed names and cyclic outline branches retain usable direct bookmarks
   );
   const result = readBookmarks(pdf);
   expect(result.entries).toHaveLength(7);
-  expect(result.entries[1].target).toEqual({ kind: "page", page: 2 });
+  expect(result.entries[1].target).toEqual({
+    kind: "page",
+    page: 2,
+    view: { kind: "Fit" },
+  });
   expect(result.entries[3].target.kind).toBe("unavailable");
   expect(result.warnings).toHaveLength(2);
 });
@@ -78,7 +97,11 @@ test("malformed, ambiguous, remote and additional actions never execute or silen
     "unavailable",
     "unavailable",
   ]);
-  expect(result.entries[4].target).toEqual({ kind: "page", page: 1 });
+  expect(result.entries[4].target).toEqual({
+    kind: "page",
+    page: 1,
+    view: { kind: "Fit" },
+  });
   expect(result.warnings).toHaveLength(1);
   pdf.catalog.set(PDFName.of("Outlines"), PDFNumber.of(5));
   expect(readBookmarks(pdf).warnings).toHaveLength(1);

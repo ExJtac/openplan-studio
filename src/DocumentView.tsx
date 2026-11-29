@@ -1,3 +1,5 @@
+import LinkLayer from "./navigation/LinkLayer";
+import type { PageLink, LocalTarget } from "./navigation/targets";
 import { usePageCanvas } from "./viewing/usePageCanvas";
 import type { SearchHighlights } from "./pdf-search";
 import PDFTextLayer, {
@@ -13,7 +15,7 @@ import {
   useState,
   type Ref,
 } from "react";
-import type { PDFDocumentProxy } from "pdfjs-dist";
+import type { PageViewport, PDFDocumentProxy } from "pdfjs-dist";
 import type { Markup, Point, Project, Tool } from "./model";
 import { pointBounds, sheetMarkups } from "./markup-editing";
 import { MarkupShape } from "./MarkupShape";
@@ -40,6 +42,8 @@ export default function DocumentView({
   onEdit,
   onCancel,
   onViewReady,
+  links,
+  onNavigate,
 }: {
   doc: PDFDocumentProxy;
   page: number;
@@ -62,7 +66,9 @@ export default function DocumentView({
   onError: (error: unknown) => void;
   onEdit: (updates: { id: string; points: Point[] }[]) => void;
   onCancel: () => void;
-  onViewReady: () => void;
+  onViewReady: (view: PageViewport, page: number, zoom: number) => void;
+  links: PageLink[];
+  onNavigate: (target: LocalTarget) => void;
 }) {
   const dragging = useRef(false);
   const { canvas, view, ready, loading } = usePageCanvas(
@@ -122,8 +128,8 @@ export default function DocumentView({
     [view, zoom],
   );
   useLayoutEffect(() => {
-    if (view) onViewReady();
-  }, [view, onViewReady]);
+    if (view) onViewReady(view, page, zoom);
+  }, [view, page, zoom, onViewReady]);
   const projectPoint = (p: Point) => {
     const [x, y] = view!.convertToViewportPoint(p.x, p.y);
     return { x, y };
@@ -324,6 +330,14 @@ export default function DocumentView({
                   </g>
                 );
               })}
+          {links.length > 0 && tool === "select" && !onPlace && (
+            <LinkLayer
+              links={links}
+              project={project}
+              view={view}
+              onNavigate={onNavigate}
+            />
+          )}
           {project.markups
             .filter(
               (m) => m.page === page && !project.hiddenLayers.includes(m.layer),

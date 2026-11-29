@@ -51,7 +51,10 @@ try {
   page.on("pageerror", (e) => errors.push(e.message));
   await page.getByRole("button", { name: "Open sample drawing" }).click();
   await page.getByTestId("drawing-surface").waitFor();
-  assert.equal(await page.title(), "OpenPlan Studio");
+  assert.equal(
+    await page.title(),
+    "OpenPlan Studio — Open-source PDF Review & Takeoff",
+  );
   const isolation = await page.evaluate(() => ({
     node: typeof window.require,
     bridge: typeof window.desktop?.saveFile,
@@ -187,11 +190,71 @@ try {
   outline.set(PDFName.of("First"), bookmarkRef);
   outline.set(PDFName.of("Last"), bookmarkRef);
   navigation.catalog.set(PDFName.of("Outlines"), outlineRef);
+  navigation.getPage(0).node.set(
+    PDFName.of("Annots"),
+    navigation.context.obj([
+      navigation.context.register(
+        navigation.context.obj({
+          Type: "Annot",
+          Subtype: "Link",
+          Rect: [40, 150, 200, 190],
+          Border: [0, 0, 0],
+          Contents: PDFString.of("Native detail callout"),
+          Dest: [detail.ref, "XYZ", 80, 250, 2],
+        }),
+      ),
+    ]),
+  );
+  const contentBookmark = navigation.context.register(
+    navigation.context.obj({
+      Title: PDFString.of("Native content fit"),
+      Parent: outlineRef,
+      Prev: bookmarkRef,
+      Dest: [detail.ref, "FitB"],
+    }),
+  );
+  navigation.context
+    .lookup(bookmarkRef, PDFDict)
+    .set(PDFName.of("Next"), contentBookmark);
+  outline.set(PDFName.of("Last"), contentBookmark);
   const navigationFile = path.join(outputDirectory, "bookmarks.pdf");
   await fs.writeFile(navigationFile, await navigation.save());
   await page.getByLabel("Open PDF or project").setInputFiles(navigationFile);
   await page.getByText("Document opened locally", { exact: true }).waitFor();
+  await page
+    .getByRole("link", { name: "PDF link: Native detail callout", exact: true })
+    .click();
+  await page.getByTestId("drawing-surface").waitFor();
+  await page
+    .locator(".view-controls")
+    .getByText("200%", { exact: true })
+    .waitFor();
+  await page
+    .getByRole("button", { name: "Previous view", exact: true })
+    .click();
+  await page
+    .locator('[data-testid="drawing-surface"][data-source-page="1"]')
+    .waitFor();
+  await page.getByRole("button", { name: "Next view", exact: true }).click();
+  await page
+    .locator('[data-testid="drawing-surface"][data-source-page="2"]')
+    .waitFor();
   await page.getByRole("button", { name: "Bookmarks", exact: true }).click();
+  await page
+    .getByRole("button", { name: "Bookmark: Native content fit", exact: true })
+    .click();
+  await page
+    .locator(".view-controls")
+    .getByText("200%", { exact: true })
+    .waitFor({ state: "hidden" });
+  await page.getByTestId("drawing-surface").waitFor();
+  await page
+    .getByRole("button", { name: "Previous view", exact: true })
+    .click();
+  await page
+    .locator(".view-controls")
+    .getByText("200%", { exact: true })
+    .waitFor();
   await page
     .getByRole("button", { name: "Bookmark: Native detail", exact: true })
     .click();
@@ -1147,5 +1210,5 @@ try {
   }
 }
 console.log(
-  "Desktop smoke passed: sandboxed PDF viewing, native project save/reopen, cancellation, editable PDF export/reopen, native sheet extraction, PDF insertion, original-file recovery, bookmark navigation and non-destructive crop save/export/reopen, fixed scale-region measurements, scale presets, batch assignment, region boundary redraw, native viewport import/export/reopen, foreign measurement conversion/project reopening, system markup clipboard, multi-selection batch edit/delete/undo and persistent group save/reopen/copy/paste and tool-library save/reload/place/export/import, PDF text selection and toolbar/native menu clipboard copying, text annotation save/export/reopen and native input/project undo/redo and PDF search navigation/highlight cleanup and blank-sheet insertion/undo/redo/save/reopen and independent sheet duplication/original provenance/undo/redo/native save/reopen and sheet replacement/review/markup transfer/revision history/undo/redo/native save/reopen and automatic alignment/proposal review/native export/evidence preservation and drawing differences/worker detection/editable cloud PDF/native CSV/save cancellation and drawing overlays/native layered PDF export/save cancellation/editor preservation and side-by-side review/linked views/view-only rotation/editor return and independent document tabs/native File commands/Save All/background-close protection/save-and-close cancellation and batch crop/review/physical margins/undo/redo/native save/reopen/source-crop restoration in an isolated profile.",
+  "Desktop smoke passed: sandboxed PDF viewing, native project save/reopen, cancellation, editable PDF export/reopen, native sheet extraction, PDF insertion, original-file recovery, bookmark navigation and PDF links/exact destinations/view history/content fit and non-destructive crop save/export/reopen, fixed scale-region measurements, scale presets, batch assignment, region boundary redraw, native viewport import/export/reopen, foreign measurement conversion/project reopening, system markup clipboard, multi-selection batch edit/delete/undo and persistent group save/reopen/copy/paste and tool-library save/reload/place/export/import, PDF text selection and toolbar/native menu clipboard copying, text annotation save/export/reopen and native input/project undo/redo and PDF search navigation/highlight cleanup and blank-sheet insertion/undo/redo/save/reopen and independent sheet duplication/original provenance/undo/redo/native save/reopen and sheet replacement/review/markup transfer/revision history/undo/redo/native save/reopen and automatic alignment/proposal review/native export/evidence preservation and drawing differences/worker detection/editable cloud PDF/native CSV/save cancellation and drawing overlays/native layered PDF export/save cancellation/editor preservation and side-by-side review/linked views/view-only rotation/editor return and independent document tabs/native File commands/Save All/background-close protection/save-and-close cancellation and batch crop/review/physical margins/undo/redo/native save/reopen/source-crop restoration in an isolated profile.",
 );

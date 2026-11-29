@@ -492,18 +492,22 @@ label textarea {
   color: #58806b;
 }
 .view-controls {
-  height: 38px;
+  min-height: 38px;
+  height: auto;
+  flex-wrap: wrap;
+  gap: 4px;
   flex-shrink: 0;
   background: #f9fbf8;
   border-top: 1px solid #dce3df;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 0 12px;
+  padding: 4px 12px;
   font-size: 10px;
   color: #6b7c72;
 }
 .view-controls > div {
+  flex-shrink: 0;
   display: flex;
   align-items: center;
   gap: 7px;
@@ -1739,4 +1743,43 @@ td:first-child {
 }
 .batch-crop-margins .batch-link input {
   width: auto;
+}
+
+.pdf-local-link {
+  fill: transparent;
+  stroke: transparent;
+  cursor: pointer;
+}
+.pdf-local-link:hover,
+.pdf-local-link:focus {
+  fill: #2975bb22;
+  stroke: #2975bb;
+  stroke-width: 1;
+  outline: none;
+}
+.pdf-local-link[data-available="false"]:hover,
+.pdf-local-link[data-available="false"]:focus {
+  stroke: #a06a22;
+}
+.view-controls label {
+  white-space: nowrap;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+}
+
+.brand-subtitle {
+  display: block;
+  font-size: 9px;
+  letter-spacing: 0;
+  font-weight: 400;
+  color: #dce8df;
+  margin-top: 3px;
+}
+.navigation-warning {
+  margin: 0;
+  padding: 4px 12px;
+  font-size: 11px;
+  background: #fff5da;
 }

@@ -28,7 +28,7 @@ async function createWindow() {
     height: 980,
     minWidth: 980,
     minHeight: 700,
-    title: "OpenPlan Studio",
+    title: "OpenPlan Studio — Open-source PDF Review & Takeoff",
     backgroundColor: "#e6ebe8",
     webPreferences: {
       preload: path.join(__dirname, "preload.cjs"),

@@ -1,44 +1,23 @@
 import { useEffect, useState } from "react";
-import { PDFDocument } from "pdf-lib";
 import { ChevronDown, ChevronRight } from "lucide-react";
-import { readBookmarks, type BookmarkInventory } from "./bookmarks";
+import { type BookmarkTarget, type BookmarkInventory } from "./bookmarks";
 import { createRevisionPageResolver, pageNumber, type Project } from "./model";
 
 export default function BookmarkPanel({
-  bytes,
+  inventory,
+  error,
   project,
   page,
   onNavigate,
 }: {
-  bytes: Uint8Array;
+  inventory: BookmarkInventory | null;
+  error: string;
   project: Project;
   page: number;
-  onNavigate: (page: number) => void;
+  onNavigate: (target: BookmarkTarget) => void;
 }) {
-  const [loaded, setLoaded] = useState<{
-    source: Uint8Array;
-    inventory: BookmarkInventory;
-  } | null>(null);
-  const [error, setError] = useState("");
   const [collapsed, setCollapsed] = useState<Set<number>>(new Set());
-  useEffect(() => {
-    let cancelled = false;
-    setLoaded(null);
-    setError("");
-    setCollapsed(new Set());
-    void PDFDocument.load(bytes)
-      .then((pdf) => {
-        const inventory = readBookmarks(pdf);
-        if (!cancelled) setLoaded({ source: bytes, inventory });
-      })
-      .catch((e) => {
-        if (!cancelled) setError(e instanceof Error ? e.message : String(e));
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [bytes]);
-  const inventory = loaded?.source === bytes ? loaded.inventory : null;
+  useEffect(() => setCollapsed(new Set()), [inventory]);
   if (error)
     return (
       <p className="empty-side" role="alert">
@@ -66,7 +45,10 @@ export default function BookmarkPanel({
   });
   return (
     <div className="bookmark-panel" aria-label="PDF bookmarks">
-      <p className="bookmark-hint">Bookmarks open their target sheet.</p>
+      <p className="bookmark-hint">
+        Bookmarks open their destination view. Back returns to the previous
+        view.
+      </p>
       {inventory.warnings.map((w) => (
         <p className="bookmark-warning" key={w}>
           {w}
@@ -125,11 +107,14 @@ export default function BookmarkPanel({
                     : undefined
                 }
                 onClick={() => {
-                  if (target.kind === "page" && included) onNavigate(resolved!);
+                  if (target.kind === "page" && included) onNavigate(target);
                 }}
               >
                 <span>{e.title || "Untitled bookmark"}</span>
                 <small>{description}</small>
+                {target.kind === "page" && target.warning && (
+                  <small>{target.warning}</small>
+                )}
               </button>
             </li>
           );

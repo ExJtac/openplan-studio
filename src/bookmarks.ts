@@ -2,21 +2,13 @@ import {
   PDFDict,
   PDFHexString,
   PDFName,
-  PDFNumber,
   PDFRef,
   PDFString,
   type PDFDocument,
   type PDFObject,
 } from "pdf-lib";
-import {
-  readNamedDestinations,
-  resolveDestinationArray,
-} from "./pdf-destinations";
-
-export type BookmarkTarget =
-  | { kind: "page"; page: number }
-  | { kind: "unavailable"; reason: string }
-  | { kind: "group" };
+import { createTargetReader, type LocalTarget } from "./navigation/targets";
+export type BookmarkTarget = LocalTarget;
 export type Bookmark = {
   id: number;
   parent: number | null;
@@ -28,7 +20,10 @@ export type BookmarkInventory = { entries: Bookmark[]; warnings: string[] };
 
 // Outline traversal and destination identity stay in PDF space. Display order
 // belongs to the project; an excluded source page must never become another page.
-export function readBookmarks(pdf: PDFDocument): BookmarkInventory {
+export function readBookmarks(
+  pdf: PDFDocument,
+  readTarget?: ReturnType<typeof createTargetReader>,
+): BookmarkInventory {
   const entries: Bookmark[] = [],
     warnings = new Set<string>();
   const resolve = (v: PDFObject | undefined) =>
@@ -37,63 +32,7 @@ export function readBookmarks(pdf: PDFDocument): BookmarkInventory {
   if (root === undefined) return { entries, warnings: [] };
   if (!(root instanceof PDFDict))
     return { entries, warnings: ["The PDF bookmark root is malformed."] };
-  const pages = pdf.getPages(),
-    pageRefs = new Map(pages.map((p, i) => [p.ref.toString(), i]));
-  let destinations: ReturnType<typeof readNamedDestinations>;
-  try {
-    destinations = readNamedDestinations(pdf);
-  } catch {
-    warnings.add(
-      "The PDF destination names are malformed; some bookmark targets cannot be resolved.",
-    );
-    destinations = {
-      named: new Map(),
-      legacy: new Map(),
-      names: undefined,
-      destTree: undefined,
-      oldDests: undefined,
-    };
-  }
-  const target = (dict: PDFDict): BookmarkTarget => {
-    let raw = dict.get(PDFName.of("Dest"));
-    const action = resolve(dict.get(PDFName.of("A")));
-    if (raw !== undefined && action !== undefined)
-      return {
-        kind: "unavailable",
-        reason: "Conflicting bookmark destinations",
-      };
-    if (action !== undefined) {
-      if (!(action instanceof PDFDict))
-        return { kind: "unavailable", reason: "Malformed bookmark action" };
-      if (resolve(action.get(PDFName.of("S"))) !== PDFName.of("GoTo"))
-        return {
-          kind: "unavailable",
-          reason: "External or unsupported action",
-        };
-      raw = action.get(PDFName.of("D"));
-      if (action.has(PDFName.of("Next")))
-        warnings.add(
-          "Additional bookmark actions are not executed; navigation selects only the local target sheet.",
-        );
-      if (raw === undefined)
-        return { kind: "unavailable", reason: "Missing bookmark destination" };
-    }
-    if (raw === undefined) return { kind: "group" };
-    const destination = resolveDestinationArray(pdf, raw, destinations);
-    const first = destination?.size() ? destination.get(0) : undefined;
-    const page =
-      first instanceof PDFRef
-        ? pageRefs.get(first.toString())
-        : first instanceof PDFNumber
-          ? first.asNumber()
-          : undefined;
-    return page !== undefined &&
-      Number.isInteger(page) &&
-      page >= 0 &&
-      page < pages.length
-      ? { kind: "page", page }
-      : { kind: "unavailable", reason: "Unresolved bookmark destination" };
-  };
+  const target = readTarget ?? createTargetReader(pdf, warnings);
   const seen = new Set<PDFDict>();
   const stack: { raw: PDFObject; parent: number | null; depth: number }[] = [];
   const first = root.get(PDFName.of("First"));
