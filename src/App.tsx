@@ -1,3 +1,9 @@
+import SheetRevisionDialog from "./page-authoring/SheetRevisionDialog";
+import {
+  prepareSheetRevisions,
+  type RevisionPreparation,
+  type applySheetRevisions,
+} from "./page-authoring/sheet-revisions";
 import DuplicateSheetsReview from "./page-authoring/DuplicateSheetsReview";
 import {
   duplicateSheets,
@@ -210,6 +216,13 @@ export default function App() {
     base: DocumentSnapshot;
     result: DuplicatedSheets;
   } | null>(null);
+  const [revisionSession, setRevisionSession] =
+    useState<RevisionPreparation | null>(null);
+  const revisionInput = useRef<HTMLInputElement>(null);
+  const revisionRequest = useRef<{
+    base: DocumentSnapshot;
+    pages: number[];
+  } | null>(null);
   const [originals, setOriginals] = useState<SourceFiles>({});
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null),
     [bytes, setBytes] = useState<Uint8Array | null>(null);
@@ -295,6 +308,10 @@ export default function App() {
   const pages = doc ? orderedPages(project, doc.numPages) : [];
   const pagePosition = pages.indexOf(page);
   const dirty = !!doc && JSON.stringify(project) !== saved;
+  const isCurrentSnapshot = (base: DocumentSnapshot) =>
+    base.project === project &&
+    base.pdf === bytes &&
+    base.originals === originals;
   const capture = (): DocumentSnapshot => {
     if (!bytes) throw new Error("Open a PDF before editing the document.");
     return { project, pdf: bytes, originals };
@@ -356,6 +373,7 @@ export default function App() {
     setOriginals(sourceFiles);
     setPendingInsert(null);
     setPendingDuplicate(null);
+    setRevisionSession(null);
     setBlankSession(null);
     setActiveSaved(null);
     setSourcesOpen(false);
@@ -596,13 +614,7 @@ export default function App() {
     void run("Creating blank sheets…", async () => {
       if (!blankSession) return;
       const { base } = blankSession;
-      if (
-        base
-          ? base.project !== project ||
-            base.pdf !== bytes ||
-            base.originals !== originals
-          : !!doc
-      )
+      if (base ? !isCurrentSnapshot(base) : !!doc)
         throw new Error(
           "The document changed. Reopen Blank sheets and try again.",
         );
@@ -639,11 +651,7 @@ export default function App() {
   const confirmInsert = () =>
     void run("Inserting PDFs…", async () => {
       if (!pendingInsert) return;
-      if (
-        pendingInsert.base.project !== project ||
-        pendingInsert.base.pdf !== bytes ||
-        pendingInsert.base.originals !== originals
-      )
+      if (!isCurrentSnapshot(pendingInsert.base))
         throw new Error(
           "The document changed after insertion was prepared. Cancel and select the PDFs again.",
         );
@@ -671,11 +679,7 @@ export default function App() {
     void run("Duplicating sheets…", async () => {
       if (!pendingDuplicate) return;
       const { base, result } = pendingDuplicate;
-      if (
-        base.project !== project ||
-        base.pdf !== bytes ||
-        base.originals !== originals
-      )
+      if (!isCurrentSnapshot(base))
         throw new Error(
           "The document changed. Cancel and select the sheets again.",
         );
@@ -687,6 +691,54 @@ export default function App() {
       setPendingDuplicate(null);
       setNotice(
         `${result.pages.length} ${result.pages.length === 1 ? "sheet duplicated" : "sheets duplicated"}. Copies can be edited independently.`,
+      );
+    });
+  const chooseRevisions = (pages: number[]) => {
+    revisionRequest.current = { base: capture(), pages };
+    revisionInput.current?.click();
+  };
+  const prepareRevisions = (files: File[]) =>
+    void run("Preparing revised sheets…", async () => {
+      const request = revisionRequest.current;
+      if (!request || !files.length) return;
+      if (!isCurrentSnapshot(request.base))
+        throw new Error(
+          "The document changed. Select the sheets to replace again.",
+        );
+      const inputs = await Promise.all(
+        files.map(async (file) => ({
+          name: file.name,
+          bytes: new Uint8Array(await file.arrayBuffer()),
+        })),
+      );
+      const prepared = await prepareSheetRevisions(
+        request.base,
+        inputs,
+        request.pages,
+      );
+      setOrganizerOpen(false);
+      setWorkingDraft(null);
+      setSelected([]);
+      setRevisionSession(prepared);
+    });
+  const confirmRevisions = (
+    result: Awaited<ReturnType<typeof applySheetRevisions>>,
+  ) =>
+    void run("Replacing sheets…", async () => {
+      if (!revisionSession) return;
+      const { base } = revisionSession;
+      if (!isCurrentSnapshot(base))
+        throw new Error(
+          "The document changed. Cancel and prepare the revisions again.",
+        );
+      await applySnapshot(result.snapshot, () => {
+        past.current.push(capture());
+        future.current = [];
+      });
+      setRevisionSession(null);
+      setPage(result.pairs[0].revised);
+      setNotice(
+        `${result.pairs.length} ${result.pairs.length === 1 ? "sheet replaced" : "sheets replaced"}. Previous sheets remain recoverable in Organize sheets.`,
       );
     });
   const confirmReplace = () =>
@@ -1289,6 +1341,7 @@ export default function App() {
         if (e.key === "Escape" && !busy) {
           setPendingInsert(null);
           setPendingDuplicate(null);
+          setRevisionSession(null);
           setBlankSession(null);
           setCropSession(null);
           setScaleSession(null);
@@ -1575,6 +1628,19 @@ export default function App() {
         onChange={(e) => {
           const files = Array.from(e.target.files ?? []);
           if (files.length) prepareInsert(files);
+          e.target.value = "";
+        }}
+      />
+      <input
+        ref={revisionInput}
+        aria-label="Revised PDF files"
+        type="file"
+        accept=".pdf"
+        multiple
+        hidden
+        onChange={(e) => {
+          const files = Array.from(e.target.files ?? []);
+          if (files.length) prepareRevisions(files);
           e.target.value = "";
         }}
       />
@@ -2552,6 +2618,14 @@ export default function App() {
           onConfirm={confirmDuplicate}
         />
       )}
+      {revisionSession && (
+        <SheetRevisionDialog
+          prepared={revisionSession}
+          busy={!!busy}
+          onClose={() => setRevisionSession(null)}
+          onApply={confirmRevisions}
+        />
+      )}
       {pendingInsert && (
         <InsertReview
           result={pendingInsert.result}
@@ -2593,6 +2667,7 @@ export default function App() {
           onChange={(order) => change({ ...project, pageOrder: order })}
           onExtract={exportDocument}
           onDuplicate={prepareDuplicate}
+          onReplace={chooseRevisions}
           onClose={() => setOrganizerOpen(false)}
         />
       )}

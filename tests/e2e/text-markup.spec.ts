@@ -113,7 +113,7 @@ test("selected text annotations retain lettering baselines through all page rota
   }
   const project = await save(page, info.outputPath("text-quads.ops"));
   expect(project.pdf).toEqual(source);
-  expect(project.project.version).toBe(10);
+  expect(project.project.version).toBe(11);
   expect(project.project.markups.map((m) => m.kind)).toEqual([
     ...textMarkupKinds,
   ]);

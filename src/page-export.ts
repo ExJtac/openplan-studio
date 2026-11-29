@@ -19,6 +19,7 @@ export function organizePDFPages(
   pdf: PDFDocument,
   order: number[],
   labels?: string[] | null,
+  revisions: Map<number, number> = new Map(),
 ) {
   const pages = pdf.getPages();
   if (
@@ -29,10 +30,29 @@ export function organizePDFPages(
     throw new Error(
       "Select at least one distinct source sheet within the document.",
     );
-  if (order.length === pages.length && order.every((p, i) => p === i))
+  if (
+    !revisions.size &&
+    order.length === pages.length &&
+    order.every((p, i) => p === i)
+  )
     return { disabledDestinations: 0, unresolvedDestinations: 0 };
   const included = new Set(order.map((i) => pages[i].ref.toString()));
   const all = new Set(pages.map((p) => p.ref.toString()));
+  const redirects = new Map<string, PDFRef>();
+  for (const [from, to] of revisions) {
+    if (
+      !Number.isInteger(from) ||
+      !Number.isInteger(to) ||
+      !pages[from] ||
+      !pages[to] ||
+      !order.includes(to) ||
+      order.includes(from)
+    )
+      throw new Error(
+        "Revision destinations must map excluded sheets to included sheets.",
+      );
+    redirects.set(pages[from].ref.toString(), pages[to].ref);
+  }
   const parsedDestinations = readNamedDestinations(pdf);
   const { named, names, destTree, oldDests } = parsedDestinations;
   const resolve = (v: PDFObject | undefined): PDFObject | undefined =>
@@ -51,6 +71,14 @@ export function organizePDFPages(
         target = pages[index].ref;
         value.set(0, target);
       }
+    }
+    if (target instanceof PDFRef && redirects.has(target.toString())) {
+      target = redirects.get(target.toString())!;
+      // A revision can change coordinate systems and page size. Fit the page
+      // instead of carrying an invalid old /XYZ or /FitR destination rectangle.
+      while (value.size()) value.remove(value.size() - 1);
+      value.push(target);
+      value.push(PDFName.of("Fit"));
     }
     const result =
       target instanceof PDFRef && all.has(target.toString())

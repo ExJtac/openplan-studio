@@ -180,7 +180,7 @@ const sourceDocumentSchema = z.object({
 const currentProjectSchema = z
   .object({
     format: z.literal("openplan-studio"),
-    version: z.literal(10),
+    version: z.literal(11),
     viewportSources: z
       .record(z.string().regex(/^(0|[1-9]\d*)$/), viewportSourceSchema)
       .default({}),
@@ -192,6 +192,18 @@ const currentProjectSchema = z
       .record(z.string().regex(/^(0|[1-9]\d*)$/), cropBoxSchema)
       .default({}),
     sourceDocuments: z.array(sourceDocumentSchema).min(1).optional(),
+    sheetRevisions: z
+      .array(
+        z.object({
+          previous: z.number().int().nonnegative(),
+          revised: z.number().int().nonnegative(),
+          created: z.string(),
+          copiedMarkups: z.boolean(),
+          alignment: z.enum(["paper", "coordinates"]),
+          scales: z.enum(["revised", "previous"]),
+        }),
+      )
+      .default([]),
     pageSources: z
       .array(
         z.object({
@@ -235,6 +247,21 @@ const currentProjectSchema = z
         message:
           "Source documents, page associations and working PDF digest must be recorded together.",
       });
+    const revisions = new Set<number>();
+    for (const revision of project.sheetRevisions) {
+      if (
+        revision.previous >= revision.revised ||
+        revisions.has(revision.revised) ||
+        !project.pageSources
+      )
+        ctx.addIssue({
+          code: "custom",
+          path: ["sheetRevisions"],
+          message:
+            "Each revision must replace an earlier working page and have one recorded predecessor in an archived project.",
+        });
+      revisions.add(revision.revised);
+    }
     const sources = new Map<string, number>();
     for (const source of project.sourceDocuments ?? []) {
       if (sources.has(source.id))
@@ -415,9 +442,23 @@ export const projectSchema = z
       value &&
       typeof value === "object" &&
       "version" in value &&
-      value.version === 10
+      value.version === 11
     )
       return value;
+    if (
+      value &&
+      typeof value === "object" &&
+      "sheetRevisions" in value &&
+      (!Array.isArray(value.sheetRevisions) || value.sheetRevisions.length)
+    )
+      return value;
+    if (
+      value &&
+      typeof value === "object" &&
+      "version" in value &&
+      value.version === 10
+    )
+      return { ...value, version: 11 };
     const upgraded = upgradeLegacyProject(value);
     if (
       !upgraded ||
@@ -428,7 +469,7 @@ export const projectSchema = z
       return value;
     const legacy = upgraded as Record<string, unknown>;
     if (legacy.pageSources !== undefined) return value;
-    if (legacy.sourceDocuments === undefined) return { ...legacy, version: 10 };
+    if (legacy.sourceDocuments === undefined) return { ...legacy, version: 11 };
     const parsed = legacySourcesSchema.safeParse(legacy.sourceDocuments);
     if (!parsed.success) {
       ctx.addIssue({
@@ -441,7 +482,7 @@ export const projectSchema = z
     }
     return {
       ...legacy,
-      version: 10,
+      version: 11,
       sourceDocuments: parsed.data.map(
         ({ pageStart: _start, ...source }) => source,
       ),
@@ -460,7 +501,8 @@ export const projectSchema = z
 export type Project = z.infer<typeof projectSchema>;
 export const emptyProject = (name: string): Project => ({
   format: "openplan-studio",
-  version: 10,
+  version: 11,
+  sheetRevisions: [],
   scaleRegions: [],
   viewportSources: {},
   regionSelection: {},
@@ -485,6 +527,9 @@ export function orderedPages(project: Project, pageCount: number): number[] {
 export function validateProjectPages(project: Project, pageCount: number) {
   orderedPages(project, pageCount);
   if (
+    project.sheetRevisions.some(
+      (r) => r.previous >= pageCount || r.revised >= pageCount,
+    ) ||
     project.markups.some((m) => m.page >= pageCount) ||
     project.scaleRegions.some((r) => r.page >= pageCount) ||
     project.annotationSources.some((s) => s.page >= pageCount) ||
@@ -507,6 +552,35 @@ export function sourcePageDescription(project: Project, page: number) {
   return source && association
     ? `${source.name} · page ${association.page + 1}`
     : `Source page ${page + 1}`;
+}
+// Revisions append physical pages, so their validated indices also give a
+// topological order. Resolve the graph once for bookmark lists and PDF export.
+// Restored pages address themselves; excluded ancestors use the newest included
+// descendant, even when an intermediate revision has also been restored.
+export function createRevisionPageResolver(project: Project) {
+  if (!project.pageOrder) return (page: number) => page;
+  const included = new Set(project.pageOrder),
+    next = new Map<number, number[]>(),
+    nodes = new Set<number>();
+  for (const { previous, revised } of project.sheetRevisions) {
+    const children = next.get(previous);
+    if (children) children.push(revised);
+    else next.set(previous, [revised]);
+    nodes.add(previous);
+    nodes.add(revised);
+  }
+  const newest = new Map<number, number | null>();
+  for (const page of [...nodes].sort((a, b) => b - a)) {
+    let target: number | null = included.has(page) ? page : null;
+    for (const child of next.get(page) ?? []) {
+      const candidate = newest.get(child) ?? null;
+      if (candidate !== null && (target === null || candidate > target))
+        target = candidate;
+    }
+    newest.set(page, target);
+  }
+  return (page: number): number | null =>
+    included.has(page) ? page : (newest.get(page) ?? null);
 }
 export function includesPage(project: Project, sourcePage: number) {
   return !project.pageOrder || project.pageOrder.includes(sourcePage);

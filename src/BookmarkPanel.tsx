@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { PDFDocument } from "pdf-lib";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { readBookmarks, type BookmarkInventory } from "./bookmarks";
-import { includesPage, pageNumber, type Project } from "./model";
+import { createRevisionPageResolver, pageNumber, type Project } from "./model";
 
 export default function BookmarkPanel({
   bytes,
@@ -51,6 +51,7 @@ export default function BookmarkPanel({
         Reading bookmarks…
       </p>
     );
+  const resolveRevision = createRevisionPageResolver(project);
   const parents = new Set(inventory.entries.map((e) => e.parent));
   const hidden = new Set<number>();
   const rows = inventory.entries.filter((e) => {
@@ -77,12 +78,13 @@ export default function BookmarkPanel({
       <ul className="bookmark-list">
         {rows.map((e) => {
           const target = e.target;
-          const included =
-            target.kind === "page" && includesPage(project, target.page);
+          const resolved =
+            target.kind === "page" ? resolveRevision(target.page) : null;
+          const included = resolved !== null;
           const description =
             target.kind === "page"
               ? included
-                ? `Sheet ${pageNumber(project, target.page)}`
+                ? `Sheet ${pageNumber(project, resolved!)}`
                 : "Excluded sheet — restore in Organize sheets"
               : target.kind === "unavailable"
                 ? target.reason
@@ -118,13 +120,12 @@ export default function BookmarkPanel({
                 title={`${e.title} · ${description}`}
                 disabled={!included}
                 aria-current={
-                  target.kind === "page" && target.page === page
+                  target.kind === "page" && resolved === page
                     ? "page"
                     : undefined
                 }
                 onClick={() => {
-                  if (target.kind === "page" && included)
-                    onNavigate(target.page);
+                  if (target.kind === "page" && included) onNavigate(resolved!);
                 }}
               >
                 <span>{e.title || "Untitled bookmark"}</span>

@@ -921,7 +921,7 @@ try {
     await duplicateZip.file("project.json").async("string"),
   );
   assert.deepEqual(duplicateProject.pageOrder, [0, 2, 1]);
-  assert.equal(duplicateProject.version, 10);
+  assert.equal(duplicateProject.version, 11);
   assert.equal(duplicateProject.markups.length, 4);
   assert.equal(new Set(duplicateProject.markups.map((m) => m.id)).size, 4);
   assert.deepEqual(
@@ -942,6 +942,63 @@ try {
   await page.getByText("Document opened locally", { exact: true }).waitFor();
   assert.equal(await page.locator(".page-card").count(), 3);
   assert.equal(await page.locator("tbody tr").count(), 4);
+  await page
+    .getByRole("button", { name: "Organize sheets", exact: true })
+    .click();
+  await page.getByLabel("Select source page 1", { exact: true }).check();
+  const revisionChooser = page.waitForEvent("filechooser");
+  await page
+    .getByRole("button", { name: "Replace 1 selected sheet", exact: true })
+    .click();
+  await (await revisionChooser).setFiles(textExport);
+  await page
+    .getByRole("button", { name: "Review replacements", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Replace 1 sheet", exact: true })
+    .click();
+  await page.waitForFunction(
+    () =>
+      document
+        .querySelector('[data-testid="drawing-surface"]')
+        ?.getAttribute("data-source-page") === "4",
+  );
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await page.waitForFunction(
+    () => document.querySelectorAll("tbody tr").length === 4,
+  );
+  await page.getByRole("button", { name: "Redo", exact: true }).click();
+  await page.waitForFunction(
+    () => document.querySelectorAll("tbody tr").length === 6,
+  );
+  const revisionsOutput = path.join(outputDirectory, "revised.ops");
+  await app.evaluate(({ dialog }, target) => {
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath: target });
+  }, revisionsOutput);
+  await page.getByRole("button", { name: "Save project", exact: true }).click();
+  await page.getByText("Editable project saved", { exact: true }).waitFor();
+  const revisionsZip = await JSZip.loadAsync(
+    await fs.readFile(revisionsOutput),
+  );
+  const revisionsProject = JSON.parse(
+    await revisionsZip.file("project.json").async("string"),
+  );
+  assert.deepEqual(revisionsProject.pageOrder, [3, 2, 1]);
+  assert.equal(revisionsProject.sheetRevisions.length, 1);
+  assert.equal(revisionsProject.sheetRevisions[0].previous, 0);
+  assert.equal(revisionsProject.sheetRevisions[0].revised, 3);
+  assert.equal(revisionsProject.markups.length, 8);
+  assert.equal(new Set(revisionsProject.markups.map((m) => m.id)).size, 8);
+  assert.deepEqual(
+    await revisionsZip
+      .file(`sources/${revisionsProject.sourceDocuments[0].id}.pdf`)
+      .async("uint8array"),
+    new Uint8Array(await fs.readFile(textExport)),
+  );
+  await page.getByLabel("Open PDF or project").setInputFiles(revisionsOutput);
+  await page.getByText("Document opened locally", { exact: true }).waitFor();
+  assert.equal(await page.locator(".page-card").count(), 3);
+  assert.equal(await page.locator("tbody tr").count(), 6);
   assert.deepEqual(errors, []);
 } finally {
   try {
@@ -969,5 +1026,5 @@ try {
   }
 }
 console.log(
-  "Desktop smoke passed: sandboxed PDF viewing, native project save/reopen, cancellation, editable PDF export/reopen, native sheet extraction, PDF insertion, original-file recovery, bookmark navigation and non-destructive crop save/export/reopen, fixed scale-region measurements, scale presets, batch assignment, region boundary redraw, native viewport import/export/reopen, foreign measurement conversion/project reopening, system markup clipboard, multi-selection batch edit/delete/undo and persistent group save/reopen/copy/paste and tool-library save/reload/place/export/import, PDF text selection and toolbar/native menu clipboard copying, text annotation save/export/reopen and native input/project undo/redo and PDF search navigation/highlight cleanup and blank-sheet insertion/undo/redo/save/reopen and independent sheet duplication/original provenance/undo/redo/native save/reopen in an isolated profile.",
+  "Desktop smoke passed: sandboxed PDF viewing, native project save/reopen, cancellation, editable PDF export/reopen, native sheet extraction, PDF insertion, original-file recovery, bookmark navigation and non-destructive crop save/export/reopen, fixed scale-region measurements, scale presets, batch assignment, region boundary redraw, native viewport import/export/reopen, foreign measurement conversion/project reopening, system markup clipboard, multi-selection batch edit/delete/undo and persistent group save/reopen/copy/paste and tool-library save/reload/place/export/import, PDF text selection and toolbar/native menu clipboard copying, text annotation save/export/reopen and native input/project undo/redo and PDF search navigation/highlight cleanup and blank-sheet insertion/undo/redo/save/reopen and independent sheet duplication/original provenance/undo/redo/native save/reopen and sheet replacement/review/markup transfer/revision history/undo/redo/native save/reopen in an isolated profile.",
 );

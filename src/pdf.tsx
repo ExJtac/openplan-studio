@@ -1,3 +1,4 @@
+import { createRevisionPageResolver } from "./model";
 import { exportViewports } from "./pdf-viewports";
 import {
   GlobalWorkerOptions,
@@ -210,10 +211,19 @@ export async function exportPDF(
       });
     }
   }
+  const resolveRevision = createRevisionPageResolver(project);
   const pageReport = organizePDFPages(
     pdf,
     order,
     await renderDoc.getPageLabels(),
+    new Map(
+      pdf.getPages().flatMap((_, index) => {
+        const target = resolveRevision(index);
+        return target !== null && target !== index && order.includes(target)
+          ? [[index, target] as [number, number]]
+          : [];
+      }),
+    ),
   );
   return { bytes: await pdf.save(), pageReport, viewportWarnings };
 }

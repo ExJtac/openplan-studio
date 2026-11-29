@@ -8,6 +8,7 @@ export default function SheetOrganizer({
   onChange,
   onExtract,
   onDuplicate,
+  onReplace,
   onClose,
 }: {
   project: Project;
@@ -16,6 +17,7 @@ export default function SheetOrganizer({
   onChange: (order: number[]) => void;
   onExtract: (pages: number[]) => void;
   onDuplicate: (pages: number[]) => void;
+  onReplace: (pages: number[]) => void;
   onClose: () => void;
 }) {
   const order = orderedPages(project, pageCount);
@@ -111,7 +113,12 @@ export default function SheetOrganizer({
             <summary>{excluded.length} excluded sheets</summary>
             {excluded.map((source) => (
               <div className="sheet-order-row" key={source}>
-                <span>Source page {source + 1}</span>
+                <span>
+                  {sourcePageDescription(project, source)}
+                  {project.sheetRevisions.some(
+                    (r) => r.previous === source,
+                  ) && <small>Superseded sheet · retained for review</small>}
+                </span>
                 <button
                   disabled={busy}
                   onClick={() => onChange([...order, source])}
@@ -133,6 +140,13 @@ export default function SheetOrganizer({
           redaction.
         </p>
         <div className="modal-actions">
+          <button
+            disabled={busy || selected.length === 0}
+            onClick={() => onReplace(selected)}
+          >
+            Replace {selected.length} selected{" "}
+            {selected.length === 1 ? "sheet" : "sheets"}
+          </button>
           <button
             disabled={busy || selected.length === 0}
             onClick={() => onDuplicate(selected)}
