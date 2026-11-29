@@ -180,15 +180,56 @@ export function useNavigation({
     pending.current = null;
     setLoading(true);
     const before = capture();
+    const dest =
+      resolved === target.page ? target.view : { kind: "Fit" as const };
+    const commit = (
+      location: ReturnType<typeof destinationLocation>,
+      bounds?: Box | null,
+    ) => {
+      pending.current = {
+        page: resolved,
+        zoom: location.zoom,
+        point: location.point,
+        center: location.center,
+        fit:
+          history && resolved === target.page
+            ? undefined
+            : { destination: dest, previous: before, content: bounds },
+      };
+      onPage(resolved);
+      onZoom(location.zoom);
+      setVersion((v) => v + 1);
+      onNotice(
+        [
+          resolved !== target.page
+            ? "Opened the included revision; the previous sheet's view coordinates were not transferred."
+            : target.warning,
+          location.warning,
+        ]
+          .filter(Boolean)
+          .join(" "),
+      );
+    };
     try {
+      // A plain sheet jump must commit synchronously with its caller's selection.
+      // The rendered viewport supplies the new sheet's origin in onViewReady.
+      if (!history && target.view === null) {
+        back.current.push(before);
+        forward.current = [];
+        commit({
+          zoom: before.zoom,
+          point: before.point,
+          center: false,
+          warning: "",
+        });
+        return;
+      }
       const sheet = await doc.getPage(resolved + 1);
       current.signal.throwIfAborted();
       const view = sheet.getViewport({
         scale: 1,
         rotation: (sheet.rotate + (project.rotations[resolved] ?? 0)) % 360,
       });
-      const dest =
-        resolved === target.page ? target.view : { kind: "Fit" as const };
       const bounds =
         dest && ["FitB", "FitBH", "FitBV"].includes(dest.kind)
           ? await contentBounds(sheet, current.signal)
@@ -225,29 +266,7 @@ export function useNavigation({
         back.current.push(before);
         forward.current = [];
       }
-      pending.current = {
-        page: resolved,
-        zoom: location.zoom,
-        point: location.point,
-        center: location.center,
-        fit:
-          history && resolved === target.page
-            ? undefined
-            : { destination: dest, previous: before, content: bounds },
-      };
-      onPage(resolved);
-      onZoom(location.zoom);
-      setVersion((v) => v + 1);
-      onNotice(
-        [
-          resolved !== target.page
-            ? "Opened the included revision; the previous sheet's view coordinates were not transferred."
-            : target.warning,
-          location.warning,
-        ]
-          .filter(Boolean)
-          .join(" "),
-      );
+      commit(location, bounds);
     } catch (error) {
       if (!current.signal.aborted) onError(error);
     } finally {
