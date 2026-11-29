@@ -129,9 +129,13 @@ describe("release staging ownership", () => {
         const operation = withReleaseStaging(async (root) => {
           staged = root;
           expect(path.dirname(root)).toBe(os.tmpdir());
-          expect(path.relative(process.cwd(), root).startsWith("..")).toBe(
-            true,
-          );
+          const relative = path.relative(process.cwd(), root);
+          // Windows can place the checkout and system temporary folder on different drives.
+          expect(
+            path.isAbsolute(relative) ||
+              relative === ".." ||
+              relative.startsWith(".." + path.sep),
+          ).toBe(true);
           await fs.mkdir(path.join(root, "download"));
           await fs.writeFile(
             path.join(root, "download", "asset.zip"),
