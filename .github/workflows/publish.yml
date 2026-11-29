@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       run_id:
-        description: Successful Verify and package run with packaged-app checks
+        description: Successful Verify and package run with packaged and installed app checks
         required: true
         type: string
       notes:

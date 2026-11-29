@@ -3,9 +3,21 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 export const platformJobs = [
-  ["desktop (ubuntu-latest)", "Packaged app smoke (Linux)"],
-  ["desktop (windows-latest)", "Packaged app smoke (macOS and Windows)"],
-  ["desktop (macos-latest)", "Packaged app smoke (macOS and Windows)"],
+  [
+    "desktop (ubuntu-latest)",
+    "Packaged app smoke (Linux)",
+    "Installed app smoke (Linux)",
+  ],
+  [
+    "desktop (windows-latest)",
+    "Packaged app smoke (macOS and Windows)",
+    "Installed app smoke (macOS and Windows)",
+  ],
+  [
+    "desktop (macos-latest)",
+    "Packaged app smoke (macOS and Windows)",
+    "Installed app smoke (macOS and Windows)",
+  ],
 ];
 export function validateReleaseRun(run, jobs, workflowId, repository) {
   assert.equal(
@@ -39,16 +51,17 @@ export function validateReleaseRun(run, jobs, workflowId, repository) {
     /^[a-f\d]{40}$/i,
     "The build must identify an exact Git commit.",
   );
-  for (const [name, smoke] of platformJobs) {
+  for (const [name, ...checks] of platformJobs) {
     const matches = jobs.filter((j) => j.name === name);
     assert.equal(matches.length, 1, `Expected one ${name} job.`);
     assert.equal(matches[0].conclusion, "success", `${name} must pass.`);
-    assert.ok(
-      matches[0].steps?.some(
-        (s) => s.name === smoke && s.conclusion === "success",
-      ),
-      `${name} has no successful packaged-app check.`,
-    );
+    for (const check of checks)
+      assert.ok(
+        matches[0].steps?.some(
+          (s) => s.name === check && s.conclusion === "success",
+        ),
+        `${name} has no successful ${check} check.`,
+      );
   }
   return run.head_sha;
 }

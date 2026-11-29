@@ -49,6 +49,14 @@ jobs:
       - name: Packaged app smoke (macOS and Windows)
         if: runner.os != 'Linux'
         run: node scripts/packaged-smoke.mjs
+      - name: Installed app smoke (Linux)
+        if: runner.os == 'Linux'
+        timeout-minutes: 10
+        run: xvfb-run -a node scripts/installer-smoke.mjs
+      - name: Installed app smoke (macOS and Windows)
+        if: runner.os != 'Linux'
+        timeout-minutes: 10
+        run: node scripts/installer-smoke.mjs
       - uses: actions/upload-artifact@v4
         with:
           name: openplan-studio-${{ runner.os }}

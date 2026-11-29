@@ -29,6 +29,18 @@ try {
     path.resolve(await app.evaluate(({ app }) => app.getPath("userData"))),
     path.resolve(profile),
   );
+  if (process.env.OPENPLAN_EXECUTABLE) {
+    assert.equal(await app.evaluate(({ app }) => app.isPackaged), true);
+    assert.equal(
+      await fs.realpath(await app.evaluate(({ app }) => app.getPath("exe"))),
+      await fs.realpath(process.env.OPENPLAN_EXECUTABLE),
+    );
+    const metadata = JSON.parse(await fs.readFile("package.json", "utf8"));
+    assert.equal(
+      await app.evaluate(({ app }) => app.getVersion()),
+      metadata.version,
+    );
+  }
   const page = await app.firstWindow();
   page.setDefaultTimeout(30_000);
   const errors = [];

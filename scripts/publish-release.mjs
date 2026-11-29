@@ -154,9 +154,9 @@ await withReleaseStaging(async (root) => {
     );
     const notes = [
       process.env.RELEASE_NOTES?.trim(),
-      `Unsigned desktop alpha for macOS Apple Silicon, Windows x64 and Linux x64. Production builds, unit/UI tests and actual packaged-app save, export, insertion and reopen checks passed on all three systems in [the verified build](${run.html_url}).`,
+      `Unsigned desktop alpha for macOS Apple Silicon, Windows x64 and Linux x64. Production builds, unit/UI tests, packaged-app checks and installed-app save, export, insertion and reopen workflows passed on all three systems in [the verified build](${run.html_url}).`,
       `Source: [${sha.slice(0, 7)}](https://github.com/${repo}/commit/${sha}). See [implemented features and limitations](https://github.com/${repo}/blob/${sha}/README.md).`,
-      "Installers are unsigned and macOS notarization is not configured. Installer execution qualification remains unfinished; packaged-app tests do not establish installer behavior. Full Revu feature parity is not complete. Verify downloads against SHA256SUMS.txt.",
+      "Installers are unsigned and macOS notarization is not configured. Automated checks cover macOS DMG copying and detached-volume launch, Windows silent NSIS installation/registration/removal, and Linux DEB installation/removal on GitHub-hosted runners. Manual installer dialogs, downloaded-app trust prompts, upgrades and macOS Intel remain unqualified. Full Revu feature parity is not complete. Verify downloads against SHA256SUMS.txt.",
       generated.body,
       ownership,
     ]

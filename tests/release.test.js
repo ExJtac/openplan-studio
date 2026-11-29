@@ -23,15 +23,15 @@ function fixture() {
       conclusion: "success",
       head_sha: "a".repeat(40),
     },
-    jobs: platformJobs.map(([name, smoke]) => ({
+    jobs: platformJobs.map(([name, ...checks]) => ({
       name,
       conclusion: "success",
-      steps: [{ name: smoke, conclusion: "success" }],
+      steps: checks.map((name) => ({ name, conclusion: "success" })),
     })),
   };
 }
 describe("release eligibility", () => {
-  it("accepts the exact successful build with packaged checks on every OS", () => {
+  it("accepts the exact successful build with packaged and installed checks on every OS", () => {
     const { run, jobs } = fixture();
     expect(validateReleaseRun(run, jobs, 123, repository)).toBe(run.head_sha);
     run.event = "workflow_dispatch";
@@ -52,7 +52,7 @@ describe("release eligibility", () => {
       validateReleaseRun({ ...run, ...patch }, jobs, 123, repository),
     ).toThrow();
   });
-  it("requires each platform and its successful packaged-app step", () => {
+  it("requires each platform and its successful packaged and installed app steps", () => {
     for (let i = 0; i < platformJobs.length; i++) {
       for (const change of [
         (j) => j.splice(i, 1),
@@ -65,6 +65,15 @@ describe("release eligibility", () => {
         },
         (j) => {
           j[i].steps[0].conclusion = "skipped";
+        },
+        (j) => {
+          j[i].steps[1].conclusion = "skipped";
+        },
+        (j) => {
+          j[i].steps[1].conclusion = "failure";
+        },
+        (j) => {
+          j[i].steps.pop();
         },
       ]) {
         const { run, jobs } = fixture();
