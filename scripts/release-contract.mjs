@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 export const platformJobs = [
   ["desktop (ubuntu-latest)", "Packaged app smoke (Linux)"],
   ["desktop (windows-latest)", "Packaged app smoke (macOS and Windows)"],
@@ -92,5 +95,17 @@ export function verifyReleaseAssets(assets, checksums) {
       "sha256:" + checksums.get(asset.name),
       `${asset.name} digest mismatch.`,
     );
+  }
+}
+
+// Own only a fresh system-temporary directory, including early returns and errors.
+export async function withReleaseStaging(task) {
+  const root = await fs.mkdtemp(
+    path.join(os.tmpdir(), "openplan-studio-release-"),
+  );
+  try {
+    return await task(root);
+  } finally {
+    await fs.rm(root, { recursive: true, force: true });
   }
 }

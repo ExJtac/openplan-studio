@@ -1,9 +1,13 @@
 import { describe, expect, it } from "vitest";
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 import {
   platformJobs,
   releaseFiles,
   validateReleaseRun,
   verifyReleaseAssets,
+  withReleaseStaging,
 } from "../scripts/release-contract.mjs";
 
 const repository = "ExJtac/openplan-studio";
@@ -109,4 +113,40 @@ describe("release asset verification", () => {
     ])
       expect(() => verifyReleaseAssets(changed, hashes)).toThrow();
   });
+});
+
+describe("release staging ownership", () => {
+  it.each([false, true])(
+    "removes only its temporary staging after failure=%s",
+    async (fail) => {
+      const unrelated = await fs.mkdtemp(
+        path.join(os.tmpdir(), "openplan-studio-staging-test-"),
+      );
+      const sentinel = path.join(unrelated, "preserve.txt");
+      let staged;
+      try {
+        await fs.writeFile(sentinel, "unrelated data");
+        const operation = withReleaseStaging(async (root) => {
+          staged = root;
+          expect(path.dirname(root)).toBe(os.tmpdir());
+          expect(path.relative(process.cwd(), root).startsWith("..")).toBe(
+            true,
+          );
+          await fs.mkdir(path.join(root, "download"));
+          await fs.writeFile(
+            path.join(root, "download", "asset.zip"),
+            "partial artifact",
+          );
+          if (fail) throw new Error("download failed");
+          return "already published";
+        });
+        if (fail) await expect(operation).rejects.toThrow("download failed");
+        else await expect(operation).resolves.toBe("already published");
+        await expect(fs.stat(staged)).rejects.toMatchObject({ code: "ENOENT" });
+        expect(await fs.readFile(sentinel, "utf8")).toBe("unrelated data");
+      } finally {
+        await fs.rm(unrelated, { recursive: true, force: true });
+      }
+    },
+  );
 });
