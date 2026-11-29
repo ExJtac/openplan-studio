@@ -438,10 +438,15 @@ export default function App() {
         : "Scale updated. Existing measurements retain their calibration.",
     );
   };
+  const [polygonMeasurement, setPolygonMeasurement] = useState<
+    "preserve" | "area" | "perimeter"
+  >("preserve");
   const convertNative = () =>
     void run("Converting native annotations…", async () => {
       if (!bytes) return;
-      const result = await convertNativeAnnotations(bytes, project);
+      const result = await convertNativeAnnotations(bytes, project, {
+        polygonMeasurement,
+      });
       if (result.converted)
         await applySnapshot({ ...capture(), project: result.project }, () => {
           past.current.push(capture());
@@ -1809,10 +1814,36 @@ export default function App() {
               </button>
             </div>
             <p>
-              Supported lines, arrows, shapes and single-stroke ink will become
-              editable OpenPlan markups. Their geometry, colors, opacity and
-              dash styles are read from PDF fields; custom appearances may
-              change.
+              Supported lines, arrows, shapes, measurements and single-stroke
+              ink will become editable OpenPlan markups. Their geometry, colors,
+              opacity and dash styles are read from PDF fields; custom
+              appearances may change.
+            </p>
+            <p>
+              Measurement scales are fixed to their PDF values. Captions, line
+              endings and leader lines use OpenPlan's appearance; the original
+              caption is kept as a comment. Dimensions without an explicit scale
+              need calibration before quantities are available.
+            </p>
+            <label>
+              Closed polygon measurements
+              <select
+                value={polygonMeasurement}
+                onChange={(e) =>
+                  setPolygonMeasurement(
+                    e.target.value as "preserve" | "area" | "perimeter",
+                  )
+                }
+              >
+                <option value="preserve">Keep in source PDF</option>
+                <option value="area">Convert as area</option>
+                <option value="perimeter">Convert as perimeter</option>
+              </select>
+            </label>
+            <p>
+              PDF polygon dimensions can represent different quantities. Choose
+              area or perimeter only when that matches the original drawing;
+              vendor-specific volumes and cutouts are not inferred.
             </p>
             <p>
               Unsupported annotations remain in the PDF. The original file is

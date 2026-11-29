@@ -494,7 +494,9 @@ export function label(m: Markup, scale?: Scale) {
     : measurementKinds.has(m.kind)
       ? m.calibration?.kind === "unresolved"
         ? "Choose measurement scale"
-        : "Set page scale"
+        : m.calibration?.kind === "imported"
+          ? "Assign measurement scale"
+          : "Set page scale"
       : m.text;
 }
 export function calibrate(a: Point, b: Point, real: number, unit: Unit): Scale {

@@ -191,7 +191,7 @@ test("measure parsing checks dimensional conversion factors and supports compoun
     metersPerPoint: 1.609344,
     unit: "ft",
   });
-  expect(readMeasure(m).notes.length).toBeGreaterThan(0);
+  expect(readMeasure(m).displayNormalized).toBe(true);
   m.set(PDFName.of("Y"), pdf.context.obj([fmt("m", 1)]));
   expect(() => readMeasure(m)).toThrow(/factors/);
   m.set(PDFName.of("CYX"), PDFNumber.of(1 / 1609.344));

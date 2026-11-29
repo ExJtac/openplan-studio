@@ -420,9 +420,69 @@ try {
     })
     .waitFor();
   assert.match(await page.locator("tbody tr").innerText(), /16 m/);
+  // A foreign measurement must use its own dictionary, not the containing viewport.
+  const foreignMeasurement = nativeViewportExport
+    .getPage(0)
+    .node.Annots()
+    .lookup(0, PDFDict);
+  foreignMeasurement.delete(PDFName.of("OpenPlan"));
+  foreignMeasurement.set(
+    PDFName.of("L"),
+    nativeViewportExport.context.obj([80, 210, 240, 210]),
+  );
+  foreignMeasurement.set(
+    PDFName.of("Contents"),
+    PDFString.of("Foreign survey length"),
+  );
+  foreignMeasurement.set(
+    PDFName.of("Measure"),
+    nativeViewportExport.context.obj({
+      Subtype: "RL",
+      R: PDFString.of("0.25 m per PDF unit"),
+      X: [numberFormat("m", 0.25)],
+      D: [numberFormat("m", 1)],
+      A: [numberFormat("m²", 1)],
+    }),
+  );
+  const measurementInput = path.resolve(
+    "test-results/desktop/measurement-source.pdf",
+  );
+  const measurementBytes = await nativeViewportExport.save();
+  await fs.writeFile(measurementInput, measurementBytes);
+  await page.getByLabel("Open PDF or project").setInputFiles(measurementInput);
+  await page.getByText("Document opened locally", { exact: true }).waitFor();
+  await page
+    .getByRole("button", { name: "Convert supported markups", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Convert supported annotations", exact: true })
+    .click();
+  await page.locator(".busy-shield").waitFor({ state: "hidden" });
+  assert.match(await page.locator("tbody tr").innerText(), /40 m/);
+  await app.evaluate(({ dialog }, target) => {
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath: target });
+  }, output);
+  await page.getByRole("button", { name: "Save project", exact: true }).click();
+  await page.getByText("Editable project saved", { exact: true }).waitFor();
+  const measurementArchive = await JSZip.loadAsync(await fs.readFile(output));
+  assert.deepEqual(
+    await measurementArchive.file("document.pdf").async("uint8array"),
+    measurementBytes,
+  );
+  const measurementProject = JSON.parse(
+    await measurementArchive.file("project.json").async("string"),
+  );
+  assert.equal(measurementProject.markups[0].calibration.kind, "imported");
+  assert.equal(
+    measurementProject.markups[0].calibration.scale.metersPerPoint,
+    0.25,
+  );
+  await page.getByLabel("Open PDF or project").setInputFiles(output);
+  await page.getByText("Document opened locally", { exact: true }).waitFor();
+  assert.match(await page.locator("tbody tr").innerText(), /40 m/);
   assert.deepEqual(errors, []);
   console.log(
-    "Desktop smoke passed: sandboxed PDF viewing, native project save/reopen, cancellation, editable PDF export/reopen, native sheet extraction, PDF insertion, original-file recovery, bookmark navigation and non-destructive crop save/export/reopen, fixed scale-region measurements, scale presets, batch assignment, region boundary redraw and native viewport import/export/reopen.",
+    "Desktop smoke passed: sandboxed PDF viewing, native project save/reopen, cancellation, editable PDF export/reopen, native sheet extraction, PDF insertion, original-file recovery, bookmark navigation and non-destructive crop save/export/reopen, fixed scale-region measurements, scale presets, batch assignment, region boundary redraw, native viewport import/export/reopen and foreign measurement conversion/project reopening.",
   );
 } finally {
   await app.close();

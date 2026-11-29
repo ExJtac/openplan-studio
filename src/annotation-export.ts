@@ -32,7 +32,7 @@ const subtypes: Record<Markup["kind"], string> = {
   text: "FreeText",
   polyline: "PolyLine",
   area: "Polygon",
-  perimeter: "Polygon",
+  perimeter: "PolyLine",
   angle: "PolyLine",
   count: "Stamp",
   volume: "Polygon",
@@ -142,7 +142,9 @@ export async function appendAnnotations(
     const created = new Date(m.created);
     if (Number.isFinite(created.getTime()))
       dict.set(PDFName.of("CreationDate"), PDFString.fromDate(created));
-    const flat = m.points.flatMap((p) => [p.x, p.y]);
+    const vertices =
+      m.kind === "perimeter" ? [...m.points, m.points[0]] : m.points;
+    const flat = vertices.flatMap((p) => [p.x, p.y]);
     if (subtypes[m.kind] === "Line")
       dict.set(PDFName.of("L"), context.obj(flat));
     if (subtypes[m.kind] === "Polygon" || subtypes[m.kind] === "PolyLine")
@@ -152,7 +154,7 @@ export async function appendAnnotations(
       dict.set(PDFName.of("LE"), context.obj(["None", "OpenArrow"]));
     if (m.kind === "cloud")
       dict.set(PDFName.of("BE"), context.obj({ S: "C", I: 1 }));
-    if (style.fill)
+    if (style.fill && style.fillOpacity > 0)
       dict.set(
         PDFName.of("IC"),
         context.obj(
@@ -179,8 +181,15 @@ export async function appendAnnotations(
         ]),
       );
     }
-    if (m.kind === "length")
-      dict.set(PDFName.of("IT"), PDFName.of("LineDimension"));
+    const intent =
+      m.kind === "length"
+        ? "LineDimension"
+        : ["polyline", "perimeter"].includes(m.kind)
+          ? "PolyLineDimension"
+          : m.kind === "area"
+            ? "PolygonDimension"
+            : undefined;
+    if (intent) dict.set(PDFName.of("IT"), PDFName.of(intent));
     if (scale && ["length", "polyline", "area", "perimeter"].includes(m.kind)) {
       dict.set(PDFName.of("Measure"), measureDictionary(context, scale));
     }

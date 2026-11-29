@@ -134,14 +134,17 @@ function formats(
   }
   return rows;
 }
-export function readMeasure(dict: PDFDict): { scale: Scale; notes: string[] } {
+export function readMeasure(dict: PDFDict): {
+  scale: Scale;
+  displayNormalized: boolean;
+} {
   const subtype = dict.lookup(PDFName.of("Subtype"));
   if (
     subtype !== undefined &&
     (!(subtype instanceof PDFName) || subtype.asString() !== "/RL")
   )
     throw new Error(
-      "Only rectilinear PDF viewport scales are currently editable.",
+      "Only rectilinear PDF measurement scales are currently editable.",
     );
   const label = string(dict.lookup(PDFName.of("R")));
   const x = formats(dict.lookup(PDFName.of("X")), 1),
@@ -166,7 +169,7 @@ export function readMeasure(dict: PDFDict): { scale: Scale; notes: string[] } {
     unit,
     label,
   });
-  const notes =
+  const displayNormalized =
     [...x, ...y, ...d, ...a].some((f) => f.customFormat) ||
     dict.has(PDFName.of("T")) ||
     dict.has(PDFName.of("S")) ||
@@ -175,10 +178,6 @@ export function readMeasure(dict: PDFDict): { scale: Scale; notes: string[] } {
     d.length > 1 ||
     a.length > 1 ||
     d[0].label !== unit ||
-    !close(a[0].meters, units[unit] ** 2)
-      ? [
-          `Viewport measurements display in decimal ${unit} units; original PDF unit formatting is retained unless the scale is edited.`,
-        ]
-      : [];
-  return { scale, notes };
+    !close(a[0].meters, units[unit] ** 2);
+  return { scale, displayNormalized };
 }

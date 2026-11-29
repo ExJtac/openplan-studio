@@ -112,7 +112,7 @@ test("exports every markup kind as native annotations and reopens editable witho
     "Line",
     "PolyLine",
     "Polygon",
-    "Polygon",
+    "PolyLine",
     "PolyLine",
     "Stamp",
     "Polygon",

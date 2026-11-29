@@ -137,7 +137,10 @@ async function readPage(pdf: PDFDocument, page: number) {
       if (!(measure instanceof PDFDict))
         throw new Error("Viewport has no usable measurement dictionary.");
       const parsed = readMeasure(measure);
-      notes.push(...parsed.notes);
+      if (parsed.displayNormalized)
+        notes.push(
+          `Viewport measurements display in decimal ${parsed.scale.unit} units; original PDF unit formatting is retained unless the scale is edited.`,
+        );
       if (meta?.pageDefaultIndex === index) {
         entry.pageDefault = true;
         continue;
