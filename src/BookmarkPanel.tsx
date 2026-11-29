@@ -9,12 +9,16 @@ export default function BookmarkPanel({
   project,
   page,
   onNavigate,
+  onEdit,
+  disabled,
 }: {
   inventory: BookmarkInventory | null;
   error: string;
   project: Project;
   page: number;
   onNavigate: (target: BookmarkTarget) => void;
+  onEdit: () => void;
+  disabled: boolean;
 }) {
   const [collapsed, setCollapsed] = useState<Set<number>>(new Set());
   useEffect(() => setCollapsed(new Set()), [inventory]);
@@ -45,6 +49,9 @@ export default function BookmarkPanel({
   });
   return (
     <div className="bookmark-panel" aria-label="PDF bookmarks">
+      <button onClick={onEdit} disabled={disabled}>
+        Edit bookmarks
+      </button>
       <p className="bookmark-hint">
         Bookmarks open their destination view. Back returns to the previous
         view.

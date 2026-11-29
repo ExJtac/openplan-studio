@@ -1,3 +1,4 @@
+import LinkRectangle from "./navigation/LinkRectangle";
 import LinkLayer from "./navigation/LinkLayer";
 import type { PageLink, LocalTarget } from "./navigation/targets";
 import { usePageCanvas } from "./viewing/usePageCanvas";
@@ -44,6 +45,7 @@ export default function DocumentView({
   onViewReady,
   links,
   onNavigate,
+  onLinkRectangle,
 }: {
   doc: PDFDocumentProxy;
   page: number;
@@ -69,6 +71,7 @@ export default function DocumentView({
   onViewReady: (view: PageViewport, page: number, zoom: number) => void;
   links: PageLink[];
   onNavigate: (target: LocalTarget) => void;
+  onLinkRectangle?: (rect: PageLink["rect"]) => void;
 }) {
   const dragging = useRef(false);
   const { canvas, view, ready, loading } = usePageCanvas(
@@ -408,6 +411,9 @@ export default function DocumentView({
               projectPoint={projectPoint}
               scale={project.scales[page]}
             />
+          )}
+          {onLinkRectangle && (
+            <LinkRectangle view={view} onComplete={onLinkRectangle} />
           )}
         </svg>
       )}

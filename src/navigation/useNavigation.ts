@@ -99,8 +99,19 @@ export function useNavigation({
     if (!enabled) {
       controller.current?.abort();
       pending.current = null;
+      setLoading(false);
     }
   }, [enabled]);
+  const onViewError = useCallback(
+    (error: unknown) => {
+      controller.current?.abort();
+      pending.current = null;
+      displayed.current = null;
+      setLoading(false);
+      onError(error);
+    },
+    [onError],
+  );
   const onScroll = () => {
     if (!restore.current && workspace.current)
       lastScroll.current = {
@@ -145,6 +156,7 @@ export function useNavigation({
             (target.center ? host.clientHeight / 2 : 0),
         );
         pending.current = null;
+        setLoading(false);
         restore.current = false;
         lastScroll.current = { left: host.scrollLeft, top: host.scrollTop };
       } else if (!target && restore.current) {
@@ -272,7 +284,7 @@ export function useNavigation({
     } finally {
       if (controller.current === current) {
         controller.current = null;
-        setLoading(false);
+        if (!pending.current) setLoading(false);
       }
     }
   };
@@ -310,6 +322,19 @@ export function useNavigation({
   });
   return {
     navigate,
+    captureTarget: () => {
+      const current = capture();
+      return {
+        kind: "page" as const,
+        page: current.page,
+        view: {
+          kind: "XYZ" as const,
+          left: current.point.x,
+          top: current.point.y,
+          zoom: current.zoom,
+        },
+      };
+    },
     goPage: (page: number) => void navigate({ kind: "page", page, view: null }),
     back: () => move("back"),
     forward: () => move("forward"),
@@ -317,6 +342,7 @@ export function useNavigation({
     canForward: forward.current.length > 0,
     loading,
     onViewReady,
+    onViewError,
     onScroll,
   };
 }

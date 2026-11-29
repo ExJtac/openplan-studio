@@ -1,0 +1,303 @@
+import {
+  PDFArray,
+  PDFDict,
+  PDFDocument,
+  PDFHexString,
+  PDFName,
+  PDFNumber,
+} from "pdf-lib";
+import { readOutline } from "../bookmarks";
+import { validateImportedAnnotations } from "../annotation-data";
+import { orderedPages, projectSchema } from "../model";
+import { validateSourceFiles, type DocumentSnapshot } from "../project";
+import {
+  archiveInitialSource,
+  bindWorkingPDF,
+} from "../page-authoring/source-pages";
+import {
+  createTargetReader,
+  readPageLinks,
+  type DestinationView,
+  type PageLink,
+} from "./targets";
+
+export type EditedTarget =
+  { kind: "page"; page: number; view: DestinationView } | { kind: "group" };
+export type NavigationEdit =
+  | {
+      kind: "bookmark";
+      id: number | null;
+      title: string;
+      parent: number | null;
+      position: number;
+      target?: EditedTarget;
+    }
+  | { kind: "delete-bookmark"; id: number }
+  | {
+      kind: "link";
+      page: number;
+      id: number | null;
+      label: string;
+      rect?: PageLink["rect"];
+      target?: EditedTarget;
+    }
+  | { kind: "delete-link"; page: number; id: number };
+
+function setTarget(
+  pdf: PDFDocument,
+  dict: PDFDict,
+  target: EditedTarget,
+  included: number[],
+) {
+  for (const key of ["Dest", "A", "AA"]) dict.delete(PDFName.of(key));
+  if (target.kind === "group") return;
+  if (!included.includes(target.page))
+    throw new Error("Choose an included destination sheet.");
+  const v = target.view;
+  const operands =
+    v.kind === "XYZ"
+      ? [v.left, v.top, v.zoom]
+      : v.kind === "FitH" || v.kind === "FitBH"
+        ? [v.top]
+        : v.kind === "FitV" || v.kind === "FitBV"
+          ? [v.left]
+          : v.kind === "FitR"
+            ? [v.left, v.bottom, v.right, v.top]
+            : [];
+  if (operands.some((x) => x !== null && !Number.isFinite(x)))
+    throw new Error("Destination coordinates must be finite numbers.");
+  dict.set(
+    PDFName.of("Dest"),
+    pdf.context.obj([pdf.getPage(target.page).ref, v.kind, ...operands]),
+  );
+  const parsed = createTargetReader(pdf, new Set())(dict);
+  if (parsed.kind !== "page" || parsed.warning)
+    throw new Error(
+      "Enter a valid destination view; rectangle edges must be ordered and zoom cannot be negative.",
+    );
+}
+
+function editOutline(
+  pdf: PDFDocument,
+  edit: Extract<NavigationEdit, { kind: "bookmark" | "delete-bookmark" }>,
+  included: number[],
+) {
+  const tree = readOutline(pdf);
+  if (!tree.complete)
+    throw new Error(
+      "This PDF has an incomplete or cyclic bookmark tree. It has been preserved; repair its hierarchy before editing.",
+    );
+  const nodes = tree.entries.map((entry) => ({
+    ...entry,
+    ...tree.nodes.get(entry.id)!,
+    open: true,
+  }));
+  for (const node of nodes) {
+    const count = node.dict.lookup(PDFName.of("Count"));
+    node.open = !(count instanceof PDFNumber && count.asNumber() < 0);
+  }
+  const descendants = new Set<number>();
+  if (edit.id !== null) {
+    if (!nodes.some((n) => n.id === edit.id))
+      throw new Error("The selected bookmark no longer exists.");
+    descendants.add(edit.id);
+    for (const node of nodes)
+      if (node.parent !== null && descendants.has(node.parent))
+        descendants.add(node.id);
+  }
+  let remaining =
+    edit.kind === "delete-bookmark"
+      ? nodes.filter((n) => !descendants.has(n.id))
+      : nodes;
+  if (edit.kind === "bookmark") {
+    if (!edit.title.trim()) throw new Error("Enter a bookmark title.");
+    if (
+      edit.parent !== null &&
+      (!nodes.some((n) => n.id === edit.parent) || descendants.has(edit.parent))
+    )
+      throw new Error(
+        "A bookmark cannot be placed inside itself or its descendants.",
+      );
+    let node = nodes.find((n) => n.id === edit.id);
+    if (!node) {
+      const dict = pdf.context.obj({});
+      node = {
+        id: nodes.length,
+        parent: edit.parent,
+        depth: 0,
+        title: edit.title,
+        target: { kind: "group" },
+        dict,
+        ref: null,
+        open: true,
+      };
+    }
+    remaining = nodes.filter((n) => n.id !== node.id);
+    const siblings = remaining.filter((n) => n.parent === edit.parent);
+    if (
+      !Number.isInteger(edit.position) ||
+      edit.position < 0 ||
+      edit.position > siblings.length
+    )
+      throw new Error("Choose a valid bookmark position.");
+    node.parent = edit.parent;
+    node.dict.set(
+      PDFName.of("Title"),
+      PDFHexString.fromText(edit.title.trim()),
+    );
+    if (edit.target) setTarget(pdf, node.dict, edit.target, included);
+    const next = siblings[edit.position];
+    remaining.splice(
+      next ? remaining.indexOf(next) : remaining.length,
+      0,
+      node,
+    );
+  }
+  const root = tree.root ?? pdf.context.obj({ Type: "Outlines" });
+  const rootRef = pdf.context.getObjectRef(root) ?? pdf.context.register(root);
+  pdf.catalog.set(PDFName.of("Outlines"), rootRef);
+  for (const node of remaining) node.ref ??= pdf.context.register(node.dict);
+  const children = new Map<number | null, typeof remaining>();
+  const byId = new Map(remaining.map((node) => [node.id, node]));
+  for (const node of remaining) {
+    if (!children.has(node.parent)) children.set(node.parent, []);
+    children.get(node.parent)!.push(node);
+  }
+  for (const parent of [null, ...remaining.map((n) => n.id)]) {
+    const dict = parent === null ? root : byId.get(parent)!.dict;
+    const ref = parent === null ? rootRef : byId.get(parent)!.ref!;
+    const group = children.get(parent) ?? [];
+    for (const key of ["First", "Last", "Count"]) dict.delete(PDFName.of(key));
+    if (group.length) {
+      dict.set(PDFName.of("First"), group[0].ref!);
+      dict.set(PDFName.of("Last"), group.at(-1)!.ref!);
+    }
+    group.forEach((node, i) => {
+      node.dict.set(PDFName.of("Parent"), ref);
+      for (const key of ["Prev", "Next"]) node.dict.delete(PDFName.of(key));
+      if (i) node.dict.set(PDFName.of("Prev"), group[i - 1].ref!);
+      if (i + 1 < group.length)
+        node.dict.set(PDFName.of("Next"), group[i + 1].ref!);
+    });
+  }
+  const ordered: typeof remaining = [],
+    stack = [...(children.get(null) ?? [])].reverse();
+  while (stack.length) {
+    const node = stack.pop()!;
+    ordered.push(node);
+    stack.push(...[...(children.get(node.id) ?? [])].reverse());
+  }
+  const counts = new Map<number, number>();
+  for (const node of ordered.reverse()) {
+    const count = (children.get(node.id) ?? []).reduce(
+      (sum, c) => sum + 1 + (c.open ? counts.get(c.id)! : 0),
+      0,
+    );
+    counts.set(node.id, count);
+    if (count)
+      node.dict.set(
+        PDFName.of("Count"),
+        PDFNumber.of(node.open ? count : -count),
+      );
+  }
+  root.set(
+    PDFName.of("Count"),
+    PDFNumber.of(
+      (children.get(null) ?? []).reduce(
+        (sum, n) => sum + 1 + (n.open ? counts.get(n.id)! : 0),
+        0,
+      ),
+    ),
+  );
+}
+
+function editLink(
+  pdf: PDFDocument,
+  edit: Extract<NavigationEdit, { kind: "link" | "delete-link" }>,
+  included: number[],
+) {
+  if (!included.includes(edit.page))
+    throw new Error("Choose an included sheet for the link.");
+  const page = pdf.getPage(edit.page);
+  const original = page.node.lookupMaybe(PDFName.of("Annots"), PDFArray);
+  const annotations = original?.clone(pdf.context) ?? pdf.context.obj([]);
+  if (
+    edit.id !== null &&
+    !readPageLinks(pdf, edit.page).links.some((link) => link.id === edit.id)
+  )
+    throw new Error(
+      "This link is missing or has unsupported visibility/geometry. Its source is preserved.",
+    );
+  if (edit.kind === "delete-link") annotations.remove(edit.id);
+  else {
+    if (!edit.label.trim()) throw new Error("Enter a link label.");
+    const dict =
+      edit.id === null
+        ? pdf.context.obj({
+            Type: "Annot",
+            Subtype: "Link",
+            Border: [0, 0, 0],
+            F: 4,
+          })
+        : pdf.context
+            .lookup(annotations.get(edit.id), PDFDict)
+            .clone(pdf.context);
+    if (edit.rect) {
+      const [left, bottom, right, top] = edit.rect;
+      if (!edit.rect.every(Number.isFinite) || left >= right || bottom >= top)
+        throw new Error(
+          "The link rectangle must have positive width and height.",
+        );
+      dict.set(PDFName.of("Rect"), pdf.context.obj(edit.rect));
+      dict.delete(PDFName.of("QuadPoints"));
+      dict.delete(PDFName.of("AP"));
+    } else if (edit.id === null)
+      throw new Error("Draw or enter a link rectangle.");
+    if (edit.target?.kind === "group")
+      throw new Error("A link needs a destination sheet.");
+    if (edit.target) setTarget(pdf, dict, edit.target, included);
+    else if (edit.id === null) throw new Error("Choose a link destination.");
+    dict.set(PDFName.of("Contents"), PDFHexString.fromText(edit.label.trim()));
+    dict.set(PDFName.of("P"), page.ref);
+    const ref = pdf.context.register(dict);
+    if (edit.id === null) annotations.push(ref);
+    else annotations.set(edit.id, ref);
+  }
+  page.node.set(PDFName.of("Annots"), annotations);
+}
+
+/** Mutate a private working copy; archive originals and rebind existing native
+ * annotation/viewport identities through the same owner as sheet operations. */
+export async function editNavigation(
+  current: DocumentSnapshot,
+  edit: NavigationEdit,
+): Promise<DocumentSnapshot> {
+  await validateSourceFiles(current.project, current.pdf, current.originals);
+  const pdf = await PDFDocument.load(current.pdf);
+  await validateImportedAnnotations(
+    pdf,
+    current.project.annotationSources,
+    current.pdf,
+  );
+  const included = orderedPages(current.project, pdf.getPageCount());
+  if (edit.kind === "bookmark" || edit.kind === "delete-bookmark")
+    editOutline(pdf, edit, included);
+  else editLink(pdf, edit, included);
+  const project = structuredClone(current.project),
+    originals = { ...current.originals };
+  await archiveInitialSource(project, originals, current, pdf.getPageCount());
+  const bytes = await pdf.save({ updateFieldAppearances: false });
+  await bindWorkingPDF(project, bytes);
+  const snapshot = {
+    project: projectSchema.parse(project),
+    pdf: bytes,
+    originals,
+  };
+  await validateSourceFiles(snapshot.project, bytes, originals);
+  await validateImportedAnnotations(
+    pdf,
+    snapshot.project.annotationSources,
+    bytes,
+  );
+  return snapshot;
+}

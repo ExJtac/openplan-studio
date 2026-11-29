@@ -140,6 +140,13 @@ import {
 } from "./project";
 import { combinePDFs, type CombinedDocument } from "./pdf-combine";
 import SourceLibrary from "./SourceLibrary";
+import NavigationEditor from "./navigation/NavigationEditor";
+import {
+  editNavigation,
+  type NavigationEdit,
+  type EditedTarget,
+} from "./navigation/authoring";
+import type { PageLink } from "./navigation/targets";
 import BookmarkPanel from "./BookmarkPanel";
 import { useNavigation } from "./navigation/useNavigation";
 import { useNavigationSource } from "./navigation/useNavigationSource";
@@ -328,6 +335,46 @@ export default function App({
   const insertInput = useRef<HTMLInputElement>(null);
   const workspace = useRef<HTMLDivElement>(null);
   const [followLinks, setFollowLinks] = useState(true);
+  const [drawingLink, setDrawingLink] = useState(false);
+  const [navigationSession, setNavigationSession] = useState<{
+    base: DocumentSnapshot;
+    kind: "bookmark" | "link";
+    captured: Extract<EditedTarget, { kind: "page" }>;
+    rect?: PageLink["rect"];
+  } | null>(null);
+  const openNavigationEditor = (
+    kind: "bookmark" | "link",
+    rect?: PageLink["rect"],
+  ) => {
+    setDrawingLink(false);
+    setNavigationSession({
+      base: capture(),
+      kind,
+      captured: navigation.captureTarget(),
+      rect,
+    });
+  };
+  const applyNavigationEdit = async (edit: NavigationEdit) => {
+    await run(
+      "Updating PDF navigation…",
+      async () => {
+        if (!navigationSession || !isCurrentSnapshot(navigationSession.base))
+          throw new Error(
+            "The document changed. Reopen the navigation editor.",
+          );
+        const next = await editNavigation(navigationSession.base, edit);
+        await applySnapshot(next, () => {
+          past.current.push(capture());
+          future.current = [];
+        });
+        setNavigationSession(null);
+        setNotice(
+          "PDF navigation updated. Undo restores the previous version; original source files remain unchanged.",
+        );
+      },
+      true,
+    );
+  };
   useLayoutEffect(() => {
     if (!active) setSearchFocus(0);
   }, [active]);
@@ -416,6 +463,8 @@ export default function App({
     const old = doc;
     setDoc(opened);
     setBytes(data);
+    setDrawingLink(false);
+    setNavigationSession(null);
     setOriginals(sourceFiles);
     setPendingInsert(null);
     setPendingDuplicate(null);
@@ -479,6 +528,7 @@ export default function App({
     }
     onCommit();
     setActiveSaved(null);
+    setDrawingLink(false);
     setProject(next);
     setBytes(nextState.pdf);
     setOriginals(nextState.originals);
@@ -1412,6 +1462,7 @@ export default function App({
     });
   };
   const pickTool = (t: Tool) => {
+    setDrawingLink(false);
     setActiveSaved(null);
     setWorkingDraft(null);
     setTool(t);
@@ -1419,6 +1470,7 @@ export default function App({
     setSelected([]);
   };
   function setCurrentPage(p: number) {
+    setDrawingLink(false);
     setActiveSaved(null);
     setPage(p);
     setScaleScopeValue("auto");
@@ -1461,6 +1513,7 @@ export default function App({
         )
           e.preventDefault();
         if (e.key === "Escape" && !busy) {
+          setNavigationSession(null);
           setPendingInsert(null);
           setPendingDuplicate(null);
           setRevisionSession(null);
@@ -1487,6 +1540,7 @@ export default function App({
       // This does not cancel that operation or change its captured document.
       if (e.key === "Escape") {
         e.preventDefault();
+        setDrawingLink(false);
         setActiveSaved(null);
         setOrganizerOpen(false);
         setSourcesOpen(false);
@@ -1912,6 +1966,8 @@ export default function App({
                 project={project}
                 page={page}
                 onNavigate={(target) => void navigation.navigate(target)}
+                onEdit={() => openNavigationEditor("bookmark")}
+                disabled={!!busy || navigation.loading}
               />
             ) : (
               <p className="empty-side">Open a PDF to view its bookmarks.</p>
@@ -1980,6 +2036,31 @@ export default function App({
           </div>
         </aside>
         <main className="center">
+          {doc && (
+            <div className="navigation-edit-toolbar">
+              <button
+                disabled={
+                  !!busy || navigation.loading || !navigationSource.bookmarks
+                }
+                onClick={() => openNavigationEditor("link")}
+              >
+                Edit PDF links
+              </button>
+              <button
+                disabled={!!busy || navigation.loading}
+                aria-pressed={drawingLink}
+                onClick={() => {
+                  pickTool("select");
+                  setDrawingLink(!drawingLink);
+                }}
+              >
+                Draw PDF link
+              </button>
+              {drawingLink && (
+                <span>Drag a rectangle on the drawing. Escape cancels.</span>
+              )}
+            </div>
+          )}
           <div className="drawing-toolbar">
             <div className="tools">
               {tools.map(([id, name, Icon], i) => (
@@ -2169,6 +2250,11 @@ export default function App({
                 onViewReady={navigation.onViewReady}
                 links={followLinks ? navigationSource.links : []}
                 onNavigate={(target) => void navigation.navigate(target)}
+                onLinkRectangle={
+                  drawingLink
+                    ? (rect) => openNavigationEditor("link", rect)
+                    : undefined
+                }
                 doc={doc}
                 page={page}
                 rotation={project.rotations[page] ?? 0}
@@ -2191,7 +2277,7 @@ export default function App({
                 onFinish={finish}
                 onSelect={setSelected}
                 showRegions={highlightRegions}
-                onError={reportError}
+                onError={navigation.onViewError}
                 onCancel={() => setWorkingDraft(null)}
                 onEdit={(updates) => {
                   try {
@@ -2302,6 +2388,7 @@ export default function App({
               <div>
                 <button
                   aria-label="Zoom out"
+                  disabled={navigation.loading || !!busy}
                   onClick={() => setZoom(Math.max(minimumZoom, zoom - 0.1))}
                 >
                   <ZoomOut size={16} />
@@ -2309,6 +2396,7 @@ export default function App({
                 <span>{Math.round(zoom * 100)}%</span>
                 <button
                   aria-label="Zoom in"
+                  disabled={navigation.loading || !!busy}
                   onClick={() => setZoom(Math.min(maximumZoom, zoom + 0.1))}
                 >
                   <ZoomIn size={16} />
@@ -2739,6 +2827,21 @@ export default function App({
           {__APP_VERSION__}
         </span>
       </footer>
+      {navigationSession && navigationSource.bookmarks && (
+        <NavigationEditor
+          bookmarks={navigationSource.bookmarks}
+          links={navigationSource.links}
+          project={project}
+          pages={pages}
+          page={page}
+          kind={navigationSession.kind}
+          rect={navigationSession.rect}
+          captured={navigationSession.captured}
+          busy={!!busy}
+          onApply={applyNavigationEdit}
+          onClose={() => setNavigationSession(null)}
+        />
+      )}
       {busy && <div className="busy-shield" aria-label={busy} />}
       {error && (
         <div className="error-toast" role="alert">

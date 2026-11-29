@@ -1783,3 +1783,101 @@ td:first-child {
   font-size: 11px;
   background: #fff5da;
 }
+
+.navigation-edit-toolbar {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 5px 10px;
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+}
+.navigation-editor {
+  width: min(900px, 95vw);
+  max-height: 90vh;
+  overflow: auto;
+}
+.navigation-editor-tabs,
+.navigation-actions,
+.navigation-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 12px 0;
+}
+.navigation-editor-body {
+  display: grid;
+  grid-template-columns: minmax(140px, 1fr) minmax(0, 3fr);
+  gap: 20px;
+}
+.navigation-editor-body aside {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 60vh;
+  overflow: auto;
+}
+.navigation-editor-body aside button {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.navigation-editor button[aria-pressed="true"] {
+  background: #dcecf4;
+  color: #164f6d;
+}
+.navigation-editor fieldset {
+  border: 1px solid #ccd4d8;
+  border-radius: 6px;
+  padding: 15px;
+  min-width: 0;
+}
+.navigation-editor label {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 10px 0;
+  font-size: 12px;
+}
+.navigation-editor input,
+.navigation-editor select {
+  min-width: 0;
+  max-width: 100%;
+  padding: 7px;
+}
+.navigation-fields > label {
+  flex: 1 1 130px;
+  margin: 0;
+}
+.navigation-editor small {
+  display: block;
+  color: #52636a;
+  line-height: 1.5;
+}
+.navigation-editor .navigation-check {
+  flex-direction: row;
+  align-items: center;
+}
+.navigation-delete {
+  border-top: 1px solid #ccd4d8;
+  margin-top: 14px;
+}
+.navigation-delete button {
+  margin-right: 8px;
+}
+@media (max-width: 650px) {
+  .navigation-editor-body {
+    grid-template-columns: 1fr;
+  }
+  .navigation-editor-body aside {
+    max-height: 150px;
+  }
+}
+
+.navigation-editor .navigation-check input {
+  width: auto;
+  flex: none;
+}
+.navigation-editor-body aside button {
+  justify-content: flex-start;
+}

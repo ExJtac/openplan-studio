@@ -200,11 +200,17 @@ test("link hit regions, keyboard history, rapid destinations and document tabs k
   await page.getByRole("link", { name: "PDF link: Detail callout" }).focus();
   await page.keyboard.press("Enter");
   await expect(zoom(page)).toHaveText("200%");
+  await expect(
+    page.getByRole("button", { name: "Previous view", exact: true }),
+  ).toBeEnabled();
   await page.keyboard.press("Alt+ArrowLeft");
   await expect(page.getByTestId("drawing-surface")).toHaveAttribute(
     "data-source-page",
     "1",
   );
+  await expect(
+    page.getByRole("button", { name: "Next view", exact: true }),
+  ).toBeEnabled();
   await page.keyboard.press("Alt+ArrowRight");
   await expect(page.getByTestId("drawing-surface")).toHaveAttribute(
     "data-source-page",

@@ -1,3 +1,4 @@
+import { verifyDesktopNavigationEditing } from "../src/navigation/desktop-check.mjs";
 import { verifyDesktopDocuments } from "../src/documents/desktop-check.mjs";
 import { _electron as electron } from "playwright";
 import assert from "node:assert/strict";
@@ -1183,6 +1184,12 @@ try {
   const restoredCrops = { ...revisionsProject.crops };
   for (const index of revisionsProject.pageOrder) delete restoredCrops[index];
   assert.deepEqual((await readBatchCrop()).project.crops, restoredCrops);
+  await verifyDesktopNavigationEditing(
+    app,
+    page,
+    outputDirectory,
+    navigationFile,
+  );
   assert.deepEqual(errors, []);
 } finally {
   try {
