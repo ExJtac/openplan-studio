@@ -33,7 +33,13 @@ import {
   type Alignment,
 } from "./markup-editing";
 import MultiMarkupProperties from "./MultiMarkupProperties";
-import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from "react";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import {
   ArrowUpRight,
@@ -1125,7 +1131,9 @@ export default function App() {
     window.addEventListener("beforeunload", before);
     return () => window.removeEventListener("beforeunload", before);
   }, [dirty]);
-  useEffect(() => {
+  // Commands must observe the state already committed to the visible UI.
+  // A passive subscription refresh can ignore Escape using the previous busy state.
+  useLayoutEffect(() => {
     const selectContent = () => {
       if (tool === "text-select") textSelection.current?.selectAll();
       else selectAll();
@@ -1164,7 +1172,21 @@ export default function App() {
         if (doc && !busy) save();
         return;
       }
-      if (input || busy) return;
+      if (input) return;
+      // Cancel the interactive tool even while a save/copy/export is finishing.
+      // This does not cancel that operation or change its captured document.
+      if (e.key === "Escape") {
+        e.preventDefault();
+        setActiveSaved(null);
+        setOrganizerOpen(false);
+        setSourcesOpen(false);
+        setWorkingDraft(null);
+        setSelected([]);
+        setTool("select");
+        setRegionToRedraw(null);
+        return;
+      }
+      if (busy) return;
       if (e.ctrlKey || e.metaKey) {
         const key = e.key.toLowerCase();
         if (["a", "c", "x", "v", "d"].includes(key) && doc) {
@@ -1181,15 +1203,6 @@ export default function App() {
           if (key === "d") duplicate();
           return;
         }
-      }
-      if (e.key === "Escape") {
-        setActiveSaved(null);
-        setOrganizerOpen(false);
-        setSourcesOpen(false);
-        setWorkingDraft(null);
-        setSelected([]);
-        setTool("select");
-        setRegionToRedraw(null);
       }
       if (
         !e.metaKey &&

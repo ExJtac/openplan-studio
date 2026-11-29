@@ -340,3 +340,54 @@ test("corrupt storage is recoverable, failed writes retain library state, and in
     await page.evaluate((key) => localStorage.getItem(key), toolLibraryKey),
   ).toBe(before);
 });
+
+test("Escape stops repeat placement during a pending save without canceling or changing the saved document", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const source = await fixture();
+  await open(page, source);
+  await page.locator(".register tbody tr").first().click();
+  await page.getByRole("button", { name: "Tools", exact: true }).click();
+  await page
+    .getByLabel("Tool or set name", { exact: true })
+    .fill("Pending save tool");
+  await page
+    .getByRole("button", { name: "Save selection as tool", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Use tool Pending save tool", exact: true })
+    .click();
+  await page.evaluate(() => {
+    window.desktop = {
+      onSelectAll: () => () => {},
+      selectAllText: async () => {},
+      writeTextClipboard: async () => {},
+      writeMarkupClipboard: async () => {},
+      readMarkupClipboard: async () => "",
+      saveFile: ({ data }) =>
+        new Promise<boolean>((resolve) => {
+          Reflect.set(window, "savedTestProject", Array.from(data));
+          Reflect.set(window, "finishTestSave", () => resolve(true));
+        }),
+    };
+  });
+  await page.getByRole("button", { name: "Save project", exact: true }).click();
+  await expect(page.locator(".busy-shield")).toBeVisible();
+  await page.waitForFunction(
+    () => typeof Reflect.get(window, "finishTestSave") === "function",
+  );
+  await page.keyboard.press("Escape");
+  await expect(page.locator(".busy-shield")).toBeVisible();
+  const archive = await page.evaluate(() => {
+    Reflect.get(window, "finishTestSave")();
+    return Reflect.get(window, "savedTestProject") as number[];
+  });
+  await expect(
+    page.getByText("Editable project saved", { exact: true }),
+  ).toBeVisible();
+  const saved = await loadProject(new Uint8Array(archive).buffer);
+  expect(saved.project.markups).toEqual(source.project.markups);
+  await clickPoint(page, 100, 100);
+  await expect(page.locator(".register tbody tr")).toHaveCount(2);
+});
