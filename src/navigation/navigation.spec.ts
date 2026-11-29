@@ -300,13 +300,11 @@ test("quadrilateral links activate only their hotspot and crop-hidden links cann
     page.getByRole("link", { name: "PDF link: Detail callout" }),
   ).toHaveCount(0);
   index.setCropBox(0, 0, 700, 200);
-  await page
-    .getByLabel("Open PDF or project")
-    .setInputFiles({
-      name: "Cropped links.pdf",
-      mimeType: "application/pdf",
-      buffer: Buffer.from(await pdf.save()),
-    });
+  await page.getByLabel("Open PDF or project").setInputFiles({
+    name: "Cropped links.pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.from(await pdf.save()),
+  });
   await expect(page.getByTestId("drawing-surface")).toBeVisible();
   await expect(page.getByRole("link")).toHaveCount(0);
 });
