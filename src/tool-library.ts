@@ -1,3 +1,4 @@
+import { isTextMarkupKind } from "./text-markup";
 import { z } from "zod";
 import {
   markupSchema,
@@ -26,11 +27,14 @@ export const savedToolSchema = z
   .superRefine((tool, ctx) => {
     if (
       tool.mode === "properties" &&
-      (tool.markups.length !== 1 || tool.markups[0].groupPath)
+      (tool.markups.length !== 1 ||
+        tool.markups[0].groupPath ||
+        isTextMarkupKind(tool.markups[0].kind))
     )
       ctx.addIssue({
         code: "custom",
-        message: "Groups and collections require drawing mode.",
+        message:
+          "Groups, collections and text annotations require drawing mode.",
       });
     if (
       tool.markups.some((m) => m.page !== 0) ||
@@ -78,22 +82,33 @@ export type ToolSet = z.infer<typeof toolSetSchema>;
 export const toolLibrarySchema = z
   .object({
     format: z.literal("openplan-tools"),
-    version: z.literal(1),
+    version: z.union([z.literal(1), z.literal(2)]),
     sets: z.array(toolSetSchema).min(1),
   })
   .superRefine((library, ctx) => {
+    if (
+      library.version === 1 &&
+      library.sets.some((s) =>
+        s.tools.some((t) => t.markups.some((m) => isTextMarkupKind(m.kind))),
+      )
+    )
+      ctx.addIssue({
+        code: "custom",
+        message: "Text annotations require library version 2.",
+      });
     if (new Set(library.sets.map((s) => s.id)).size !== library.sets.length)
       ctx.addIssue({ code: "custom", message: "Tool set IDs must be unique." });
     const tools = library.sets.flatMap((s) => s.tools);
     if (new Set(tools.map((t) => t.id)).size !== tools.length)
       ctx.addIssue({ code: "custom", message: "Tool IDs must be unique." });
-  });
+  })
+  .transform((library) => ({ ...library, version: 2 as const }));
 export type ToolLibrary = z.infer<typeof toolLibrarySchema>;
 export const toolLibraryKey = "openplan.tool-library.v1";
 export function emptyToolLibrary(): ToolLibrary {
   return {
     format: "openplan-tools",
-    version: 1,
+    version: 2,
     sets: [
       {
         id: crypto.randomUUID(),
@@ -162,7 +177,12 @@ export function saveTool(
   return savedToolSchema.parse({
     id: crypto.randomUUID(),
     name,
-    mode: marks.length === 1 && !marks[0].groupPath ? "properties" : "drawing",
+    mode:
+      marks.length === 1 &&
+      !marks[0].groupPath &&
+      !isTextMarkupKind(marks[0].kind)
+        ? "properties"
+        : "drawing",
     markups: captureMarkups(project, marks, frame),
   });
 }

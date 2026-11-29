@@ -1,3 +1,4 @@
+import { isTextMarkupKind } from "./text-markup";
 import {
   groupIssues,
   markupUnits,
@@ -52,10 +53,15 @@ export function applyMarkupEdits(
 const clipboardSchema = z
   .object({
     format: z.literal("openplan-markups"),
-    version: z.union([z.literal(1), z.literal(2)]),
+    version: z.union([z.literal(1), z.literal(2), z.literal(3)]),
     markups: z.array(markupSchema).min(1),
   })
   .superRefine((data, ctx) => {
+    if (data.version < 3 && data.markups.some((m) => isTextMarkupKind(m.kind)))
+      ctx.addIssue({
+        code: "custom",
+        message: "Text annotations require clipboard version 3.",
+      });
     if (data.version === 1 && data.markups.some((m) => m.groupPath))
       ctx.addIssue({
         code: "custom",
@@ -89,7 +95,7 @@ export function copyMarkups(project: Project, marks: Markup[], frame: Frame) {
   return JSON.stringify(
     clipboardSchema.parse({
       format: "openplan-markups",
-      version: 2,
+      version: 3,
       markups: captureMarkups(project, marks, frame),
     }),
   );

@@ -1,3 +1,4 @@
+import { isTextMarkupKind } from "../../src/text-markup";
 import { redBounds } from "../fixtures/image";
 import { test, expect, type Page } from "@playwright/test";
 import {
@@ -39,7 +40,7 @@ test("exports every markup kind as native annotations and reopens editable witho
 }, info) => {
   await page.setViewportSize({ width: 1440, height: 1400 });
   const pdf = await PDFDocument.create();
-  const sheet = pdf.addPage([900, 850]);
+  const sheet = pdf.addPage([900, 1100]);
   sheet.node.addAnnot(
     pdf.context.register(
       pdf.context.obj({
@@ -55,9 +56,16 @@ test("exports every markup kind as native annotations and reopens editable witho
   project.scales[0] = ratioScale(48, "ft");
   project.markups = kinds.map((kind, i) => {
     const x = 70 + (i % 3) * 280,
-      y = 770 - Math.floor(i / 3) * 145;
+      y = 1020 - Math.floor(i / 3) * 145;
     const p = { x, y };
     let points = [p, { x: x + 90, y: y - 45 }];
+    if (isTextMarkupKind(kind))
+      points = [
+        p,
+        { x: x + 90, y },
+        { x, y: y - 25 },
+        { x: x + 90, y: y - 25 },
+      ];
     if (["text", "count"].includes(kind)) points = [p];
     if (["area", "volume", "perimeter", "polygon"].includes(kind))
       points = [
@@ -101,6 +109,10 @@ test("exports every markup kind as native annotations and reopens editable witho
   const annots = exported.getPage(0).node.Annots()!;
   expect(annots.size()).toBe(kinds.length + 1);
   const expected = [
+    "Highlight",
+    "Underline",
+    "StrikeOut",
+    "Squiggly",
     "Line",
     "Line",
     "Square",

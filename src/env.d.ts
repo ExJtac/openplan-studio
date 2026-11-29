@@ -1,8 +1,10 @@
 /// <reference types="vite/client" />
 interface Window {
   desktop?: {
-    onSelectAll(callback: () => void): () => void;
-    selectAllText(): Promise<void>;
+    onEditCommand(
+      callback: (command: "undo" | "redo" | "select-all") => void,
+    ): () => void;
+    editText(command: "undo" | "redo" | "select-all"): Promise<void>;
     writeTextClipboard(text: string): Promise<void>;
     writeMarkupClipboard(text: string): Promise<void>;
     readMarkupClipboard(): Promise<string>;

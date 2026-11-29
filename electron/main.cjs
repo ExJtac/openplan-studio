@@ -37,6 +37,32 @@ async function createWindow() {
       sandbox: true,
     },
   });
+  // One owner for native edit shortcuts: prevent both renderer key handlers and
+  // menu accelerators from dispatching the same undo/redo operation twice.
+  const contents = main.webContents;
+  contents.on("before-input-event", (event, input) => {
+    if (
+      input.type !== "keyDown" ||
+      input.alt ||
+      (!input.control && !input.meta)
+    )
+      return;
+    const key = input.key.toLowerCase();
+    const command =
+      key === "a"
+        ? "select-all"
+        : key === "z"
+          ? input.shift
+            ? "redo"
+            : "undo"
+          : key === "y"
+            ? "redo"
+            : null;
+    if (command) {
+      event.preventDefault();
+      contents.send("edit-command", command);
+    }
+  });
   main.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   main.webContents.on("will-navigate", (event, url) => {
     if (url !== "openplan://app/index.html") event.preventDefault();
@@ -114,9 +140,11 @@ app
       )
         throw new Error("Untrusted desktop request");
     };
-    ipcMain.handle("select-all-text", (event) => {
+    ipcMain.handle("edit-text", (event, command) => {
       trustedRequest(event);
-      main.webContents.selectAll();
+      if (!["undo", "redo", "select-all"].includes(command))
+        throw new Error("Unsupported text editing command");
+      main.webContents[command === "select-all" ? "selectAll" : command]();
     });
     ipcMain.handle("write-text-clipboard", (event, text) => {
       trustedRequest(event);
@@ -131,7 +159,7 @@ app
       const data = JSON.parse(text);
       if (
         data?.format !== "openplan-markups" ||
-        ![1, 2].includes(data.version) ||
+        ![1, 2, 3].includes(data.version) ||
         !Array.isArray(data.markups)
       )
         throw new Error("Unsupported markup clipboard format");
@@ -195,8 +223,19 @@ app
         {
           label: "Edit",
           submenu: [
-            { role: "undo" },
-            { role: "redo" },
+            {
+              id: "undo",
+              label: "Undo",
+              accelerator: "CmdOrCtrl+Z",
+              click: () => main?.webContents.send("edit-command", "undo"),
+            },
+            {
+              id: "redo",
+              label: "Redo",
+              accelerator:
+                process.platform === "darwin" ? "CmdOrCtrl+Shift+Z" : "Ctrl+Y",
+              click: () => main?.webContents.send("edit-command", "redo"),
+            },
             { type: "separator" },
             { role: "cut" },
             { role: "copy" },
@@ -205,7 +244,7 @@ app
               id: "select-all",
               label: "Select All",
               accelerator: "CmdOrCtrl+A",
-              click: () => main?.webContents.send("select-all"),
+              click: () => main?.webContents.send("edit-command", "select-all"),
             },
           ],
         },

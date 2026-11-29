@@ -5,10 +5,10 @@ import {
   type PDFDocumentProxy,
 } from "pdfjs-dist";
 import worker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
-import { PDFDocument, StandardFonts, rgb, degrees } from "pdf-lib";
-import { orderedPages, type Project } from "./model";
+import { PDFDocument, StandardFonts, rgb, degrees, BlendMode } from "pdf-lib";
+import { orderedPages, appearanceStyle, type Project } from "./model";
 import { organizePDFPages } from "./page-export";
-import { overlaySVG, svgPNG } from "./appearance";
+import { overlaySVG, svgPNG, appearanceBounds } from "./appearance";
 import { appendAnnotations } from "./annotation-export";
 import { removeImportedAnnotations } from "./annotation-data";
 import { applyPageCrops } from "./page-crop";
@@ -175,18 +175,40 @@ export async function exportPDF(
       );
       continue;
     }
-    const svg = overlaySVG(marks, view, project.scales[i]);
-    const png = await pdf.embedPng(await svgPNG(svg, view.width, view.height));
-    const origin = view.convertToPdfPoint(0, view.height);
-    const next = view.convertToPdfPoint(view.width, view.height);
-    const rad = Math.atan2(next[1] - origin[1], next[0] - origin[0]);
-    page.drawImage(png, {
-      x: origin[0],
-      y: origin[1],
-      width: view.width / viewPage.userUnit,
-      height: view.height / viewPage.userUnit,
-      rotate: degrees((rad * 180) / Math.PI),
-    });
+    // Composite each appearance in document order. Isolating highlights in one
+    // page-wide transparent image would lose their blend with the underlying PDF.
+    for (const markup of marks) {
+      const full = appearanceBounds(markup, view, project.scales[i]);
+      const x = Math.max(0, full.x),
+        y = Math.max(0, full.y);
+      const right = Math.min(view.width, full.x + full.width),
+        bottom = Math.min(view.height, full.y + full.height);
+      if (right <= x || bottom <= y) continue;
+      const bounds = { x, y, width: right - x, height: bottom - y };
+      const svg = overlaySVG([markup], view, project.scales[i], bounds);
+      const png = await pdf.embedPng(
+        await svgPNG(
+          svg,
+          bounds.width,
+          bounds.height,
+          16_000_000 / marks.length,
+        ),
+      );
+      const origin = view.convertToPdfPoint(x, bottom),
+        next = view.convertToPdfPoint(right, bottom);
+      const rad = Math.atan2(next[1] - origin[1], next[0] - origin[0]);
+      page.drawImage(png, {
+        x: origin[0],
+        y: origin[1],
+        width: bounds.width / viewPage.userUnit,
+        height: bounds.height / viewPage.userUnit,
+        rotate: degrees((rad * 180) / Math.PI),
+        blendMode:
+          appearanceStyle(markup).blendMode === "multiply"
+            ? BlendMode.Multiply
+            : BlendMode.Normal,
+      });
+    }
   }
   const pageReport = organizePDFPages(
     pdf,

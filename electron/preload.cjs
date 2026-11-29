@@ -1,11 +1,11 @@
 const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("desktop", {
-  onSelectAll: (callback) => {
-    const listener = () => callback();
-    ipcRenderer.on("select-all", listener);
-    return () => ipcRenderer.removeListener("select-all", listener);
+  onEditCommand: (callback) => {
+    const listener = (_event, command) => callback(command);
+    ipcRenderer.on("edit-command", listener);
+    return () => ipcRenderer.removeListener("edit-command", listener);
   },
-  selectAllText: () => ipcRenderer.invoke("select-all-text"),
+  editText: (command) => ipcRenderer.invoke("edit-text", command),
   writeTextClipboard: (text) =>
     ipcRenderer.invoke("write-text-clipboard", text),
   writeMarkupClipboard: (text) =>

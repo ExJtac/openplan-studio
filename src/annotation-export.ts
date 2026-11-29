@@ -1,3 +1,4 @@
+import { isTextMarkupKind } from "./text-markup";
 import { normalizeGroups } from "./markup-groups";
 import { measureDictionary } from "./pdf-measure";
 import {
@@ -22,6 +23,10 @@ import { setAnnotationMetadata } from "./annotation-data";
 // PDF 1.7, section 8.4: annotations and appearance streams.
 // https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/pdfreference1.7old.pdf
 const subtypes: Record<Markup["kind"], string> = {
+  "text-highlight": "Highlight",
+  underline: "Underline",
+  strikeout: "StrikeOut",
+  squiggle: "Squiggly",
   line: "Line",
   arrow: "Line",
   length: "Line",
@@ -55,6 +60,7 @@ export async function appendAnnotations(
   if (font) await font.embed();
   for (const m of normalizeGroups(marks)) {
     const scale = markupScale(m, pageScale);
+    const style = appearanceStyle(m);
     const bounds = appearanceBounds(m, view, scale);
     const image = await pdf.embedPng(
       await svgPNG(
@@ -89,18 +95,27 @@ export async function appendAnnotations(
       origin[1] - rect[1],
     ];
     const appearance = context.register(
-      context.flateStream(`q ${matrix.join(" ")} cm /Image Do Q`, {
-        Type: "XObject",
-        Subtype: "Form",
-        FormType: 1,
-        BBox: [0, 0, rect[2] - rect[0], rect[3] - rect[1]],
-        Resources: {
-          XObject: { Image: image.ref },
-          ...(font ? { Font: { Helv: font.ref } } : {}),
+      context.flateStream(
+        `q ${style.blendMode === "multiply" ? "/HighlightBlend gs " : ""}${matrix.join(" ")} cm /Image Do Q`,
+        {
+          Type: "XObject",
+          Subtype: "Form",
+          FormType: 1,
+          BBox: [0, 0, rect[2] - rect[0], rect[3] - rect[1]],
+          Resources: {
+            XObject: { Image: image.ref },
+            ...(style.blendMode === "multiply"
+              ? {
+                  ExtGState: {
+                    HighlightBlend: { Type: "ExtGState", BM: "Multiply" },
+                  },
+                }
+              : {}),
+            ...(font ? { Font: { Helv: font.ref } } : {}),
+          },
         },
-      }),
+      ),
     );
-    const style = appearanceStyle(m);
     const color = [1, 3, 5].map(
       (i) => parseInt(m.color.slice(i, i + 2), 16) / 255,
     );
@@ -121,7 +136,7 @@ export async function appendAnnotations(
           ? { D: style.dash.map((v) => v / userUnit) }
           : {}),
       },
-      CA: style.opacity,
+      CA: style.opacity * (m.kind === "text-highlight" ? style.fillOpacity : 1),
       T: PDFHexString.fromText(m.author),
       Contents: PDFHexString.fromText(contents),
       NM: PDFHexString.fromText(m.id),
@@ -146,6 +161,8 @@ export async function appendAnnotations(
     const vertices =
       m.kind === "perimeter" ? [...m.points, m.points[0]] : m.points;
     const flat = vertices.flatMap((p) => [p.x, p.y]);
+    if (isTextMarkupKind(m.kind))
+      dict.set(PDFName.of("QuadPoints"), context.obj(flat));
     if (subtypes[m.kind] === "Line")
       dict.set(PDFName.of("L"), context.obj(flat));
     if (subtypes[m.kind] === "Polygon" || subtypes[m.kind] === "PolyLine")

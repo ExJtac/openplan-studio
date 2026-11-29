@@ -1,3 +1,10 @@
+import { useId } from "react";
+import {
+  isTextMarkupKind,
+  textQuads,
+  quadLine,
+  squiggleGeometry,
+} from "./text-markup";
 import type { Markup, Point, Scale } from "./model";
 import { label, appearanceStyle } from "./model";
 export function MarkupShape({
@@ -13,6 +20,7 @@ export function MarkupShape({
   selected?: boolean;
   onSelect?: (event: React.PointerEvent<SVGGElement>) => void;
 }) {
+  const patternId = useId();
   const style = appearanceStyle(m);
   const p = m.points.map(projectPoint),
     a = p[0],
@@ -24,6 +32,58 @@ export function MarkupShape({
   const path = p.map((v) => `${v.x},${v.y}`).join(" ");
   let shape;
   switch (m.kind) {
+    case "text-highlight":
+    case "underline":
+    case "strikeout":
+    case "squiggle":
+      shape = textQuads(p).map((q, i) => {
+        if (m.kind === "text-highlight")
+          return (
+            <polygon
+              key={i}
+              points={[q[0], q[1], q[3], q[2]]
+                .map((v) => `${v.x},${v.y}`)
+                .join(" ")}
+              stroke="none"
+              fill={style.fill ?? m.color}
+              fillOpacity={style.fillOpacity}
+            />
+          );
+        if (m.kind === "squiggle") {
+          const wave = squiggleGeometry(q, style.width),
+            id = `${patternId}-${i}`,
+            h = wave.amplitude + style.width;
+          return (
+            <g key={i} transform={`matrix(${wave.matrix.join(" ")})`}>
+              <defs>
+                <pattern
+                  id={id}
+                  patternUnits="userSpaceOnUse"
+                  width={wave.period}
+                  height={h * 2}
+                  y={-h}
+                >
+                  <path
+                    d={`M 0 ${h} Q ${wave.period / 4} ${h - wave.amplitude * 2} ${wave.period / 2} ${h} T ${wave.period} ${h}`}
+                    fill="none"
+                  />
+                </pattern>
+              </defs>
+              <rect
+                x={0}
+                y={-h}
+                width={wave.length}
+                height={h * 2}
+                fill={`url(#${id})`}
+                stroke="none"
+              />
+            </g>
+          );
+        }
+        const [from, to] = quadLine(q, m.kind === "strikeout" ? 0.5 : 0.94);
+        return <line key={i} x1={from.x} y1={from.y} x2={to.x} y2={to.y} />;
+      });
+      break;
     case "rectangle":
     case "highlight":
       shape = (
@@ -162,7 +222,10 @@ export function MarkupShape({
             }
           : undefined
       }
-      style={{ cursor: onSelect ? "pointer" : undefined }}
+      style={{
+        cursor: onSelect ? "pointer" : undefined,
+        mixBlendMode: style.blendMode,
+      }}
     >
       {selected && (
         <rect
@@ -191,7 +254,19 @@ export function MarkupShape({
           strokeWidth={Math.max(10, m.width)}
           pointerEvents="stroke"
         >
-          {shape}
+          {isTextMarkupKind(m.kind)
+            ? textQuads(p).map((q, i) => (
+                <polygon
+                  key={i}
+                  points={[q[0], q[1], q[3], q[2]]
+                    .map((v) => `${v.x},${v.y}`)
+                    .join(" ")}
+                  fill="transparent"
+                  stroke="none"
+                  pointerEvents="all"
+                />
+              ))
+            : shape}
         </g>
       )}
       {shape}

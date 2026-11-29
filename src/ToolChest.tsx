@@ -1,3 +1,4 @@
+import { isTextMarkupKind } from "./text-markup";
 import { useState } from "react";
 import { MarkupShape } from "./MarkupShape";
 import { pointBounds } from "./markup-editing";
@@ -146,7 +147,9 @@ export default function ToolChest({
                 <option
                   value="properties"
                   disabled={
-                    tool.markups.length !== 1 || !!tool.markups[0].groupPath
+                    tool.markups.length !== 1 ||
+                    !!tool.markups[0].groupPath ||
+                    isTextMarkupKind(tool.markups[0].kind)
                   }
                 >
                   Appearance preset

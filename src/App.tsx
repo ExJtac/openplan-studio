@@ -1,3 +1,4 @@
+import { textMarkupKinds, type TextMarkupKind } from "./text-markup";
 import { loadingText, type PDFTextSelection } from "./PDFTextLayer";
 import ToolChest from "./ToolChest";
 import {
@@ -1096,6 +1097,34 @@ export default function App() {
     }
     commit(current);
   };
+  const annotatePDFText = (kind: TextMarkupKind) => {
+    if (busy || !textSelection.current) return;
+    try {
+      const selection = textSelection.current.annotation();
+      const markup = markupSchema.parse({
+        id: crypto.randomUUID(),
+        page,
+        kind,
+        points: selection.points,
+        color,
+        width,
+        text: selection.text,
+        subject,
+        author,
+        status: "Open",
+        layer,
+        created: new Date().toISOString(),
+        depthMeters: 0,
+      });
+      appendMarkups([markup]);
+      textSelection.current.clear();
+      setNotice(
+        "Text annotation added. Select a markup to edit its properties.",
+      );
+    } catch (error) {
+      reportError(error);
+    }
+  };
   const copyPDFText = () => {
     const text = textSelection.current?.text();
     if (!text) return;
@@ -1138,7 +1167,7 @@ export default function App() {
       if (tool === "text-select") textSelection.current?.selectAll();
       else selectAll();
     };
-    const removeSelectAll = window.desktop?.onSelectAll(() => {
+    const removeEditCommand = window.desktop?.onEditCommand((command) => {
       if (busy) return;
       if (
         !doc ||
@@ -1147,8 +1176,10 @@ export default function App() {
           "input,textarea,select,[contenteditable]",
         )
       ) {
-        void window.desktop?.selectAllText().catch(reportError);
-      } else selectContent();
+        void window.desktop?.editText(command).catch(reportError);
+      } else if (command === "select-all") selectContent();
+      else if (command === "undo") undo();
+      else if (command === "redo") redo();
     });
     const handler = (e: KeyboardEvent) => {
       const input = (e.target as HTMLElement).closest(
@@ -1218,16 +1249,20 @@ export default function App() {
           useSavedTool(saved, set);
         }
       }
+      if (
+        (e.metaKey || e.ctrlKey) &&
+        ["z", "y"].includes(e.key.toLowerCase())
+      ) {
+        e.preventDefault();
+        if (e.shiftKey || e.key.toLowerCase() === "y") redo();
+        else undo();
+        return;
+      }
       if (tool === "text-select") return;
       if (e.key === "Enter") finish();
       if (e.key === "Delete" || e.key === "Backspace") {
         e.preventDefault();
         remove();
-      }
-      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "z") {
-        e.preventDefault();
-        if (e.shiftKey) redo();
-        else undo();
       }
     };
     const clipboardHandler = (e: ClipboardEvent) => {
@@ -1253,7 +1288,7 @@ export default function App() {
     for (const event of ["copy", "cut", "paste"])
       window.addEventListener(event, clipboardHandler as EventListener);
     return () => {
-      removeSelectAll?.();
+      removeEditCommand?.();
       window.removeEventListener("keydown", handler);
       for (const event of ["copy", "cut", "paste"])
         window.removeEventListener(event, clipboardHandler as EventListener);
@@ -1745,7 +1780,9 @@ export default function App() {
                 Select page text
               </button>
               <button
-                disabled={!textState.selected || !!busy}
+                disabled={
+                  !textState.selected || !textState.copyAllowed || !!busy
+                }
                 onPointerDown={(e) => e.preventDefault()}
                 onClick={copyPDFText}
               >
@@ -1757,6 +1794,25 @@ export default function App() {
               >
                 Clear text selection
               </button>
+              {textMarkupKinds.map((kind) => (
+                <button
+                  key={kind}
+                  disabled={
+                    !textState.selected || !textState.annotateAllowed || !!busy
+                  }
+                  onPointerDown={(e) => e.preventDefault()}
+                  onClick={() => annotatePDFText(kind)}
+                >
+                  {
+                    {
+                      "text-highlight": "Highlight text",
+                      underline: "Underline text",
+                      strikeout: "Strike out text",
+                      squiggle: "Squiggle text",
+                    }[kind]
+                  }
+                </button>
+              ))}
               <span role="status" className="text-selection-status">
                 {textState.message}
               </span>

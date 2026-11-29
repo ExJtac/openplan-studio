@@ -1,3 +1,4 @@
+import { textMarkupKinds, textQuads, isTextMarkupKind } from "./text-markup";
 import { z } from "zod";
 import { groupIssues, normalizeGroups } from "./markup-groups";
 export const pointSchema = z.object({
@@ -6,6 +7,7 @@ export const pointSchema = z.object({
 });
 export type Point = z.infer<typeof pointSchema>;
 export const kinds = [
+  ...textMarkupKinds,
   "line",
   "arrow",
   "rectangle",
@@ -88,6 +90,17 @@ export const markupSchema = z
       .optional(),
   })
   .superRefine((m, ctx) => {
+    if (isTextMarkupKind(m.kind)) {
+      try {
+        textQuads(m.points);
+      } catch (error) {
+        ctx.addIssue({
+          code: "custom",
+          message: error instanceof Error ? error.message : String(error),
+        });
+      }
+      return;
+    }
     const min = ["area", "perimeter", "angle", "volume", "polygon"].includes(
       m.kind,
     )
@@ -161,7 +174,7 @@ export type ViewportSource = z.infer<typeof viewportSourceSchema>;
 const currentProjectSchema = z
   .object({
     format: z.literal("openplan-studio"),
-    version: z.literal(8),
+    version: z.literal(9),
     viewportSources: z
       .record(z.string().regex(/^(0|[1-9]\d*)$/), viewportSourceSchema)
       .default({}),
@@ -288,7 +301,15 @@ export const projectSchema = z
   .preprocess((value) => {
     if (value && typeof value === "object" && "version" in value) {
       const legacy = value as Record<string, unknown>;
-      if (legacy.version === 8) return value;
+      if (legacy.version === 9) return value;
+      if (
+        Array.isArray(legacy.markups) &&
+        legacy.markups.some(
+          (m) => m && typeof m === "object" && isTextMarkupKind(m.kind),
+        )
+      )
+        return value;
+      if (legacy.version === 8) return { ...legacy, version: 9 };
       if (
         Array.isArray(legacy.markups) &&
         legacy.markups.some(
@@ -296,7 +317,7 @@ export const projectSchema = z
         )
       )
         return value;
-      if (legacy.version === 7) return { ...legacy, version: 8 };
+      if (legacy.version === 7) return { ...legacy, version: 9 };
       if (
         [legacy.viewportSources, legacy.regionSelection].some(
           (v) =>
@@ -313,7 +334,7 @@ export const projectSchema = z
         legacy.markups.some((m) => m?.calibration?.reason === "unsupported")
       )
         return value;
-      if (legacy.version === 6) return { ...legacy, version: 8 };
+      if (legacy.version === 6) return { ...legacy, version: 9 };
       if (
         legacy.scaleRegions !== undefined &&
         (!Array.isArray(legacy.scaleRegions) || legacy.scaleRegions.length)
@@ -335,7 +356,7 @@ export const projectSchema = z
         )
       )
         return value;
-      if (legacy.version === 5) return { ...legacy, version: 8 };
+      if (legacy.version === 5) return { ...legacy, version: 9 };
       if (
         legacy.crops !== undefined &&
         (!legacy.crops ||
@@ -344,13 +365,13 @@ export const projectSchema = z
           Object.keys(legacy.crops).length)
       )
         return value;
-      if (legacy.version === 4) return { ...legacy, version: 8 };
+      if (legacy.version === 4) return { ...legacy, version: 9 };
       if (
         legacy.sourceDocuments !== undefined ||
         legacy.documentDigest !== undefined
       )
         return value;
-      if (legacy.version === 3) return { ...legacy, version: 8 };
+      if (legacy.version === 3) return { ...legacy, version: 9 };
       if (legacy.pageOrder !== undefined) return value;
       if (
         legacy.version === 2 ||
@@ -359,7 +380,7 @@ export const projectSchema = z
             (Array.isArray(legacy.annotationSources) &&
               legacy.annotationSources.length === 0)))
       )
-        return { ...legacy, version: 8 };
+        return { ...legacy, version: 9 };
     }
     return value;
   }, currentProjectSchema)
@@ -370,7 +391,7 @@ export const projectSchema = z
 export type Project = z.infer<typeof projectSchema>;
 export const emptyProject = (name: string): Project => ({
   format: "openplan-studio",
-  version: 8,
+  version: 9,
   scaleRegions: [],
   viewportSources: {},
   regionSelection: {},
@@ -982,14 +1003,24 @@ export function quantityCSV(project: Project, markups = project.markups) {
 export function appearanceStyle(m: Markup) {
   const filled = ["area", "perimeter", "volume"].includes(m.kind);
   return {
+    blendMode:
+      m.kind === "text-highlight" ? ("multiply" as const) : ("normal" as const),
     stroke: m.color,
     width: m.width,
     opacity: m.opacity ?? 1,
     dash: m.dash ?? [],
     fill:
-      m.fillColor ?? (m.kind === "highlight" || filled ? m.color : undefined),
+      m.fillColor ??
+      (["highlight", "text-highlight"].includes(m.kind) || filled
+        ? m.color
+        : undefined),
     fillOpacity:
-      m.fillOpacity ?? (m.kind === "highlight" ? 0.25 : filled ? 0.1 : 1),
+      m.fillOpacity ??
+      (["highlight", "text-highlight"].includes(m.kind)
+        ? 0.25
+        : filled
+          ? 0.1
+          : 1),
   };
 }
 

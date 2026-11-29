@@ -729,6 +729,96 @@ try {
       input.selectionStart === 0 && input.selectionEnd === input.value.length
     );
   });
+  // Native editing stays in the focused input; project commands own the canvas.
+  await textInput.press("ArrowRight");
+  await textInput.pressSequentially("!");
+  await app.evaluate(({ Menu }) =>
+    Menu.getApplicationMenu().getMenuItemById("undo").click(),
+  );
+  await page.waitForFunction(
+    () => document.activeElement.value === "Keep input editing",
+  );
+  await app.evaluate(({ Menu }) =>
+    Menu.getApplicationMenu().getMenuItemById("redo").click(),
+  );
+  await page.waitForFunction(
+    () => document.activeElement.value === "Keep input editing!",
+  );
+  for (const name of ["Highlight text", "Underline text"]) {
+    await page
+      .getByRole("button", { name: "Select page text", exact: true })
+      .click();
+    await page.getByRole("button", { name, exact: true }).click();
+  }
+  assert.equal(await page.locator("tbody tr").count(), 2);
+  await page.getByTestId("pdf-text-layer").focus();
+  await app.evaluate(({ Menu }) =>
+    Menu.getApplicationMenu().getMenuItemById("undo").click(),
+  );
+  await page.waitForFunction(
+    () => document.querySelectorAll(".register tbody tr").length === 1,
+  );
+  await app.evaluate(({ Menu }) =>
+    Menu.getApplicationMenu().getMenuItemById("redo").click(),
+  );
+  await page.waitForFunction(
+    () => document.querySelectorAll(".register tbody tr").length === 2,
+  );
+  const modifier = process.platform === "darwin" ? "Meta" : "Control";
+  await page.keyboard.press(`${modifier}+z`);
+  await page.waitForFunction(
+    () => document.querySelectorAll(".register tbody tr").length === 1,
+  );
+  await page.keyboard.press(`${modifier}+Shift+z`);
+  await page.waitForFunction(
+    () => document.querySelectorAll(".register tbody tr").length === 2,
+  );
+  const textOutput = path.resolve("test-results/desktop/text-markups.ops");
+  await app.evaluate(({ dialog }, target) => {
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath: target });
+  }, textOutput);
+  await page.getByRole("button", { name: "Save project", exact: true }).click();
+  await page.getByText("Editable project saved", { exact: true }).waitFor();
+  const textZip = await JSZip.loadAsync(await fs.readFile(textOutput));
+  const textProject = JSON.parse(
+    await textZip.file("project.json").async("string"),
+  );
+  assert.deepEqual(
+    textProject.markups.map((m) => m.kind),
+    ["text-highlight", "underline"],
+  );
+  assert.ok(
+    textProject.markups.every(
+      (m) => m.text === "Desktop text copy" && m.points.length === 4,
+    ),
+  );
+  await page.getByLabel("Open PDF or project").setInputFiles(textOutput);
+  await page.getByText("Document opened locally", { exact: true }).waitFor();
+  assert.equal(await page.locator("tbody tr").count(), 2);
+  const textExport = path.resolve("test-results/desktop/text-markups.pdf");
+  await app.evaluate(({ dialog }, target) => {
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath: target });
+  }, textExport);
+  await page.getByLabel("PDF export mode").selectOption("annotations");
+  await page.getByRole("button", { name: "Export PDF", exact: true }).click();
+  await page.locator(".busy-shield").waitFor({ state: "hidden" });
+  const textExported = await PDFDocument.load(await fs.readFile(textExport));
+  assert.deepEqual(
+    textExported
+      .getPage(0)
+      .node.Annots()
+      .asArray()
+      .map((ref) =>
+        textExported.context
+          .lookup(ref, PDFDict)
+          .lookup(PDFName.of("Subtype"), PDFName)
+          .asString(),
+      ),
+    ["/Highlight", "/Underline"],
+  );
+  await page.getByLabel("Open PDF or project").setInputFiles(textExport);
+  await page.getByText("Document opened locally", { exact: true }).waitFor();
+  assert.equal(await page.locator("tbody tr").count(), 2);
   assert.deepEqual(errors, []);
 } finally {
   try {
@@ -756,5 +846,5 @@ try {
   }
 }
 console.log(
-  "Desktop smoke passed: sandboxed PDF viewing, native project save/reopen, cancellation, editable PDF export/reopen, native sheet extraction, PDF insertion, original-file recovery, bookmark navigation and non-destructive crop save/export/reopen, fixed scale-region measurements, scale presets, batch assignment, region boundary redraw, native viewport import/export/reopen, foreign measurement conversion/project reopening, system markup clipboard, multi-selection batch edit/delete/undo and persistent group save/reopen/copy/paste and tool-library save/reload/place/export/import, PDF text selection and toolbar/native menu clipboard copying in an isolated profile.",
+  "Desktop smoke passed: sandboxed PDF viewing, native project save/reopen, cancellation, editable PDF export/reopen, native sheet extraction, PDF insertion, original-file recovery, bookmark navigation and non-destructive crop save/export/reopen, fixed scale-region measurements, scale presets, batch assignment, region boundary redraw, native viewport import/export/reopen, foreign measurement conversion/project reopening, system markup clipboard, multi-selection batch edit/delete/undo and persistent group save/reopen/copy/paste and tool-library save/reload/place/export/import, PDF text selection and toolbar/native menu clipboard copying, text annotation save/export/reopen and native input/project undo/redo in an isolated profile.",
 );

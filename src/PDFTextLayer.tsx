@@ -1,3 +1,5 @@
+import { selectionQuads } from "./text-selection";
+import type { Point } from "./model";
 import { useEffect, useImperativeHandle, useRef, type Ref } from "react";
 import {
   TextLayer,
@@ -10,6 +12,8 @@ import {
 
 export interface TextSelectionState {
   ready: boolean;
+  copyAllowed: boolean;
+  annotateAllowed: boolean;
   selected: number;
   message: string;
 }
@@ -17,9 +21,12 @@ export interface PDFTextSelection {
   selectAll(): void;
   clear(): void;
   text(): string;
+  annotation(): { points: Point[]; text: string };
 }
 export const loadingText: TextSelectionState = {
   ready: false,
+  copyAllowed: false,
+  annotateAllowed: false,
   selected: 0,
   message: "Loading PDF text…",
 };
@@ -50,12 +57,30 @@ export default function PDFTextLayer({
       ? selection
       : null;
   };
-  const text = () =>
+  const selectedText = () =>
     state.current.ready
       ? normalizeUnicode(ownedSelection()?.toString() ?? "").replace(/\0/g, "")
       : "";
+  const text = () => (state.current.copyAllowed ? selectedText() : "");
   useImperativeHandle(selectionRef, () => ({
     text,
+    annotation: () => {
+      const selection = ownedSelection();
+      if (
+        !state.current.ready ||
+        !state.current.annotateAllowed ||
+        !selection ||
+        selection.isCollapsed ||
+        !root.current
+      )
+        throw new Error(
+          "Select PDF text in a document that allows annotations.",
+        );
+      return {
+        points: selectionQuads(root.current, selection, viewport),
+        text: text(),
+      };
+    },
     clear: () => ownedSelection()?.removeAllRanges(),
     selectAll: () => {
       if (!state.current.ready || !root.current) return;
@@ -77,7 +102,7 @@ export default function PDFTextLayer({
     };
     publish(loadingText);
     const changed = () => {
-      const count = text().length;
+      const count = selectedText().length;
       if (count !== state.current.selected)
         publish({ ...state.current, selected: count });
     };
@@ -85,11 +110,16 @@ export default function PDFTextLayer({
     void (async () => {
       const permissions = await doc.getPermissions();
       if (cancelled) return;
-      if (permissions && !permissions.has(PermissionFlag.COPY)) {
+      const copyAllowed = !permissions || permissions.has(PermissionFlag.COPY);
+      const annotateAllowed =
+        !permissions || permissions.has(PermissionFlag.MODIFY_ANNOTATIONS);
+      if (!copyAllowed && !annotateAllowed) {
         publish({
           ready: false,
           selected: 0,
-          message: "This PDF restricts text copying.",
+          copyAllowed,
+          annotateAllowed,
+          message: "This PDF restricts text copying and annotations.",
         });
         return;
       }
@@ -113,19 +143,24 @@ export default function PDFTextLayer({
       const available = layer.textContentItemsStr.some((s) => s.trim());
       publish({
         ready: available,
+        copyAllowed,
+        annotateAllowed,
         selected: 0,
         message: !available
           ? "No selectable embedded text on this page. OCR is not available yet."
           : extracted > layer.textContentItemsStr.length
             ? "Only part of this page’s text could be laid out. Selection and copying are partial."
-            : "Drag to select PDF text. Copy follows embedded text order; cropping does not remove text.",
+            : !copyAllowed
+              ? "Select text to annotate. Copying is restricted; annotations omit copied text."
+              : !annotateAllowed
+                ? "Copy selected PDF text. This document restricts annotations."
+                : "Select text to copy or annotate. Copy follows embedded text order; cropping does not remove text.",
       });
     })().catch((error: unknown) => {
       if (!cancelled) {
         container.replaceChildren();
         publish({
-          ready: false,
-          selected: 0,
+          ...loadingText,
           message: `PDF text is unavailable: ${error instanceof Error ? error.message : String(error)}`,
         });
       }

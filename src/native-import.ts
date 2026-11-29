@@ -1,3 +1,4 @@
+import { nativeTextQuads } from "./text-markup";
 import { readMeasure } from "./pdf-measure";
 import { annotationInventory } from "./annotation-inventory";
 import {
@@ -240,7 +241,33 @@ function convert(
   }
   let kind: Markup["kind"];
   let geometry: Point[];
-  if (subtype === "/Line") {
+  const textKinds: Record<string, Markup["kind"]> = {
+    "/Highlight": "text-highlight",
+    "/Underline": "underline",
+    "/StrikeOut": "strikeout",
+    "/Squiggly": "squiggle",
+  };
+  if (textKinds[subtype]) {
+    kind = textKinds[subtype];
+    geometry = nativeTextQuads(points(dict.lookup(PDFName.of("QuadPoints"))));
+    const rect = values(dict.lookup(PDFName.of("Rect")));
+    if (
+      rect.length !== 4 ||
+      geometry.some(
+        (p) =>
+          p.x < Math.min(rect[0], rect[2]) ||
+          p.x > Math.max(rect[0], rect[2]) ||
+          p.y < Math.min(rect[1], rect[3]) ||
+          p.y > Math.max(rect[1], rect[3]),
+      )
+    )
+      throw new Error(
+        "Text quadrilaterals outside the annotation rectangle remain in the PDF.",
+      );
+    notes.push(
+      "Text annotation quadrilaterals are retained; borders and custom appearances use OpenPlan's text-markup appearance after conversion.",
+    );
+  } else if (subtype === "/Line") {
     geometry = points(dict.lookup(PDFName.of("L")));
     kind = isMeasurement ? "length" : "line";
     const endings = dict.lookup(PDFName.of("LE"));
@@ -378,9 +405,12 @@ function convert(
       color: color(dict.lookup(PDFName.of("C"))),
       width: width * userUnit,
       opacity: numeric(dict.lookup(PDFName.of("CA")), 1),
-      fillColor: interior,
+      fillColor: kind === "text-highlight" ? undefined : interior,
       // PolyLine IC fills its endings, never the enclosed path. Absent IC is transparent.
-      fillOpacity: interior && subtype !== "/PolyLine" ? 1 : 0,
+      fillOpacity:
+        kind === "text-highlight" || (interior && subtype !== "/PolyLine")
+          ? 1
+          : 0,
       dash: dash.map((v) => v * userUnit),
       text: text(dict.lookup(PDFName.of("Contents"))),
       subject: text(dict.lookup(PDFName.of("Subj"))) || undefined,

@@ -1,3 +1,4 @@
+import { isTextMarkupKind } from "./text-markup";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { PageViewport } from "pdfjs-dist";
 import type { Markup, Scale } from "./model";
@@ -50,7 +51,21 @@ export function appearanceBounds(
   document.body.append(host);
   try {
     const svg = host.firstElementChild as SVGSVGElement;
-    const box = svg.getBBox();
+    const rendered = svg.getBBox();
+    const vertices = isTextMarkupKind(markup.kind)
+      ? markup.points.map((p) => view.convertToViewportPoint(p.x, p.y))
+      : [];
+    const left = Math.min(rendered.x, ...vertices.map((p) => p[0])),
+      top = Math.min(rendered.y, ...vertices.map((p) => p[1]));
+    const right = Math.max(
+        rendered.x + rendered.width,
+        ...vertices.map((p) => p[0]),
+      ),
+      bottom = Math.max(
+        rendered.y + rendered.height,
+        ...vertices.map((p) => p[1]),
+      );
+    const box = { x: left, y: top, width: right - left, height: bottom - top };
     const padding = Math.max(3, markup.width * 2);
     return {
       x: box.x - padding,

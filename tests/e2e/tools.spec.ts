@@ -277,8 +277,8 @@ test("corrupt storage is recoverable, failed writes retain library state, and in
   await page.evaluate(() => {
     window.desktop = {
       saveFile: async () => false,
-      onSelectAll: () => () => {},
-      selectAllText: async () => {},
+      onEditCommand: () => () => {},
+      editText: async () => {},
       writeTextClipboard: async () => {},
       writeMarkupClipboard: async () => {},
       readMarkupClipboard: async () => "",
@@ -360,8 +360,8 @@ test("Escape stops repeat placement during a pending save without canceling or c
     .click();
   await page.evaluate(() => {
     window.desktop = {
-      onSelectAll: () => () => {},
-      selectAllText: async () => {},
+      onEditCommand: () => () => {},
+      editText: async () => {},
       writeTextClipboard: async () => {},
       writeMarkupClipboard: async () => {},
       readMarkupClipboard: async () => "",

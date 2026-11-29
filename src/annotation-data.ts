@@ -1,3 +1,4 @@
+import { isTextMarkupKind } from "./text-markup";
 import { groupIssues, normalizeGroups, remapGroups } from "./markup-groups";
 import { importViewports } from "./pdf-viewports";
 import { sourceFingerprint } from "./digest";
@@ -25,11 +26,15 @@ import {
   markupScale,
 } from "./model";
 const metadataKey = PDFName.of("OpenPlan");
+const legacyMarkupSchema = markupSchema.refine(
+  (m) => !isTextMarkupKind(m.kind),
+  "Text annotations require metadata version 4.",
+);
 const metadataV1 = z
   .object({
     format: z.literal("openplan-annotation"),
     version: z.literal(1),
-    markup: markupSchema,
+    markup: legacyMarkupSchema,
     scale: scaleSchema.omit({ metersPerPointY: true }).strict().optional(),
     fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
   })
@@ -38,14 +43,21 @@ const metadataV1 = z
       v.markup.calibration === undefined && v.markup.groupPath === undefined,
     "Version 1 annotations cannot contain calibration snapshots or groups.",
   );
-const metadataV3 = z.object({
+const metadataV4 = z.object({
   format: z.literal("openplan-annotation"),
-  version: z.literal(3),
+  version: z.literal(4),
   markup: markupSchema.refine(
     (m) => m.calibration !== undefined,
     "Annotation calibration snapshot is required.",
   ),
   fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+});
+const metadataV3 = metadataV4.extend({
+  version: z.literal(3),
+  markup: legacyMarkupSchema.refine(
+    (m) => m.calibration !== undefined,
+    "Annotation calibration snapshot is required.",
+  ),
 });
 const metadataV2 = metadataV3
   .extend({ version: z.literal(2) })
@@ -53,7 +65,12 @@ const metadataV2 = metadataV3
     (v) => v.markup.groupPath === undefined,
     "Version 2 annotations cannot contain groups.",
   );
-const metadataSchema = z.union([metadataV1, metadataV2, metadataV3]);
+const metadataSchema = z.union([
+  metadataV1,
+  metadataV2,
+  metadataV3,
+  metadataV4,
+]);
 // Bind private editable data to the actual PDF fields and appearance. Reference numbers
 // are dereferenced, so ordinary object renumbering does not invalidate a document.
 export async function annotationFingerprint(
@@ -75,7 +92,7 @@ export async function setAnnotationMetadata(
     PDFHexString.fromText(
       JSON.stringify({
         format: "openplan-annotation",
-        version: 3,
+        version: 4,
         markup: {
           ...markup,
           calibration: markup.calibration ?? {

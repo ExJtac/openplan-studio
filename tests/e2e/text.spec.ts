@@ -221,7 +221,9 @@ test("blank and copy-restricted PDFs report text availability without preventing
   ).toBeDisabled();
   await open(page, restrictedTextPDF);
   await expect(
-    page.getByText("This PDF restricts text copying.", { exact: true }),
+    page.getByText("This PDF restricts text copying and annotations.", {
+      exact: true,
+    }),
   ).toBeVisible();
   await expect(page.getByTestId("drawing-surface")).toBeVisible();
   await expect(page.getByTestId("pdf-text-layer").locator("span")).toHaveCount(
