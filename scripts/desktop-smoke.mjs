@@ -480,10 +480,79 @@ try {
   await page.getByLabel("Open PDF or project").setInputFiles(output);
   await page.getByText("Document opened locally", { exact: true }).waitFor();
   assert.match(await page.locator("tbody tr").innerText(), /40 m/);
-  assert.deepEqual(errors, []);
-  console.log(
-    "Desktop smoke passed: sandboxed PDF viewing, native project save/reopen, cancellation, editable PDF export/reopen, native sheet extraction, PDF insertion, original-file recovery, bookmark navigation and non-destructive crop save/export/reopen, fixed scale-region measurements, scale presets, batch assignment, region boundary redraw, native viewport import/export/reopen and foreign measurement conversion/project reopening.",
+  await app.evaluate(async ({ clipboard, ClipboardItem }) => {
+    globalThis.__openplanSavedClipboard = await Promise.all(
+      (await clipboard.read()).map(
+        async (item) =>
+          new ClipboardItem(
+            Object.fromEntries(
+              await Promise.all(
+                item.types.map(async (type) => [
+                  type,
+                  await item.getType(type),
+                ]),
+              ),
+            ),
+          ),
+      ),
+    );
+  });
+  await page
+    .getByRole("button", { name: "Select sheet markups", exact: true })
+    .click();
+  await page.getByRole("button", { name: "Copy", exact: true }).click();
+  await page.getByText(/1 markup\(s\) copied/).waitFor();
+  const clipboardText = await app.evaluate(async ({ clipboard }) => {
+    const text = await clipboard.readText();
+    globalThis.__openplanOwnedClipboard = text;
+    return text;
+  });
+  assert.equal(JSON.parse(clipboardText).format, "openplan-markups");
+  await page.getByRole("button", { name: "Paste", exact: true }).click();
+  await page.getByText(/1 markup\(s\) pasted/).waitFor();
+  assert.equal(await page.locator("tbody tr").count(), 2);
+  assert.match(await page.locator("tbody tr").last().innerText(), /40 m/);
+  await page
+    .getByRole("button", { name: "Select sheet markups", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Clear selection", exact: true })
+    .click();
+  await page.keyboard.press("ControlOrMeta+a");
+  await page.getByLabel("Selection status").selectOption("Accepted");
+  assert.equal(
+    await page.locator("tbody tr").filter({ hasText: "Accepted" }).count(),
+    2,
   );
+  await page
+    .getByRole("button", { name: "Delete selection", exact: true })
+    .click();
+  assert.equal(await page.locator("tbody tr").count(), 0);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await page.locator(".busy-shield").waitFor({ state: "hidden" });
+  assert.equal(await page.locator("tbody tr").count(), 2);
+  assert.deepEqual(errors, []);
 } finally {
-  await app.close();
+  try {
+    await app.evaluate(async ({ clipboard }) => {
+      if (
+        globalThis.__openplanSavedClipboard &&
+        globalThis.__openplanOwnedClipboard === (await clipboard.readText())
+      )
+        await clipboard.write(globalThis.__openplanSavedClipboard);
+    });
+  } finally {
+    try {
+      // The verifier owns these generated test documents; discard any remaining
+      // unsaved test edits when closing instead of blocking on a native dialog.
+      await app.evaluate(({ dialog }) => {
+        dialog.showMessageBoxSync = () => 1;
+      });
+    } finally {
+      await app.close();
+    }
+  }
 }
+console.log(
+  "Desktop smoke passed: sandboxed PDF viewing, native project save/reopen, cancellation, editable PDF export/reopen, native sheet extraction, PDF insertion, original-file recovery, bookmark navigation and non-destructive crop save/export/reopen, fixed scale-region measurements, scale presets, batch assignment, region boundary redraw, native viewport import/export/reopen, foreign measurement conversion/project reopening, system markup clipboard and multi-selection batch edit/delete/undo.",
+);

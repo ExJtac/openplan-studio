@@ -970,3 +970,54 @@ export function appearanceStyle(m: Markup) {
       m.fillOpacity ?? (m.kind === "highlight" ? 0.25 : filled ? 0.1 : 1),
   };
 }
+
+// Axis-aligned PDF viewport transforms can rotate/reflect coordinates and change
+// user-space units. Rebase fixed calibration once along with the geometry.
+export function transformMarkupCoordinates(
+  markup: Markup,
+  matrix: number[],
+): Markup {
+  const [a, b, c, d, e, f] = matrix;
+  if (
+    matrix.length !== 6 ||
+    !matrix.every(Number.isFinite) ||
+    !(
+      (a !== 0 && d !== 0 && b === 0 && c === 0) ||
+      (b !== 0 && c !== 0 && a === 0 && d === 0)
+    )
+  )
+    throw new Error(
+      "Markup transfer requires an orthogonal PDF page transform.",
+    );
+  const original = markup.calibration;
+  let calibration = original;
+  if (original?.kind === "unresolved")
+    calibration = { ...original, regionIds: [] };
+  else if (original) {
+    const scale = original.scale;
+    calibration = {
+      kind: "imported",
+      scale: scale
+        ? scaleSchema.parse({
+            ...scale,
+            metersPerPoint:
+              a !== 0
+                ? scale.metersPerPoint / Math.abs(a)
+                : (scale.metersPerPointY ?? scale.metersPerPoint) / Math.abs(c),
+            metersPerPointY:
+              b !== 0
+                ? scale.metersPerPoint / Math.abs(b)
+                : (scale.metersPerPointY ?? scale.metersPerPoint) / Math.abs(d),
+          })
+        : null,
+    };
+  }
+  return markupSchema.parse({
+    ...markup,
+    calibration,
+    points: markup.points.map((p) => ({
+      x: a * p.x + c * p.y + e,
+      y: b * p.x + d * p.y + f,
+    })),
+  });
+}

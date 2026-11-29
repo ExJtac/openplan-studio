@@ -1,3 +1,13 @@
+import {
+  copyMarkups,
+  duplicateMarkups,
+  pasteMarkups,
+  applyMarkupEdits,
+  sheetMarkups,
+  alignMarkups,
+  type Alignment,
+} from "./markup-editing";
+import MultiMarkupProperties from "./MultiMarkupProperties";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import {
@@ -155,7 +165,7 @@ export default function App() {
   const [page, setPage] = useState(0),
     [zoom, setZoom] = useState(0.9),
     [tool, setTool] = useState<Tool>("select"),
-    [selected, setSelected] = useState<string | null>(null);
+    [selected, setSelected] = useState<string[]>([]);
   const [draft, setDraft] = useState<Markup | null>(null),
     draftRef = useRef<Markup | null>(null);
   const [color, setColor] = useState(colors[0]),
@@ -216,7 +226,7 @@ export default function App() {
       setProject(next);
       if (next.pageOrder && !next.pageOrder.includes(page)) {
         setPage(next.pageOrder[0]);
-        setSelected(null);
+        setSelected([]);
         draftRef.current = null;
         setDraft(null);
       }
@@ -284,7 +294,7 @@ export default function App() {
     future.current = [];
     setPage(orderedPages(next, opened.numPages)[0]);
     setOrganizerOpen(false);
-    setSelected(null);
+    setSelected([]);
     setWorkingDraft(null);
     setSearchResults([]);
     setTool("select");
@@ -319,7 +329,7 @@ export default function App() {
     if (!orderedPages(next, pageCount).includes(page))
       setPage(orderedPages(next, pageCount)[0]);
     if (nextState.pdf !== bytes) setSearchResults([]);
-    setSelected(null);
+    setSelected([]);
     setWorkingDraft(null);
     setAnnotationCoverage((current) =>
       current
@@ -496,7 +506,7 @@ export default function App() {
       );
       const result = await combinePDFs(base, inputs, page);
       setWorkingDraft(null);
-      setSelected(null);
+      setSelected([]);
       setPendingInsert({ base, result });
     });
   const confirmInsert = () =>
@@ -567,15 +577,75 @@ export default function App() {
         }),
       );
   };
+  const selectedMarkups = sheetMarkups(project, page).filter((m) =>
+    selected.includes(m.id),
+  );
+  const selectedMarkup =
+    selectedMarkups.length === 1 ? selectedMarkups[0] : undefined;
+  useEffect(() => {
+    const available = new Set(sheetMarkups(project, page).map((m) => m.id));
+    setSelected((current) =>
+      current.every((id) => available.has(id))
+        ? current
+        : current.filter((id) => available.has(id)),
+    );
+  }, [project, page]);
   const remove = () => {
-    if (selected) {
-      change({
-        ...project,
-        markups: project.markups.filter((m) => m.id !== selected),
-      });
-      setSelected(null);
-    }
+    if (!selectedMarkups.length) return;
+    const ids = new Set(selectedMarkups.map((m) => m.id));
+    change({
+      ...project,
+      markups: project.markups.filter((m) => !ids.has(m.id)),
+    });
+    setSelected([]);
   };
+  const frameForPage = async () => {
+    if (!doc) throw new Error("Open a drawing first.");
+    const sheet = await doc.getPage(page + 1);
+    return sheet.getViewport({
+      scale: 1,
+      rotation: (sheet.rotate + (project.rotations[page] ?? 0)) % 360,
+    });
+  };
+  const copySelection = (cut = false) =>
+    void run(cut ? "Cutting markups…" : "Copying markups…", async () => {
+      if (!selectedMarkups.length) return;
+      const text = copyMarkups(project, selectedMarkups, await frameForPage());
+      if (window.desktop) await window.desktop.writeMarkupClipboard(text);
+      else await navigator.clipboard.writeText(text);
+      if (cut) remove();
+      setNotice(
+        `${selectedMarkups.length} markup(s) ${cut ? "cut" : "copied"} to the clipboard. Calibration retained.`,
+      );
+    });
+  const pasteSelection = (text?: string) =>
+    void run("Pasting markups…", async () => {
+      if (!doc) return;
+      const content =
+        text ??
+        (window.desktop
+          ? await window.desktop.readMarkupClipboard()
+          : await navigator.clipboard.readText());
+      const copies = pasteMarkups(content, await frameForPage(), page);
+      change({ ...project, markups: [...project.markups, ...copies] });
+      setTool("select");
+      setWorkingDraft(null);
+      setSelected(copies.map((m) => m.id));
+      setNotice(
+        `${copies.length} markup(s) pasted at original paper size with fixed calibration.`,
+      );
+    });
+  const selectAll = () => {
+    setTool("select");
+    setWorkingDraft(null);
+    setSelected(sheetMarkups(project, page).map((m) => m.id));
+  };
+  const alignSelection = (alignment: Alignment) =>
+    void run("Aligning markups…", async () => {
+      change(
+        alignMarkups(project, selectedMarkups, await frameForPage(), alignment),
+      );
+    });
   const saveFile = async (
     data: Uint8Array | string,
     name: string,
@@ -673,7 +743,7 @@ export default function App() {
       : m;
   const commit = (m: Markup) => {
     change({ ...project, markups: [...project.markups, withCalibration(m)] });
-    setSelected(m.id);
+    setSelected([m.id]);
     setWorkingDraft(null);
   };
   const start = (p: Point) => {
@@ -769,7 +839,7 @@ export default function App() {
     setWorkingDraft(null);
     setTool(t);
     setRegionToRedraw(null);
-    setSelected(null);
+    setSelected([]);
   };
   const switchPage = (p: number) => {
     setPage(p);
@@ -777,7 +847,7 @@ export default function App() {
     setRegionToRedraw(null);
     setCalibrationTarget(null);
     setWorkingDraft(null);
-    setSelected(null);
+    setSelected([]);
   };
   useEffect(() => {
     const before = (e: BeforeUnloadEvent) => {
@@ -794,7 +864,7 @@ export default function App() {
       const input = (e.target as HTMLElement).closest(
         "input,textarea,select,[contenteditable]",
       );
-      if (pendingInsert || cropSession || scaleSession) {
+      if (document.querySelector('[role="dialog"]')) {
         if (
           (e.metaKey || e.ctrlKey) &&
           ["s", "z"].includes(e.key.toLowerCase())
@@ -813,11 +883,23 @@ export default function App() {
         return;
       }
       if (input || busy) return;
+      if (e.ctrlKey || e.metaKey) {
+        const key = e.key.toLowerCase();
+        if (["a", "c", "x", "v", "d"].includes(key) && doc) {
+          e.preventDefault();
+          if (key === "a") selectAll();
+          if (key === "c") copySelection();
+          if (key === "x") copySelection(true);
+          if (key === "v") pasteSelection();
+          if (key === "d") duplicate();
+          return;
+        }
+      }
       if (e.key === "Escape") {
         setOrganizerOpen(false);
         setSourcesOpen(false);
         setWorkingDraft(null);
-        setSelected(null);
+        setSelected([]);
         setTool("select");
         setRegionToRedraw(null);
       }
@@ -832,36 +914,64 @@ export default function App() {
         else undo();
       }
     };
-    window.addEventListener("keydown", handler);
-    return () => window.removeEventListener("keydown", handler);
-  });
-  const selectedMarkup = project.markups.find((m) => m.id === selected);
-  const duplicate = () => {
-    if (!selectedMarkup) return;
-    const copy = {
-      ...selectedMarkup,
-      id: crypto.randomUUID(),
-      created: new Date().toISOString(),
-      points: selectedMarkup.points.map((p) => ({ x: p.x + 12, y: p.y - 12 })),
+    const clipboardHandler = (e: ClipboardEvent) => {
+      if (
+        !doc ||
+        busy ||
+        document.querySelector('[role="dialog"]') ||
+        (e.target as HTMLElement).closest(
+          "input,textarea,select,[contenteditable]",
+        )
+      )
+        return;
+      e.preventDefault();
+      if (e.type === "paste")
+        pasteSelection(e.clipboardData?.getData("text/plain") || undefined);
+      else copySelection(e.type === "cut");
     };
-    change({ ...project, markups: [...project.markups, copy] });
-    setSelected(copy.id);
+    window.addEventListener("keydown", handler);
+    for (const event of ["copy", "cut", "paste"])
+      window.addEventListener(event, clipboardHandler as EventListener);
+    return () => {
+      window.removeEventListener("keydown", handler);
+      for (const event of ["copy", "cut", "paste"])
+        window.removeEventListener(event, clipboardHandler as EventListener);
+    };
+  });
+  const duplicate = () =>
+    void run("Duplicating markups…", async () => {
+      if (!selectedMarkups.length) return;
+      const copies = duplicateMarkups(
+        project,
+        selectedMarkups,
+        await frameForPage(),
+      );
+      change({ ...project, markups: [...project.markups, ...copies] });
+      setSelected(copies.map((m) => m.id));
+    });
+  const editSelection = (update: Partial<Markup>) => {
+    try {
+      change(
+        applyMarkupEdits(
+          project,
+          new Map(selectedMarkups.map((m) => [m.id, update])),
+        ),
+      );
+    } catch (error) {
+      reportError(error);
+    }
   };
   const editMarkup = (id: string, update: Partial<Markup>) => {
-    const original = project.markups.find((m) => m.id === id);
-    if (!original) return;
-    const parsed = markupSchema.safeParse({ ...original, ...update });
-    if (!parsed.success) {
-      setError(parsed.error.issues[0].message);
-      return;
+    if (!project.markups.some((m) => m.id === id)) return;
+    try {
+      change(applyMarkupEdits(project, new Map([[id, update]])));
+    } catch (error) {
+      reportError(error);
     }
-    change({
-      ...project,
-      markups: project.markups.map((m) => (m.id === id ? parsed.data : m)),
-    });
   };
+
   const edit = (update: Partial<Markup>) => {
-    if (selected) editMarkup(selected, update);
+    if (selectedMarkup) editMarkup(selectedMarkup.id, update);
   };
   const layers = [
     ...new Set(["General", layer, ...project.markups.map((m) => m.layer)]),
@@ -1057,7 +1167,7 @@ export default function App() {
                   className="organize-button"
                   disabled={!!busy}
                   onClick={() => {
-                    setSelected(null);
+                    setSelected([]);
                     setWorkingDraft(null);
                     setOrganizerOpen(true);
                   }}
@@ -1080,7 +1190,7 @@ export default function App() {
                   disabled={!!busy}
                   onClick={() => {
                     setWorkingDraft(null);
-                    setSelected(null);
+                    setSelected([]);
                     setCropSession({ base: capture(), page });
                   }}
                 >
@@ -1257,6 +1367,75 @@ export default function App() {
               ))}
             </div>
           </div>
+          {doc && (
+            <div className="selection-toolbar" aria-label="Markup selection">
+              <span>{selectedMarkups.length} selected</span>
+              <button onClick={selectAll} disabled={!!busy}>
+                Select sheet markups
+              </button>
+              <button
+                onClick={() => setSelected([])}
+                disabled={!selectedMarkups.length || !!busy}
+              >
+                Clear selection
+              </button>
+              <button
+                onClick={() => copySelection()}
+                disabled={!selectedMarkups.length || !!busy}
+              >
+                Copy
+              </button>
+              <button
+                onClick={() => copySelection(true)}
+                disabled={!selectedMarkups.length || !!busy}
+              >
+                Cut
+              </button>
+              <button onClick={() => pasteSelection()} disabled={!!busy}>
+                Paste
+              </button>
+              {selectedMarkups.length > 1 && (
+                <>
+                  <button onClick={duplicate} disabled={!!busy}>
+                    Duplicate selection
+                  </button>
+                  <button onClick={remove} disabled={!!busy}>
+                    Delete selection
+                  </button>
+                  <select
+                    aria-label="Align selection"
+                    value=""
+                    disabled={!!busy}
+                    onChange={(e) =>
+                      alignSelection(e.target.value as Alignment)
+                    }
+                  >
+                    <option value="" disabled>
+                      Align / distribute
+                    </option>
+                    <option value="left">Align left</option>
+                    <option value="center">Align centers</option>
+                    <option value="right">Align right</option>
+                    <option value="top">Align top</option>
+                    <option value="middle">Align middles</option>
+                    <option value="bottom">Align bottom</option>
+                    <option
+                      value="horizontal"
+                      disabled={selectedMarkups.length < 3}
+                    >
+                      Distribute centers horizontally
+                    </option>
+                    <option
+                      value="vertical"
+                      disabled={selectedMarkups.length < 3}
+                    >
+                      Distribute centers vertically
+                    </option>
+                  </select>
+                </>
+              )}
+            </div>
+          )}
           <div className="viewport" ref={workspace}>
             {doc ? (
               <DocumentView
@@ -1275,7 +1454,20 @@ export default function App() {
                 showRegions={highlightRegions}
                 onError={reportError}
                 onCancel={() => setWorkingDraft(null)}
-                onEdit={(id, points) => editMarkup(id, { points })}
+                onEdit={(updates) => {
+                  try {
+                    change(
+                      applyMarkupEdits(
+                        project,
+                        new Map(
+                          updates.map(({ id, points }) => [id, { points }]),
+                        ),
+                      ),
+                    );
+                  } catch (error) {
+                    reportError(error);
+                  }
+                }}
               />
             ) : (
               <div className="welcome">
@@ -1380,163 +1572,174 @@ export default function App() {
         </main>
         <aside className="right-panel">
           <div className="panel-title">
-            {selectedMarkup ? "Markup properties" : "Tool properties"}
+            {selected.length > 1
+              ? `${selected.length} selected`
+              : selectedMarkup
+                ? "Markup properties"
+                : "Tool properties"}
             <span>
               {selectedMarkup
                 ? "Selected"
                 : (tools.find((t) => t[0] === tool)?.[1] ?? "Calibrate")}
             </span>
           </div>
-          <div className="properties">
-            <label>Color</label>
-            <div className="swatches">
-              {colors.map((c) => (
-                <button
-                  key={c}
-                  aria-label={`Color ${c}`}
-                  className={
-                    (selectedMarkup?.color ?? color) === c ? "chosen" : ""
-                  }
-                  style={{ background: c }}
-                  onClick={() => {
-                    setColor(c);
-                    edit({ color: c });
-                  }}
-                />
-              ))}
-            </div>
-            <div className="field-row">
-              <label>
-                Line weight
-                <select
-                  aria-label="Line weight"
-                  value={selectedMarkup?.width ?? width}
-                  onChange={(e) => {
-                    setWidth(Number(e.target.value));
-                    edit({ width: Number(e.target.value) });
-                  }}
-                >
-                  {selectedMarkup &&
-                    ![1, 2, 3, 4, 6].includes(selectedMarkup.width) && (
-                      <option value={selectedMarkup.width}>
-                        {selectedMarkup.width} pt
-                      </option>
-                    )}
-                  {[1, 2, 3, 4, 6].map((n) => (
-                    <option key={n} value={n}>
-                      {n} pt
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label>
-                Status
-                <select
-                  value={selectedMarkup?.status ?? "Open"}
-                  disabled={!selectedMarkup}
-                  onChange={(e) =>
-                    edit({ status: e.target.value as Markup["status"] })
-                  }
-                >
-                  {["Open", "Accepted", "Rejected", "Resolved"].map((s) => (
-                    <option key={s}>{s}</option>
-                  ))}
-                </select>
-              </label>
-            </div>
-            <label>
-              Subject
-              <input
-                value={selectedMarkup?.subject ?? subject}
-                onChange={(e) => {
-                  setSubject(e.target.value);
-                  edit({ subject: e.target.value });
-                }}
-              />
-            </label>
-            <label>
-              Label / comment
-              <textarea
-                value={selectedMarkup?.text ?? comment}
-                onChange={(e) => {
-                  setComment(e.target.value);
-                  edit({ text: e.target.value });
-                }}
-                rows={3}
-              />
-            </label>
-            <label>
-              Author
-              <input
-                value={selectedMarkup?.author ?? author}
-                onChange={(e) => {
-                  setAuthor(e.target.value);
-                  edit({ author: e.target.value });
-                }}
-              />
-            </label>
-            <label>
-              Layer
-              <input
-                value={selectedMarkup?.layer ?? layer}
-                onChange={(e) => {
-                  setLayer(e.target.value);
-                  edit({ layer: e.target.value });
-                }}
-              />
-            </label>
-            {(tool === "volume" || selectedMarkup?.kind === "volume") && (
-              <label>
-                Depth units
-                <select
-                  aria-label="Depth units"
-                  value={depthUnit}
-                  onChange={(e) => setDepthUnit(e.target.value as Unit)}
-                >
-                  <option value="ft">Feet</option>
-                  <option value="in">Inches</option>
-                  <option value="m">Meters</option>
-                  <option value="mm">Millimeters</option>
-                </select>
-              </label>
-            )}
-            {(tool === "volume" || selectedMarkup?.kind === "volume") && (
-              <label>
-                Depth ({depthUnit})
-                <input
-                  type="number"
-                  min="0"
-                  step="0.1"
-                  value={
-                    selectedMarkup
-                      ? selectedMarkup.depthMeters / units[depthUnit]
-                      : depth
-                  }
-                  onChange={(e) => {
-                    const d = Number(e.target.value);
-                    if (Number.isFinite(d) && d >= 0) {
-                      setDepth(d);
-                      edit({
-                        depthMeters: d * units[depthUnit],
-                      });
+          {selectedMarkups.length > 1 ? (
+            <MultiMarkupProperties
+              marks={selectedMarkups}
+              onEdit={editSelection}
+            />
+          ) : (
+            <div className="properties">
+              <label>Color</label>
+              <div className="swatches">
+                {colors.map((c) => (
+                  <button
+                    key={c}
+                    aria-label={`Color ${c}`}
+                    className={
+                      (selectedMarkup?.color ?? color) === c ? "chosen" : ""
                     }
+                    style={{ background: c }}
+                    onClick={() => {
+                      setColor(c);
+                      edit({ color: c });
+                    }}
+                  />
+                ))}
+              </div>
+              <div className="field-row">
+                <label>
+                  Line weight
+                  <select
+                    aria-label="Line weight"
+                    value={selectedMarkup?.width ?? width}
+                    onChange={(e) => {
+                      setWidth(Number(e.target.value));
+                      edit({ width: Number(e.target.value) });
+                    }}
+                  >
+                    {selectedMarkup &&
+                      ![1, 2, 3, 4, 6].includes(selectedMarkup.width) && (
+                        <option value={selectedMarkup.width}>
+                          {selectedMarkup.width} pt
+                        </option>
+                      )}
+                    {[1, 2, 3, 4, 6].map((n) => (
+                      <option key={n} value={n}>
+                        {n} pt
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                <label>
+                  Status
+                  <select
+                    value={selectedMarkup?.status ?? "Open"}
+                    disabled={!selectedMarkup}
+                    onChange={(e) =>
+                      edit({ status: e.target.value as Markup["status"] })
+                    }
+                  >
+                    {["Open", "Accepted", "Rejected", "Resolved"].map((s) => (
+                      <option key={s}>{s}</option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              <label>
+                Subject
+                <input
+                  value={selectedMarkup?.subject ?? subject}
+                  onChange={(e) => {
+                    setSubject(e.target.value);
+                    edit({ subject: e.target.value });
                   }}
                 />
               </label>
-            )}
-            {selectedMarkup && (
-              <button onClick={duplicate}>
-                <Copy size={14} />
-                Duplicate markup
-              </button>
-            )}
-            {selectedMarkup && (
-              <button className="danger-button" onClick={remove}>
-                <Trash2 size={14} />
-                Delete markup
-              </button>
-            )}
-          </div>
+              <label>
+                Label / comment
+                <textarea
+                  value={selectedMarkup?.text ?? comment}
+                  onChange={(e) => {
+                    setComment(e.target.value);
+                    edit({ text: e.target.value });
+                  }}
+                  rows={3}
+                />
+              </label>
+              <label>
+                Author
+                <input
+                  value={selectedMarkup?.author ?? author}
+                  onChange={(e) => {
+                    setAuthor(e.target.value);
+                    edit({ author: e.target.value });
+                  }}
+                />
+              </label>
+              <label>
+                Layer
+                <input
+                  value={selectedMarkup?.layer ?? layer}
+                  onChange={(e) => {
+                    setLayer(e.target.value);
+                    edit({ layer: e.target.value });
+                  }}
+                />
+              </label>
+              {(tool === "volume" || selectedMarkup?.kind === "volume") && (
+                <label>
+                  Depth units
+                  <select
+                    aria-label="Depth units"
+                    value={depthUnit}
+                    onChange={(e) => setDepthUnit(e.target.value as Unit)}
+                  >
+                    <option value="ft">Feet</option>
+                    <option value="in">Inches</option>
+                    <option value="m">Meters</option>
+                    <option value="mm">Millimeters</option>
+                  </select>
+                </label>
+              )}
+              {(tool === "volume" || selectedMarkup?.kind === "volume") && (
+                <label>
+                  Depth ({depthUnit})
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.1"
+                    value={
+                      selectedMarkup
+                        ? selectedMarkup.depthMeters / units[depthUnit]
+                        : depth
+                    }
+                    onChange={(e) => {
+                      const d = Number(e.target.value);
+                      if (Number.isFinite(d) && d >= 0) {
+                        setDepth(d);
+                        edit({
+                          depthMeters: d * units[depthUnit],
+                        });
+                      }
+                    }}
+                  />
+                </label>
+              )}
+              {selectedMarkup && (
+                <button onClick={duplicate}>
+                  <Copy size={14} />
+                  Duplicate markup
+                </button>
+              )}
+              {selectedMarkup && (
+                <button className="danger-button" onClick={remove}>
+                  <Trash2 size={14} />
+                  Delete markup
+                </button>
+              )}
+            </div>
+          )}
           <ScaleControls
             project={project}
             page={page}
@@ -1620,7 +1823,7 @@ export default function App() {
                 : tool === "text"
                   ? "Enter your text in Label / comment, then click the drawing."
                   : tool === "select"
-                    ? "Click a markup to edit its properties. Use Delete to remove it."
+                    ? "Shift-click or drag a box to select multiple markups. Drag a selection to move it; use Delete to remove it."
                     : "Click and drag on the drawing. Escape returns to Select."}
             </p>
             {draft && multiTools.has(tool) && (
@@ -1681,11 +1884,25 @@ export default function App() {
               {visibleRows.map((m) => (
                 <tr
                   key={m.id}
-                  className={m.id === selected ? "selected" : ""}
-                  onClick={() => {
-                    switchPage(m.page);
-                    setSelected(m.id);
+                  className={selected.includes(m.id) ? "selected" : ""}
+                  aria-selected={selected.includes(m.id)}
+                  onClick={(e) => {
+                    if (project.hiddenLayers.includes(m.layer)) {
+                      setNotice("Show the markup's layer before selecting it.");
+                      return;
+                    }
+                    if (m.page !== page) switchPage(m.page);
+                    setSelected(
+                      e.shiftKey || e.metaKey || e.ctrlKey
+                        ? m.page !== page
+                          ? [m.id]
+                          : selected.includes(m.id)
+                            ? selected.filter((id) => id !== m.id)
+                            : [...selected, m.id]
+                        : [m.id],
+                    );
                     setTool("select");
+                    setWorkingDraft(null);
                   }}
                 >
                   <td>

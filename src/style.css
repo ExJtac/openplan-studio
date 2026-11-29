@@ -458,6 +458,7 @@ label textarea {
   height: 100%;
 }
 .drawing-surface {
+  user-select: none;
   position: absolute;
   inset: 0;
   width: 100%;
@@ -1247,4 +1248,39 @@ td:first-child {
   overflow: hidden;
   text-overflow: ellipsis;
   width: 100%;
+}
+
+.selection-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  align-items: center;
+  padding: 6px 12px;
+  border-bottom: 1px solid #d7e0da;
+  background: #f8faf8;
+  font-size: 11px;
+}
+.selection-toolbar span {
+  margin-right: 6px;
+  color: #4b655b;
+}
+.selection-toolbar button,
+.selection-toolbar select {
+  padding: 4px 7px;
+  font-size: 11px;
+}
+.selection-toolbar {
+  flex-shrink: 0;
+}
+.selection-toolbar select {
+  width: auto;
+  min-width: 160px;
+}
+.properties input[type="color"] {
+  height: 36px;
+  padding: 3px;
+  cursor: pointer;
+}
+.register tbody {
+  user-select: none;
 }

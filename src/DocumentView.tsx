@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { PDFDocumentProxy, PageViewport, RenderTask } from "pdfjs-dist";
 import type { Markup, Point, Project, Tool } from "./model";
+import { pointBounds, sheetMarkups } from "./markup-editing";
 import { MarkupShape } from "./MarkupShape";
 export default function DocumentView({
   doc,
@@ -27,36 +28,63 @@ export default function DocumentView({
   project: Project;
   tool: Tool;
   draft: Markup | null;
-  selected: string | null;
+  selected: string[];
   onPoint: (p: Point) => void;
   onDrag: (p: Point) => void;
   onFinish: () => void;
-  onSelect: (id: string | null) => void;
+  onSelect: (ids: string[]) => void;
   showRegions: boolean;
   onError: (error: unknown) => void;
-  onEdit: (id: string, points: Point[]) => void;
+  onEdit: (updates: { id: string; points: Point[] }[]) => void;
   onCancel: () => void;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null),
     dragging = useRef(false);
   const surface = useRef<SVGSVGElement>(null);
-  const edit = useRef<{ markup: Markup; start: Point; vertex?: number } | null>(
-    null,
-  );
-  const previewRef = useRef<Markup | null>(null);
-  const [preview, setPreview] = useState<Markup | null>(null);
+  const edit = useRef<{
+    markups: Markup[];
+    start: Point;
+    vertex?: number;
+  } | null>(null);
+  const previewRef = useRef<Markup[]>([]);
+  const [preview, setPreview] = useState<Markup[]>([]);
+  const marquee = useRef<{
+    start: Point;
+    end: Point;
+    initial: string[];
+  } | null>(null);
+  const [selectionBox, setSelectionBox] = useState<{
+    start: Point;
+    end: Point;
+  } | null>(null);
   const resetEdit = () => {
     edit.current = null;
-    previewRef.current = null;
-    setPreview(null);
+    previewRef.current = [];
+    setPreview([]);
+    marquee.current = null;
+    setSelectionBox(null);
   };
   useEffect(() => {
     resetEdit();
     dragging.current = false;
-  }, [tool, page, rotation, doc]);
+  }, [tool, page, rotation, zoom, doc, project]);
   useEffect(() => {
-    if (edit.current && edit.current.markup.id !== selected) resetEdit();
+    if (
+      edit.current &&
+      edit.current.markups.some((m) => !selected.includes(m.id))
+    )
+      resetEdit();
   }, [selected]);
+  useEffect(() => {
+    const cancel = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        resetEdit();
+        dragging.current = false;
+      }
+    };
+    window.addEventListener("keydown", cancel);
+    return () => window.removeEventListener("keydown", cancel);
+  }, []);
   const [view, setView] = useState<PageViewport | null>(null);
   const [completed, setCompleted] = useState<{
     doc: PDFDocumentProxy;
@@ -130,20 +158,31 @@ export default function DocumentView({
     vertex?: number,
   ) => {
     if (e.button !== 0) return;
+    e.preventDefault();
     e.stopPropagation();
-    onSelect(m.id);
-    // Set after selection's effect has settled: the pointer origin remains canonical PDF space.
-    edit.current = { markup: m, start: point(e), vertex };
+    if (vertex === undefined && (e.shiftKey || e.ctrlKey || e.metaKey)) {
+      onSelect(
+        selected.includes(m.id)
+          ? selected.filter((id) => id !== m.id)
+          : [...selected, m.id],
+      );
+      return;
+    }
+    const ids =
+      vertex === undefined && selected.includes(m.id) ? selected : [m.id];
+    if (!selected.includes(m.id)) onSelect(ids);
+    edit.current = {
+      markups: sheetMarkups(project, page).filter((v) => ids.includes(v.id)),
+      start: point(e),
+      vertex,
+    };
     surface.current!.setPointerCapture(e.pointerId);
   };
   const selectedShape =
-    preview ??
-    project.markups.find(
-      (m) =>
-        m.id === selected &&
-        m.page === page &&
-        !project.hiddenLayers.includes(m.layer),
-    );
+    selected.length === 1
+      ? (preview.find((m) => m.id === selected[0]) ??
+        sheetMarkups(project, page).find((m) => m.id === selected[0]))
+      : undefined;
   const isClickTool = [
     "select",
     "text",
@@ -178,8 +217,14 @@ export default function DocumentView({
           viewBox={`0 0 ${view.width} ${view.height}`}
           onPointerDown={(e) => {
             if (e.button !== 0) return;
+            e.preventDefault();
             if (tool === "select") {
-              onSelect(null);
+              const p = point(e);
+              const initial =
+                e.shiftKey || e.ctrlKey || e.metaKey ? selected : [];
+              marquee.current = { start: p, end: p, initial };
+              onSelect(initial);
+              e.currentTarget.setPointerCapture(e.pointerId);
               return;
             }
             e.currentTarget.setPointerCapture(e.pointerId);
@@ -188,29 +233,62 @@ export default function DocumentView({
           }}
           onPointerMove={(e) => {
             if (edit.current) {
-              const { markup, start, vertex } = edit.current;
+              const { markups, start, vertex } = edit.current;
               const p = point(e);
-              const points = markup.points.map((v, i) =>
-                vertex === undefined
-                  ? { x: v.x + p.x - start.x, y: v.y + p.y - start.y }
-                  : i === vertex
-                    ? p
-                    : v,
-              );
-              previewRef.current = { ...markup, points };
+              previewRef.current = markups.map((markup) => ({
+                ...markup,
+                points: markup.points.map((v, i) =>
+                  vertex === undefined
+                    ? { x: v.x + p.x - start.x, y: v.y + p.y - start.y }
+                    : i === vertex
+                      ? p
+                      : v,
+                ),
+              }));
               setPreview(previewRef.current);
+            } else if (marquee.current) {
+              marquee.current.end = point(e);
+              setSelectionBox({ ...marquee.current });
             } else if (dragging.current) onDrag(point(e));
           }}
           onPointerUp={() => {
             if (edit.current) {
-              if (previewRef.current)
-                onEdit(previewRef.current.id, previewRef.current.points);
+              if (previewRef.current.length)
+                onEdit(
+                  previewRef.current.map((m) => ({
+                    id: m.id,
+                    points: m.points,
+                  })),
+                );
+              resetEdit();
+            }
+            if (marquee.current) {
+              const { start, end, initial } = marquee.current;
+              const b = pointBounds([start, end]);
+              const ids =
+                start.x === end.x && start.y === end.y
+                  ? []
+                  : sheetMarkups(project, page)
+                      .filter((m) =>
+                        m.points.every(
+                          (p) =>
+                            p.x >= b.left &&
+                            p.x <= b.right &&
+                            p.y >= b.top &&
+                            p.y <= b.bottom,
+                        ),
+                      )
+                      .map((m) => m.id);
+              onSelect([...new Set([...initial, ...ids])]);
               resetEdit();
             }
             if (dragging.current) {
               dragging.current = false;
               onFinish();
             }
+          }}
+          onLostPointerCapture={() => {
+            if (edit.current || marquee.current) resetEdit();
           }}
           onPointerCancel={() => {
             dragging.current = false;
@@ -259,10 +337,10 @@ export default function DocumentView({
             .map((m) => (
               <MarkupShape
                 key={m.id}
-                markup={preview?.id === m.id ? preview : m}
+                markup={preview.find((v) => v.id === m.id) ?? m}
                 projectPoint={projectPoint}
                 scale={project.scales[page]}
-                selected={selected === m.id}
+                selected={selected.includes(m.id)}
                 onSelect={
                   tool === "select" ? (e) => startEdit(e, m) : undefined
                 }
@@ -293,6 +371,26 @@ export default function DocumentView({
                 />
               );
             })}
+          {selectionBox &&
+            (() => {
+              const a = projectPoint(selectionBox.start),
+                b = projectPoint(selectionBox.end);
+              return (
+                <rect
+                  data-testid="selection-box"
+                  x={Math.min(a.x, b.x)}
+                  y={Math.min(a.y, b.y)}
+                  width={Math.abs(a.x - b.x)}
+                  height={Math.abs(a.y - b.y)}
+                  fill="#2563eb"
+                  fillOpacity=".08"
+                  stroke="#2563eb"
+                  strokeWidth={1 / zoom}
+                  strokeDasharray="4 3"
+                  pointerEvents="none"
+                />
+              );
+            })()}
           {draft && (
             <MarkupShape
               markup={draft}

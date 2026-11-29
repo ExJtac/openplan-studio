@@ -6,6 +6,7 @@ const {
   ipcMain,
   dialog,
   Menu,
+  clipboard,
 } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs/promises");
@@ -105,13 +106,33 @@ app
         ),
       }),
     );
-    ipcMain.handle("save-file", async (event, input) => {
+    const trustedRequest = (event) => {
       if (
         event.sender !== main?.webContents ||
         event.senderFrame !== main.webContents.mainFrame ||
         event.senderFrame.url !== "openplan://app/index.html"
       )
-        throw new Error("Untrusted save request");
+        throw new Error("Untrusted desktop request");
+    };
+    ipcMain.handle("write-markup-clipboard", (event, text) => {
+      trustedRequest(event);
+      if (typeof text !== "string")
+        throw new Error("Invalid markup clipboard data");
+      const data = JSON.parse(text);
+      if (
+        data?.format !== "openplan-markups" ||
+        data.version !== 1 ||
+        !Array.isArray(data.markups)
+      )
+        throw new Error("Unsupported markup clipboard format");
+      return clipboard.writeText(text);
+    });
+    ipcMain.handle("read-markup-clipboard", (event) => {
+      trustedRequest(event);
+      return clipboard.readText();
+    });
+    ipcMain.handle("save-file", async (event, input) => {
+      trustedRequest(event);
       if (
         !input ||
         typeof input.name !== "string" ||

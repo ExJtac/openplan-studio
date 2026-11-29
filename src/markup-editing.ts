@@ -1,0 +1,210 @@
+import { z } from "zod";
+import {
+  markupSchema,
+  freezeCalibration,
+  transformMarkupCoordinates,
+  type Markup,
+  type Project,
+  type Point,
+} from "./model";
+import type { PageViewport } from "pdfjs-dist";
+export type Frame = Pick<PageViewport, "transform" | "width" | "height">;
+export function pointBounds(points: Point[]) {
+  const xs = points.map((p) => p.x),
+    ys = points.map((p) => p.y);
+  return {
+    left: Math.min(...xs),
+    right: Math.max(...xs),
+    top: Math.min(...ys),
+    bottom: Math.max(...ys),
+  };
+}
+export function sheetMarkups(project: Project, page: number) {
+  return project.markups.filter(
+    (m) => m.page === page && !project.hiddenLayers.includes(m.layer),
+  );
+}
+export function applyMarkupEdits(
+  project: Project,
+  updates: Map<string, Partial<Markup>>,
+) {
+  return {
+    ...project,
+    markups: project.markups.map((m) => {
+      const update = updates.get(m.id);
+      return update
+        ? markupSchema.parse({
+            ...(update.points ? freezeCalibration(m, project) : m),
+            ...update,
+            id: m.id,
+            page: m.page,
+          })
+        : m;
+    }),
+  };
+}
+const clipboardSchema = z.object({
+  format: z.literal("openplan-markups"),
+  version: z.literal(1),
+  markups: z.array(markupSchema).min(1),
+});
+export function copyMarkups(project: Project, marks: Markup[], frame: Frame) {
+  return JSON.stringify(
+    clipboardSchema.parse({
+      format: "openplan-markups",
+      version: 1,
+      markups: marks.map((m) => ({
+        ...transformMarkupCoordinates(
+          freezeCalibration(m, project),
+          frame.transform,
+        ),
+        page: 0,
+      })),
+    }),
+  );
+}
+export function inverseFrame(frame: Frame) {
+  const [a, b, c, d, e, f] = frame.transform,
+    det = a * d - b * c;
+  if (!Number.isFinite(det) || det === 0)
+    throw new Error("The drawing transform is unavailable.");
+  return [
+    d / det,
+    -b / det,
+    -c / det,
+    a / det,
+    (c * f - d * e) / det,
+    (b * e - a * f) / det,
+  ];
+}
+export function pasteMarkups(text: string, frame: Frame, page: number) {
+  let data: unknown;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw new Error(
+      "The clipboard does not contain OpenPlan markups. Copy markups in OpenPlan first.",
+    );
+  }
+  const parsed = clipboardSchema.safeParse(data);
+  if (!parsed.success)
+    throw new Error(
+      "The clipboard contains unsupported or invalid OpenPlan markup data.",
+    );
+  const source = parsed.data.markups;
+  // Copied measurements must carry a fixed calibration; never inherit the destination page's scale.
+  if (
+    source.some(
+      (m) =>
+        ["length", "polyline", "area", "perimeter", "angle", "volume"].includes(
+          m.kind,
+        ) && !m.calibration,
+    )
+  )
+    throw new Error(
+      "Copied measurements are missing their calibration snapshots.",
+    );
+  const bounds = pointBounds(source.flatMap((m) => m.points));
+  const dx = frame.width / 2 - (bounds.left + bounds.right) / 2;
+  const dy = frame.height / 2 - (bounds.top + bounds.bottom) / 2;
+  const inverse = inverseFrame(frame);
+  const created = new Date().toISOString();
+  return source.map((m) =>
+    markupSchema.parse({
+      ...transformMarkupCoordinates(
+        {
+          ...m,
+          points: m.points.map((p) => ({ x: p.x + dx, y: p.y + dy })),
+        },
+        inverse,
+      ),
+      id: crypto.randomUUID(),
+      created,
+      page,
+    }),
+  );
+}
+export function duplicateMarkups(
+  project: Project,
+  marks: Markup[],
+  frame: Frame,
+) {
+  const [a, b, c, d] = inverseFrame(frame),
+    created = new Date().toISOString();
+  return marks.map((m) =>
+    markupSchema.parse({
+      ...freezeCalibration(m, project),
+      id: crypto.randomUUID(),
+      created,
+      points: m.points.map((p) => ({
+        x: p.x + (a + c) * 12,
+        y: p.y + (b + d) * 12,
+      })),
+    }),
+  );
+}
+export type Alignment =
+  | "left"
+  | "center"
+  | "right"
+  | "top"
+  | "middle"
+  | "bottom"
+  | "horizontal"
+  | "vertical";
+export function alignMarkups(
+  project: Project,
+  marks: Markup[],
+  frame: Frame,
+  alignment: Alignment,
+) {
+  if (marks.length < 2) return project;
+  const bounds = marks.map((m) =>
+    pointBounds(transformMarkupCoordinates(m, frame.transform).points),
+  );
+  const all = pointBounds(
+    bounds.flatMap((b) => [
+      { x: b.left, y: b.top },
+      { x: b.right, y: b.bottom },
+    ]),
+  );
+  const horizontal = ["left", "center", "right", "horizontal"].includes(
+    alignment,
+  );
+  const distributing = ["horizontal", "vertical"].includes(alignment);
+  if (distributing && marks.length < 3) return project;
+  const center = (b: typeof all) =>
+    horizontal ? (b.left + b.right) / 2 : (b.top + b.bottom) / 2;
+  const indices = marks
+    .map((_, i) => i)
+    .sort((a, b) => center(bounds[a]) - center(bounds[b]));
+  const from = center(bounds[indices[0]]),
+    to = center(bounds[indices.at(-1)!]);
+  const updates = new Map<string, Partial<Markup>>();
+  const [a, b, c, d] = inverseFrame(frame);
+  for (let i = 0; i < marks.length; i++) {
+    const v = bounds[i];
+    const delta = distributing
+      ? from +
+        ((to - from) * indices.indexOf(i)) / (marks.length - 1) -
+        center(v)
+      : alignment === "left"
+        ? all.left - v.left
+        : alignment === "right"
+          ? all.right - v.right
+          : alignment === "top"
+            ? all.top - v.top
+            : alignment === "bottom"
+              ? all.bottom - v.bottom
+              : center(all) - center(v);
+    const dx = horizontal ? delta : 0,
+      dy = horizontal ? 0 : delta;
+    updates.set(marks[i].id, {
+      points: marks[i].points.map((p) => ({
+        x: p.x + a * dx + c * dy,
+        y: p.y + b * dx + d * dy,
+      })),
+    });
+  }
+  return applyMarkupEdits(project, updates);
+}
