@@ -38,6 +38,10 @@ function coloredPixels(bytes: Buffer) {
 test("exports every markup kind as native annotations and reopens editable without duplication", async ({
   page,
 }, info) => {
+  // Three exports of every markup kind include raster appearance generation.
+  // CI completed the first two in 19s and 12s; the shared 45s budget left only
+  // 6s for the final export. Keep every assertion with a whole-workflow budget.
+  test.setTimeout(90_000);
   await page.setViewportSize({ width: 1440, height: 1400 });
   const pdf = await PDFDocument.create();
   const sheet = pdf.addPage([900, 1100]);
