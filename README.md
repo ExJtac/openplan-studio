@@ -36,7 +36,7 @@ For browser-based development, run `npm run dev` and open the local URL printed 
 - Reopening unchanged OpenPlan annotation exports as editable markups, and explicit conversion of supported native PDF lines, shapes, paths, and single-stroke ink. Unsupported objects remain in the source PDF (added in v0.2.0-alpha.1).
 - Sheet reordering, exclusion/restoration, selected-sheet extraction, and insertion of multiple PDFs after the current sheet (added in v0.3.0-alpha.2). Blank document creation and sheet insertion support preset/custom paper sizes, unit conversion, orientation and undo/redo (added in v0.12.0-alpha.1). Sheet duplication retains original provenance and gives copies independent markup/group identities and scales (added in v0.13.0-alpha.1). Selected-sheet replacement with pairing, visual review, editable markup transfer and recoverable revision history is added in v0.14.0-alpha.1.
 - Archived original PDFs with verified digests, original-file downloads, and undo/redo across PDF insertion (added in v0.3.0-alpha.2).
-- Non-destructive sheet cropping with drag selection, paper-margin controls, source-crop restoration and undo/redo (added in v0.4.0-alpha.1).
+- Non-destructive sheet cropping with drag selection, paper-margin controls, source-crop restoration and undo/redo (added in v0.4.0-alpha.1). Selected-sheet batch cropping with shared physical margins and per-sheet review is added in v0.15.0-alpha.1.
 - Isolated, sandboxed desktop renderer; narrow native Save As bridge; unsaved-change prompts.
 
 ### First review
@@ -119,6 +119,14 @@ Large pages use a bounded canvas resolution (16 million pixels); project archive
 Use **Blank sheets** to create a new document from an empty workspace or add sheets after the current sheet. Choose Letter, Legal, Tabloid, ARCH A–E or ISO A0–A5, set custom dimensions in inches or millimetres, and swap orientation. **Current sheet** starts with the visible paper size, including rotation, cropping and PDF UserUnit. Changing units keeps the physical dimensions. New sheets start without a measurement calibration; set their drawing scale before taking dimensions.
 
 Create up to 1,000 sheets per batch, with each paper side between 1/24 and 200 inches (about 1.0583–5080 mm). New documents are marked unsaved. Insertion presents the existing PDF-combination review and supports cancel, undo/redo, project save/reopen and both PDF export modes. Existing source sheets, scales and markups stay associated with their original pages; original files remain recoverable. Paper sizes beyond these bounds and templates remain unfinished.
+
+## Batch cropping
+
+In **Organize sheets**, select sheets individually or use **Select all sheets**, **Select odd sheets**, or **Select even sheets**. Odd/even selection follows the current working order, including sheets assembled from multiple PDFs. Choose **Crop selected sheets** to review the batch.
+
+Set shared physical margins in inches or millimetres from each full sheet’s displayed edges. Rotation, crop offsets and PDF UserUnit are accounted for independently per sheet. Unit switches preserve exact physical values. **Equal margins** sets all sides to the largest current margin and links subsequent changes; **Use preview sheet’s current margins** copies the selected preview sheet’s existing margins to the batch. The review lists every resulting paper size and lets you preview each sheet with cropped-away content shaded. Invalid margins block the whole batch; no sheets are silently skipped.
+
+**Restore each source crop** removes selected crop overrides; **Show each full sheet** uses each sheet’s own media boundary. Apply creates one undoable change. Originals, page order, excluded/unselected sheets, markup identities, revision history, scales and quantities remain unchanged. Crops survive project save/reopen and both PDF export modes. Hidden layers stay hidden in previews, and outside-crop markups remain in quantities. Cropping is not redaction. Independent multi-project crop batches, saved batch definitions, additional page-box editing and paper resizing remain unfinished.
 
 ## Sheet duplication
 

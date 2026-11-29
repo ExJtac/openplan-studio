@@ -1,4 +1,5 @@
-import { PDFNumber, PDFName, type PDFPage } from "pdf-lib";
+import type { PDFPage } from "pdf-lib";
+import { paperFrame } from "./paper-geometry";
 import { pageCropGeometry } from "../page-crop";
 import { inverseFrame, type Frame } from "../markup-editing";
 import type { Project } from "../model";
@@ -11,28 +12,7 @@ export function revisionFrame(
   index: number,
 ): Frame {
   const box = project.crops[index] ?? pageCropGeometry(page).source;
-  const rawUnit =
-    page.node.lookupMaybe(PDFName.of("UserUnit"), PDFNumber)?.asNumber() ?? 1;
-  const unit = Number.isFinite(rawUnit) && rawUnit > 0 ? rawUnit : 1;
-  const rawRotation = page.getRotation().angle;
-  const native =
-    Number.isFinite(rawRotation) && rawRotation % 90 === 0 ? rawRotation : 0;
-  const rotation =
-    (((native + (project.rotations[index] ?? 0)) % 360) + 360) % 360;
-  const { x, y, width, height } = box;
-  const transform =
-    rotation === 0
-      ? [unit, 0, 0, -unit, -x * unit, (y + height) * unit]
-      : rotation === 90
-        ? [0, unit, unit, 0, -y * unit, -x * unit]
-        : rotation === 180
-          ? [-unit, 0, 0, unit, (x + width) * unit, -y * unit]
-          : [0, -unit, -unit, 0, (y + height) * unit, (x + width) * unit];
-  return {
-    transform,
-    width: unit * (rotation % 180 ? height : width),
-    height: unit * (rotation % 180 ? width : height),
-  };
+  return paperFrame(page, box, project.rotations[index]);
 }
 export function revisionTransform(
   from: Frame,

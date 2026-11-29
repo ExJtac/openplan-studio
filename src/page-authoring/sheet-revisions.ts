@@ -17,6 +17,7 @@ import {
 } from "../model";
 import { validateSourceFiles, type DocumentSnapshot } from "../project";
 import { revisionFrame, revisionTransform } from "./revision-geometry";
+import { transformBox } from "./paper-geometry";
 
 export type RevisionPreparation = {
   base: DocumentSnapshot;
@@ -185,28 +186,11 @@ export async function applySheetRevisions(
       for (const region of prepared.base.project.scaleRegions.filter(
         (r) => r.page === pair.previous,
       )) {
-        const { x, y, width, height } = region.bounds;
-        const corners = [
-          [x, y],
-          [x + width, y],
-          [x, y + height],
-          [x + width, y + height],
-        ].map(([x, y]) => ({
-          x: matrix[0] * x + matrix[2] * y + matrix[4],
-          y: matrix[1] * x + matrix[3] * y + matrix[5],
-        }));
-        const xs = corners.map((p) => p.x),
-          ys = corners.map((p) => p.y);
         project.scaleRegions.push({
           ...region,
           id: crypto.randomUUID(),
           page: pair.revised,
-          bounds: {
-            x: Math.min(...xs),
-            y: Math.min(...ys),
-            width: Math.max(...xs) - Math.min(...xs),
-            height: Math.max(...ys) - Math.min(...ys),
-          },
+          bounds: transformBox(region.bounds, matrix),
           scale: transformScale(region.scale, matrix),
         });
       }

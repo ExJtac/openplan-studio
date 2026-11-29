@@ -9,6 +9,7 @@ export default function SheetOrganizer({
   onExtract,
   onDuplicate,
   onReplace,
+  onCrop,
   onClose,
 }: {
   project: Project;
@@ -18,6 +19,7 @@ export default function SheetOrganizer({
   onExtract: (pages: number[]) => void;
   onDuplicate: (pages: number[]) => void;
   onReplace: (pages: number[]) => void;
+  onCrop: (pages: number[]) => void;
   onClose: () => void;
 }) {
   const order = orderedPages(project, pageCount);
@@ -54,6 +56,26 @@ export default function SheetOrganizer({
           original pages, markups and scales stay in the project and can be
           restored.
         </p>
+        <div className="sheet-selection-actions">
+          <button disabled={busy} onClick={() => setChosen(order)}>
+            Select all sheets
+          </button>
+          <button
+            disabled={busy}
+            onClick={() => setChosen(order.filter((_, i) => i % 2 === 0))}
+          >
+            Select odd sheets
+          </button>
+          <button
+            disabled={busy}
+            onClick={() => setChosen(order.filter((_, i) => i % 2 === 1))}
+          >
+            Select even sheets
+          </button>
+          <button disabled={busy} onClick={() => setChosen([])}>
+            Clear sheet selection
+          </button>
+        </div>
         <div className="sheet-order-list">
           {order.map((source, index) => (
             <div
@@ -140,6 +162,13 @@ export default function SheetOrganizer({
           redaction.
         </p>
         <div className="modal-actions">
+          <button
+            disabled={busy || selected.length === 0}
+            onClick={() => onCrop(selected)}
+          >
+            Crop {selected.length} selected{" "}
+            {selected.length === 1 ? "sheet" : "sheets"}
+          </button>
           <button
             disabled={busy || selected.length === 0}
             onClick={() => onReplace(selected)}

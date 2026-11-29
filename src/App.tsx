@@ -136,6 +136,13 @@ import { combinePDFs, type CombinedDocument } from "./pdf-combine";
 import SourceLibrary from "./SourceLibrary";
 import BookmarkPanel from "./BookmarkPanel";
 import CropSheet from "./CropSheet";
+import BatchCropDialog from "./page-authoring/BatchCropDialog";
+import {
+  prepareBatchCrop,
+  applyBatchCrop,
+  type BatchCropPreparation,
+  type BatchCropOptions,
+} from "./page-authoring/batch-crop";
 import ScaleEditor from "./ScaleEditor";
 import ScaleControls from "./ScaleControls";
 import InsertReview from "./InsertReview";
@@ -199,6 +206,8 @@ export default function App() {
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [organizerOpen, setOrganizerOpen] = useState(false);
   const [sourcesOpen, setSourcesOpen] = useState(false);
+  const [batchCropSession, setBatchCropSession] =
+    useState<BatchCropPreparation | null>(null);
   const [cropSession, setCropSession] = useState<{
     base: DocumentSnapshot;
     page: number;
@@ -378,6 +387,7 @@ export default function App() {
     setActiveSaved(null);
     setSourcesOpen(false);
     setCropSession(null);
+    setBatchCropSession(null);
     setScaleSession(null);
     setCalibrationTarget(null);
     setScaleScopeValue("auto");
@@ -569,13 +579,42 @@ export default function App() {
         `${result.converted} native annotations converted. Originals remain in the .ops source PDF.`,
       );
     });
+  const openBatchCrop = (pages: number[]) =>
+    void run("Preparing batch crop…", async () => {
+      const base = capture();
+      const prepared = await prepareBatchCrop(base, pages);
+      if (!isCurrentSnapshot(base))
+        throw new Error(
+          "The document changed while preparing the crop. Try again.",
+        );
+      setWorkingDraft(null);
+      setOrganizerOpen(false);
+      setBatchCropSession(prepared);
+    });
+  const confirmBatchCrop = (options: BatchCropOptions) =>
+    void run("Applying batch crop…", async () => {
+      if (!batchCropSession) return;
+      if (!isCurrentSnapshot(batchCropSession.base))
+        throw new Error(
+          "The document changed while the crop review was open. Close it and try again.",
+        );
+      const snapshot = applyBatchCrop(batchCropSession, options);
+      if (
+        JSON.stringify(snapshot.project.crops) !== JSON.stringify(project.crops)
+      )
+        await applySnapshot(snapshot, () => {
+          past.current.push(capture());
+          future.current = [];
+        });
+      setBatchCropSession(null);
+      setNotice(
+        `Crop applied to ${batchCropSession.sheets.length} sheets. Original content, markups, scales and quantities are retained.`,
+      );
+    });
   const applyCrop = (crop: CropBox | null) =>
     void run("Applying sheet crop…", async () => {
       if (!cropSession) return;
-      if (
-        cropSession.base.project !== project ||
-        cropSession.base.pdf !== bytes
-      )
+      if (!isCurrentSnapshot(cropSession.base))
         throw new Error(
           "The document changed while the crop editor was open. Close it and try again.",
         );
@@ -1344,6 +1383,7 @@ export default function App() {
           setRevisionSession(null);
           setBlankSession(null);
           setCropSession(null);
+          setBatchCropSession(null);
           setScaleSession(null);
         }
         return;
@@ -2668,7 +2708,16 @@ export default function App() {
           onExtract={exportDocument}
           onDuplicate={prepareDuplicate}
           onReplace={chooseRevisions}
+          onCrop={openBatchCrop}
           onClose={() => setOrganizerOpen(false)}
+        />
+      )}
+      {batchCropSession && (
+        <BatchCropDialog
+          prepared={batchCropSession}
+          busy={!!busy}
+          onClose={() => setBatchCropSession(null)}
+          onApply={confirmBatchCrop}
         />
       )}
       {cropSession && (

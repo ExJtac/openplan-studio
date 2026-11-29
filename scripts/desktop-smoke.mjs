@@ -999,6 +999,102 @@ try {
   await page.getByText("Document opened locally", { exact: true }).waitFor();
   assert.equal(await page.locator(".page-card").count(), 3);
   assert.equal(await page.locator("tbody tr").count(), 6);
+  await page
+    .getByRole("button", { name: "Organize sheets", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Select all sheets", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Crop 3 selected sheets", exact: true })
+    .click();
+  await page.getByLabel("Equal margins", { exact: true }).check();
+  await page.getByLabel("Batch left margin").fill("0.25");
+  await page
+    .getByRole("button", { name: "Apply to 3 sheets", exact: true })
+    .click();
+  await page
+    .getByRole("dialog", { name: "Crop selected sheets", exact: true })
+    .waitFor({ state: "hidden" });
+  const batchCropOutput = path.join(outputDirectory, "batch-cropped.ops");
+  await app.evaluate(({ dialog }, target) => {
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath: target });
+  }, batchCropOutput);
+  const readBatchCrop = async () => {
+    await page
+      .getByRole("button", { name: "Save project", exact: true })
+      .click();
+    await page.getByText("Editable project saved", { exact: true }).waitFor();
+    const zip = await JSZip.loadAsync(await fs.readFile(batchCropOutput));
+    return {
+      zip,
+      project: JSON.parse(await zip.file("project.json").async("string")),
+    };
+  };
+  const batchCropped = await readBatchCrop();
+  const revisionBytes = await revisionsZip
+    .file("document.pdf")
+    .async("uint8array");
+  assert.deepEqual(
+    await batchCropped.zip.file("document.pdf").async("uint8array"),
+    revisionBytes,
+  );
+  assert.deepEqual(
+    { ...batchCropped.project, crops: {} },
+    { ...revisionsProject, crops: {} },
+  );
+  const batchPDF = await PDFDocument.load(revisionBytes);
+  for (const index of revisionsProject.pageOrder) {
+    const p = batchPDF.getPage(index),
+      media = p.getMediaBox();
+    const unit =
+      p.node.lookupMaybe(PDFName.of("UserUnit"), PDFNumber)?.asNumber() ?? 1;
+    assert.deepEqual(batchCropped.project.crops[index], {
+      x: media.x + 18 / unit,
+      y: media.y + 18 / unit,
+      width: media.width - 36 / unit,
+      height: media.height - 36 / unit,
+    });
+  }
+  for (const source of revisionsProject.sourceDocuments)
+    assert.deepEqual(
+      await batchCropped.zip
+        .file(`sources/${source.id}.pdf`)
+        .async("uint8array"),
+      await revisionsZip.file(`sources/${source.id}.pdf`).async("uint8array"),
+    );
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  assert.deepEqual(
+    (await readBatchCrop()).project.crops,
+    revisionsProject.crops,
+  );
+  await page.getByRole("button", { name: "Redo", exact: true }).click();
+  assert.deepEqual(
+    (await readBatchCrop()).project.crops,
+    batchCropped.project.crops,
+  );
+  await page.getByLabel("Open PDF or project").setInputFiles(batchCropOutput);
+  await page.getByText("Document opened locally", { exact: true }).waitFor();
+  assert.equal(await page.locator("tbody tr").count(), 6);
+  await page
+    .getByRole("button", { name: "Organize sheets", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Select all sheets", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Crop 3 selected sheets", exact: true })
+    .click();
+  await page.getByLabel("Crop operation").selectOption("source");
+  await page
+    .getByRole("button", { name: "Apply to 3 sheets", exact: true })
+    .click();
+  await page
+    .getByRole("dialog", { name: "Crop selected sheets", exact: true })
+    .waitFor({ state: "hidden" });
+  const restoredCrops = { ...revisionsProject.crops };
+  for (const index of revisionsProject.pageOrder) delete restoredCrops[index];
+  assert.deepEqual((await readBatchCrop()).project.crops, restoredCrops);
   assert.deepEqual(errors, []);
 } finally {
   try {
@@ -1026,5 +1122,5 @@ try {
   }
 }
 console.log(
-  "Desktop smoke passed: sandboxed PDF viewing, native project save/reopen, cancellation, editable PDF export/reopen, native sheet extraction, PDF insertion, original-file recovery, bookmark navigation and non-destructive crop save/export/reopen, fixed scale-region measurements, scale presets, batch assignment, region boundary redraw, native viewport import/export/reopen, foreign measurement conversion/project reopening, system markup clipboard, multi-selection batch edit/delete/undo and persistent group save/reopen/copy/paste and tool-library save/reload/place/export/import, PDF text selection and toolbar/native menu clipboard copying, text annotation save/export/reopen and native input/project undo/redo and PDF search navigation/highlight cleanup and blank-sheet insertion/undo/redo/save/reopen and independent sheet duplication/original provenance/undo/redo/native save/reopen and sheet replacement/review/markup transfer/revision history/undo/redo/native save/reopen in an isolated profile.",
+  "Desktop smoke passed: sandboxed PDF viewing, native project save/reopen, cancellation, editable PDF export/reopen, native sheet extraction, PDF insertion, original-file recovery, bookmark navigation and non-destructive crop save/export/reopen, fixed scale-region measurements, scale presets, batch assignment, region boundary redraw, native viewport import/export/reopen, foreign measurement conversion/project reopening, system markup clipboard, multi-selection batch edit/delete/undo and persistent group save/reopen/copy/paste and tool-library save/reload/place/export/import, PDF text selection and toolbar/native menu clipboard copying, text annotation save/export/reopen and native input/project undo/redo and PDF search navigation/highlight cleanup and blank-sheet insertion/undo/redo/save/reopen and independent sheet duplication/original provenance/undo/redo/native save/reopen and sheet replacement/review/markup transfer/revision history/undo/redo/native save/reopen and batch crop/review/physical margins/undo/redo/native save/reopen/source-crop restoration in an isolated profile.",
 );
