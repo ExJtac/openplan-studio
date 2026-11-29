@@ -16,6 +16,8 @@ export type SheetRaster = {
   width: number;
   height: number;
   ink: Uint8ClampedArray;
+  /** Original rendered RGB appearance, before overlay recoloring. */
+  pixels: Uint8ClampedArray;
   dpi: number;
   sourceView: { viewBox: number[]; rotation: number; userUnit: number };
 };
@@ -125,6 +127,7 @@ export async function renderSheet(
       width: size.width,
       height: size.height,
       ink,
+      pixels,
       dpi: Math.min(size.width / paper.width, size.height / paper.height) * 72,
       sourceView: {
         viewBox: [...view.viewBox],

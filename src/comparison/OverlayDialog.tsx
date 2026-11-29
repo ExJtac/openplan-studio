@@ -21,7 +21,8 @@ import {
   type SheetRaster,
 } from "./render";
 import { OverlayCanvas, PointPicker } from "./OverlayCanvas";
-import { exportOverlay } from "./export";
+import { exportOverlay, type ExportLayer } from "./export";
+import DifferenceDialog from "./DifferenceDialog";
 import "./comparison.css";
 
 type Layer = OverlaySource & {
@@ -93,6 +94,10 @@ export default function OverlayDialog({
     count: 2 | 3;
   } | null>(null);
   const [anchorZoom, setAnchorZoom] = useState(1);
+  const [difference, setDifference] = useState<
+    [ExportLayer, ExportLayer] | null
+  >(null);
+  const differenceButton = useRef<HTMLButtonElement>(null);
   const renderKey = `${dpi}|${layers.map(sourceKey).join("|")}`;
   const current = rendered?.key === renderKey ? rendered.rasters : null;
   useEffect(() => {
@@ -134,6 +139,7 @@ export default function OverlayDialog({
   }, [onClose]);
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
+      if (difference) return;
       if (event.key === "Escape") {
         event.preventDefault();
         if (!busy.current) {
@@ -154,7 +160,7 @@ export default function OverlayDialog({
       window.removeEventListener("keydown", key);
       window.removeEventListener("beforeunload", before);
     };
-  }, [close, !!anchors]);
+  }, [close, !!anchors, !!difference]);
   const colorKey = layers.map((l) => l.color).join(",");
   const painted = useMemo(
     () =>
@@ -181,6 +187,22 @@ export default function OverlayDialog({
       return { items: null, error: e instanceof Error ? e.message : String(e) };
     }
   }, [painted, layers]);
+  const exportLayers = geometry.items?.map((item, i): ExportLayer => ({
+    raster: item.raster,
+    matrix: item.matrix,
+    opacity: item.opacity,
+    visible: item.visible,
+    name: layers[i].name,
+    color: layers[i].color,
+    source: {
+      name: layers[i].document.project.name,
+      page: layers[i].page + 1,
+      additionalRotation:
+        (layers[i].document.project.rotations[layers[i].page] ?? 0) +
+        layers[i].rotation,
+      markups: layers[i].markups,
+    },
+  }));
   const edit = (index: number, patch: Partial<Layer>) => {
     const referenceChanged =
       index === 0 && (patch.page !== undefined || patch.rotation !== undefined);
@@ -221,30 +243,13 @@ export default function OverlayDialog({
     }
   };
   const save = async () => {
-    if (!geometry.items || busy.current) return;
+    if (!exportLayers || busy.current) return;
     busy.current = true;
     setWorking(true);
     setError("");
     setNotice("");
     try {
-      const data = await exportOverlay(
-        geometry.items.map((item, i) => ({
-          raster: item.raster,
-          matrix: item.matrix,
-          opacity: item.opacity,
-          visible: item.visible,
-          name: layers[i].name,
-          color: layers[i].color,
-          source: {
-            name: layers[i].document.project.name,
-            page: layers[i].page + 1,
-            additionalRotation:
-              (layers[i].document.project.rotations[layers[i].page] ?? 0) +
-              layers[i].rotation,
-            markups: layers[i].markups,
-          },
-        })),
-      );
+      const data = await exportOverlay(exportLayers);
       const name = "Drawing overlay.pdf";
       const saved = window.desktop
         ? await window.desktop.saveFile({ data, name })
@@ -264,6 +269,16 @@ export default function OverlayDialog({
   const chosen = layers[selected] ?? layers[0],
     index = Math.min(selected, layers.length - 1);
   const panelDisabled = working || !!anchors || adding;
+  if (difference)
+    return (
+      <DifferenceDialog
+        layers={difference}
+        onClose={() => {
+          setDifference(null);
+          requestAnimationFrame(() => differenceButton.current?.focus());
+        }}
+      />
+    );
   return (
     <div
       className="overlay-dialog"
@@ -330,6 +345,20 @@ export default function OverlayDialog({
             ))}
           </select>
         </label>
+        <button
+          ref={differenceButton}
+          disabled={!exportLayers || panelDisabled || index === 0}
+          onClick={() => {
+            if (exportLayers && index > 0)
+              setDifference([
+                { ...exportLayers[0], visible: true, opacity: 1 },
+                { ...exportLayers[index], visible: true, opacity: 1 },
+              ]);
+          }}
+          title="Compare the selected drawing with the first reference drawing"
+        >
+          Compare differences
+        </button>
         <button
           disabled={
             !geometry.items ||

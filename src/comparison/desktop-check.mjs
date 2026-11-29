@@ -50,6 +50,84 @@ export async function verifyDesktopOverlay(app, page, directory) {
       width: 636,
       height: 400,
     });
+    await page
+      .getByRole("button", { name: "Compare differences", exact: true })
+      .click();
+    await page
+      .getByRole("button", { name: "Find differences", exact: true })
+      .click();
+    await expect(
+      page.getByRole("status", { name: "Difference summary" }),
+    ).toContainText("candidate", { timeout: 15_000 });
+    const summary = await page
+      .getByRole("status", { name: "Difference summary" })
+      .textContent();
+    const candidates = Number(summary.match(/(\d+) candidate/)[1]);
+    assert.ok(
+      candidates > 0,
+      "Aligned count markups must yield candidate differences.",
+    );
+    await page.getByLabel("Difference review status").selectOption("Accepted");
+    await page
+      .getByLabel("Difference review note")
+      .fill("Verified in installed desktop workflow");
+    await app.evaluate(({ dialog }) => {
+      dialog.showSaveDialog = async () => ({ canceled: true });
+    });
+    await page
+      .getByRole("button", { name: "Export difference PDF", exact: true })
+      .click();
+    await expect(
+      page.getByRole("status", { name: "Difference status" }),
+    ).toContainText("Save canceled");
+    const differencePath = path.join(
+      directory,
+      "native-drawing-differences.pdf",
+    );
+    await app.evaluate(({ dialog }, filePath) => {
+      dialog.showSaveDialog = async () => ({ canceled: false, filePath });
+    }, differencePath);
+    await page
+      .getByRole("button", { name: "Export difference PDF", exact: true })
+      .click();
+    await expect(
+      page.getByRole("status", { name: "Difference status" }),
+    ).toContainText("Difference PDF saved");
+    const compared = await PDFDocument.load(await fs.readFile(differencePath));
+    assert.deepEqual(compared.getPage(0).getSize(), {
+      width: 636,
+      height: 400,
+    });
+    const annotations = compared.getPage(0).node.Annots();
+    assert.equal(annotations.size(), candidates);
+    const first = annotations.lookup(0, PDFDict);
+    assert.equal(
+      first.lookup(PDFName.of("Subtype"), PDFName).toString(),
+      "/Square",
+    );
+    assert.equal(first.lookup(PDFName.of("State")).decodeText(), "Accepted");
+    assert.match(
+      first.lookup(PDFName.of("Contents")).decodeText(),
+      /Verified in installed desktop workflow/,
+    );
+    const csvPath = path.join(directory, "native-drawing-differences.csv");
+    await app.evaluate(({ dialog }, filePath) => {
+      dialog.showSaveDialog = async () => ({ canceled: false, filePath });
+    }, csvPath);
+    await page
+      .getByRole("button", { name: "Export differences CSV", exact: true })
+      .click();
+    await expect(
+      page.getByRole("status", { name: "Difference status" }),
+    ).toContainText("Difference CSV saved");
+    assert.match(
+      await fs.readFile(csvPath, "utf8"),
+      /Verified in installed desktop workflow/,
+    );
+    await page.keyboard.press("Escape");
+    await expect(
+      page.getByRole("dialog", { name: "Drawing overlays", exact: true }),
+    ).toBeVisible();
     await page.keyboard.press("Escape");
     await expect(page.getByTestId("review-surface-left")).toBeVisible();
     await expect(page.getByTestId("review-surface-right")).toBeVisible();

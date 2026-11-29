@@ -1,6 +1,8 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import { overlayBounds, rasterSize, type Matrix, type Point } from "./geometry";
 import type { SheetRaster } from "./render";
+import type { Markup } from "../model";
+import { MarkupShape } from "../MarkupShape";
 
 export type PaintedLayer = {
   raster: SheetRaster;
@@ -12,9 +14,21 @@ export type PaintedLayer = {
 export function OverlayCanvas({
   layers,
   zoom,
+  marks = [],
+  focus,
+  selectedMark,
 }: {
   layers: PaintedLayer[];
   zoom: number;
+  marks?: Markup[];
+  selectedMark?: string;
+  focus?: {
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    index: number;
+  };
 }) {
   const host = useRef<HTMLDivElement>(null),
     canvas = useRef<HTMLCanvasElement>(null);
@@ -46,6 +60,17 @@ export function OverlayCanvas({
     scale = fit * zoom;
   const width = bounds.width * scale,
     height = bounds.height * scale;
+  useLayoutEffect(() => {
+    if (!focus || !host.current) return;
+    host.current.scrollTo(
+      Math.max(24, (size.width - width) / 2) +
+        (focus.x + focus.width / 2 - bounds.x) * scale -
+        size.width / 2,
+      Math.max(24, (size.height - height) / 2) +
+        (focus.y + focus.height / 2 - bounds.y) * scale -
+        size.height / 2,
+    );
+  }, [focus, scale, size.width, size.height]);
   useLayoutEffect(() => {
     const target = canvas.current!,
       dimensions = rasterSize(
@@ -133,6 +158,28 @@ export function OverlayCanvas({
             top: Math.max(24, (size.height - height) / 2),
           }}
         />
+        {marks.length > 0 && (
+          <svg
+            className="difference-clouds"
+            aria-label="Difference clouds"
+            viewBox={`0 0 ${bounds.width} ${bounds.height}`}
+            style={{
+              width,
+              height,
+              left: Math.max(24, (size.width - width) / 2),
+              top: Math.max(24, (size.height - height) / 2),
+            }}
+          >
+            {marks.map((mark) => (
+              <MarkupShape
+                key={mark.id}
+                markup={mark}
+                selected={mark.id === selectedMark}
+                projectPoint={(p) => ({ x: p.x, y: bounds.height - p.y })}
+              />
+            ))}
+          </svg>
+        )}
       </div>
     </div>
   );

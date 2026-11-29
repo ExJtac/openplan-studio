@@ -268,3 +268,46 @@
   margin: 0;
   flex-shrink: 0;
 }
+.difference-clouds {
+  position: absolute;
+  pointer-events: none;
+  overflow: visible;
+}
+.overlay-dialog .overlay-toolbar button:hover:not(:disabled) {
+  background: #19593b;
+  color: white;
+}
+.overlay-dialog header > div {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.difference-toolbar {
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.difference-toolbar button {
+  margin-left: 0;
+}
+.difference-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 10px;
+}
+.difference-list button {
+  text-align: left;
+  font-size: 11px;
+}
+.difference-list button[aria-pressed="true"] {
+  background: #e5f1e8;
+  outline: 1px solid #4c9671;
+}
+.difference-jump {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 12px;
+}
+.difference-jump input {
+  width: 70px;
+}
