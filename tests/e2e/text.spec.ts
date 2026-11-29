@@ -56,10 +56,16 @@ test("PDF text pointer selection, copy and select-all stay separate from markup 
   await expect(
     page.getByRole("button", { name: "Copy selected text", exact: true }),
   ).toBeEnabled();
+  // Windows includes the following space when double-clicking a word. Preserve
+  // the actual native selection, including whitespace, rather than trimming it.
+  const selectedWord = await page.evaluate(() =>
+    window.getSelection()?.toString(),
+  );
+  expect(selectedWord).toMatch(/^Alpha ?$/);
   await page
     .getByRole("button", { name: "Copy selected text", exact: true })
     .click();
-  await expect.poll(() => copied(page)).toBe("Alpha");
+  await expect.poll(() => copied(page)).toBe(selectedWord);
   await page
     .getByRole("button", { name: "Select page text", exact: true })
     .click();
