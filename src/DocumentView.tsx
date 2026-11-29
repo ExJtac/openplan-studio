@@ -1,3 +1,4 @@
+import { selectableUnits, selectMarkup } from "./markup-groups";
 import { useEffect, useRef, useState } from "react";
 import type { PDFDocumentProxy, PageViewport, RenderTask } from "pdfjs-dist";
 import type { Markup, Point, Project, Tool } from "./model";
@@ -12,6 +13,7 @@ export default function DocumentView({
   tool,
   draft,
   selected,
+  groupMembers,
   onPoint,
   onDrag,
   onFinish,
@@ -29,6 +31,7 @@ export default function DocumentView({
   tool: Tool;
   draft: Markup | null;
   selected: string[];
+  groupMembers: boolean;
   onPoint: (p: Point) => void;
   onDrag: (p: Point) => void;
   onFinish: () => void;
@@ -67,7 +70,7 @@ export default function DocumentView({
   useEffect(() => {
     resetEdit();
     dragging.current = false;
-  }, [tool, page, rotation, zoom, doc, project]);
+  }, [tool, page, rotation, zoom, doc, project, groupMembers]);
   useEffect(() => {
     if (
       edit.current &&
@@ -160,16 +163,18 @@ export default function DocumentView({
     if (e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
-    if (vertex === undefined && (e.shiftKey || e.ctrlKey || e.metaKey)) {
-      onSelect(
-        selected.includes(m.id)
-          ? selected.filter((id) => id !== m.id)
-          : [...selected, m.id],
-      );
+    let ids: string[];
+    try {
+      ids = selectMarkup(project, m, selected, false, groupMembers);
+      if (vertex === undefined && (e.shiftKey || e.ctrlKey || e.metaKey)) {
+        onSelect(selectMarkup(project, m, selected, true, groupMembers));
+        return;
+      }
+    } catch (error) {
+      onError(error);
       return;
     }
-    const ids =
-      vertex === undefined && selected.includes(m.id) ? selected : [m.id];
+    if (vertex === undefined && selected.includes(m.id)) ids = selected;
     if (!selected.includes(m.id)) onSelect(ids);
     edit.current = {
       markups: sheetMarkups(project, page).filter((v) => ids.includes(v.id)),
@@ -268,17 +273,19 @@ export default function DocumentView({
               const ids =
                 start.x === end.x && start.y === end.y
                   ? []
-                  : sheetMarkups(project, page)
-                      .filter((m) =>
-                        m.points.every(
-                          (p) =>
-                            p.x >= b.left &&
-                            p.x <= b.right &&
-                            p.y >= b.top &&
-                            p.y <= b.bottom,
-                        ),
+                  : selectableUnits(project, page, groupMembers)
+                      .filter((unit) =>
+                        unit
+                          .flatMap((m) => m.points)
+                          .every(
+                            (p) =>
+                              p.x >= b.left &&
+                              p.x <= b.right &&
+                              p.y >= b.top &&
+                              p.y <= b.bottom,
+                          ),
                       )
-                      .map((m) => m.id);
+                      .flatMap((unit) => unit.map((m) => m.id));
               onSelect([...new Set([...initial, ...ids])]);
               resetEdit();
             }

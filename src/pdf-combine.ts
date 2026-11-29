@@ -1,3 +1,4 @@
+import { remapGroups } from "./markup-groups";
 import {
   PDFDocument,
   PDFObjectCopier,
@@ -430,7 +431,7 @@ export async function combinePDFs(
       imported.project.regionSelection,
     ))
       project.regionSelection[offset + Number(page)] = policy;
-    for (const m of imported.project.markups) {
+    for (const m of remapGroups(imported.project.markups)) {
       const markupId = ids.has(m.id) ? crypto.randomUUID() : m.id;
       ids.add(markupId);
       const calibration = m.calibration;

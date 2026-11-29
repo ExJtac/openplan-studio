@@ -1,3 +1,4 @@
+import { normalizeGroups } from "./markup-groups";
 import { measureDictionary } from "./pdf-measure";
 import {
   PDFName,
@@ -52,7 +53,7 @@ export async function appendAnnotations(
     ? await pdf.embedFont(StandardFonts.Helvetica)
     : null;
   if (font) await font.embed();
-  for (const m of marks) {
+  for (const m of normalizeGroups(marks)) {
     const scale = markupScale(m, pageScale);
     const bounds = appearanceBounds(m, view, scale);
     const image = await pdf.embedPng(

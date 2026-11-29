@@ -1,3 +1,4 @@
+import { groupIssues, normalizeGroups, remapGroups } from "./markup-groups";
 import { importViewports } from "./pdf-viewports";
 import { sourceFingerprint } from "./digest";
 import { fingerprintPDFObject } from "./pdf-fingerprint";
@@ -33,19 +34,26 @@ const metadataV1 = z
     fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
   })
   .refine(
-    (v) => v.markup.calibration === undefined,
-    "Version 1 annotations cannot contain calibration snapshots.",
+    (v) =>
+      v.markup.calibration === undefined && v.markup.groupPath === undefined,
+    "Version 1 annotations cannot contain calibration snapshots or groups.",
   );
-const metadataV2 = z.object({
+const metadataV3 = z.object({
   format: z.literal("openplan-annotation"),
-  version: z.literal(2),
+  version: z.literal(3),
   markup: markupSchema.refine(
     (m) => m.calibration !== undefined,
     "Annotation calibration snapshot is required.",
   ),
   fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
 });
-const metadataSchema = z.union([metadataV1, metadataV2]);
+const metadataV2 = metadataV3
+  .extend({ version: z.literal(2) })
+  .refine(
+    (v) => v.markup.groupPath === undefined,
+    "Version 2 annotations cannot contain groups.",
+  );
+const metadataSchema = z.union([metadataV1, metadataV2, metadataV3]);
 // Bind private editable data to the actual PDF fields and appearance. Reference numbers
 // are dereferenced, so ordinary object renumbering does not invalidate a document.
 export async function annotationFingerprint(
@@ -67,7 +75,7 @@ export async function setAnnotationMetadata(
     PDFHexString.fromText(
       JSON.stringify({
         format: "openplan-annotation",
-        version: 2,
+        version: 3,
         markup: {
           ...markup,
           calibration: markup.calibration ?? {
@@ -177,7 +185,12 @@ export async function inspectAnnotations(
     scales.set(c.page, values);
   }
   const ids = new Set<string>();
+  const pageMarkupIds = new Set<string>(),
+    ambiguousGroupPages = new Set<number>();
   for (const c of candidates) {
+    const key = JSON.stringify([c.page, c.markup.id]);
+    if (pageMarkupIds.has(key)) ambiguousGroupPages.add(c.page);
+    pageMarkupIds.add(key);
     const id = ids.has(c.markup.id) ? crypto.randomUUID() : c.markup.id;
     ids.add(id);
     project.markups.push({ ...c.markup, id, page: c.page });
@@ -189,6 +202,24 @@ export async function inspectAnnotations(
     if (c.scale && scales.get(c.page)!.size === 1)
       project.scales[c.page] = c.scale;
     coverage.editable++;
+  }
+  const groupIds = new Set<string>();
+  for (const page of new Set(project.markups.map((m) => m.page))) {
+    let marks = project.markups.filter((m) => m.page === page);
+    if (groupIssues(marks).length || ambiguousGroupPages.has(page)) {
+      coverage.reasons.push(
+        "Inconsistent or ambiguous group relationships were omitted; the individual markups remain editable.",
+      );
+      marks = marks.map(({ groupPath: _path, ...m }) => m);
+    } else {
+      marks = normalizeGroups(marks);
+      if (marks.some((m) => m.groupPath?.some((g) => groupIds.has(g.id))))
+        marks = remapGroups(marks);
+    }
+    for (const m of marks)
+      for (const g of m.groupPath ?? []) groupIds.add(g.id);
+    const byId = new Map(marks.map((m) => [m.id, m]));
+    project.markups = project.markups.map((m) => byId.get(m.id) ?? m);
   }
   if ([...scales.values()].some((values) => values.size > 1))
     coverage.reasons.push(

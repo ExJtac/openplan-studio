@@ -117,7 +117,11 @@ test("clipboard transfer preserves physical quantities and paper geometry throug
 test("clipboard rejects invalid or unsupported data without silently inheriting a page calibration", () => {
   for (const value of [
     "plain text",
-    JSON.stringify({ format: "openplan-markups", version: 2, markups: [base] }),
+    JSON.stringify({
+      format: "openplan-markups",
+      version: 99,
+      markups: [base],
+    }),
     JSON.stringify({ format: "openplan-markups", version: 1, markups: [base] }),
   ])
     expect(() => pasteMarkups(value, frames[0], 0)).toThrow(

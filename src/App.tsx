@@ -1,4 +1,13 @@
 import {
+  groupMarkups,
+  ungroupMarkups,
+  renameGroup,
+  normalizeGroups,
+  markupUnits,
+  selectableUnits,
+  selectMarkup,
+} from "./markup-groups";
+import {
   copyMarkups,
   duplicateMarkups,
   pasteMarkups,
@@ -166,6 +175,8 @@ export default function App() {
     [zoom, setZoom] = useState(0.9),
     [tool, setTool] = useState<Tool>("select"),
     [selected, setSelected] = useState<string[]>([]);
+  const [groupMembers, setGroupMembers] = useState(false),
+    [groupName, setGroupName] = useState("");
   const [draft, setDraft] = useState<Markup | null>(null),
     draftRef = useRef<Markup | null>(null);
   const [color, setColor] = useState(colors[0]),
@@ -583,19 +594,23 @@ export default function App() {
   const selectedMarkup =
     selectedMarkups.length === 1 ? selectedMarkups[0] : undefined;
   useEffect(() => {
-    const available = new Set(sheetMarkups(project, page).map((m) => m.id));
+    const available = new Set(
+      selectableUnits(project, page, groupMembers)
+        .flat()
+        .map((m) => m.id),
+    );
     setSelected((current) =>
       current.every((id) => available.has(id))
         ? current
         : current.filter((id) => available.has(id)),
     );
-  }, [project, page]);
+  }, [project, page, groupMembers]);
   const remove = () => {
     if (!selectedMarkups.length) return;
     const ids = new Set(selectedMarkups.map((m) => m.id));
     change({
       ...project,
-      markups: project.markups.filter((m) => !ids.has(m.id)),
+      markups: normalizeGroups(project.markups.filter((m) => !ids.has(m.id))),
     });
     setSelected([]);
   };
@@ -638,14 +653,44 @@ export default function App() {
   const selectAll = () => {
     setTool("select");
     setWorkingDraft(null);
-    setSelected(sheetMarkups(project, page).map((m) => m.id));
+    setSelected(
+      selectableUnits(project, page, groupMembers)
+        .flat()
+        .map((m) => m.id),
+    );
   };
   const alignSelection = (alignment: Alignment) =>
     void run("Aligning markups…", async () => {
       change(
-        alignMarkups(project, selectedMarkups, await frameForPage(), alignment),
+        alignMarkups(
+          project,
+          selectedMarkups,
+          await frameForPage(),
+          alignment,
+          groupMembers,
+        ),
       );
     });
+  const selectionUnits = markupUnits(selectedMarkups, groupMembers);
+  const selectedGroup =
+    markupUnits(selectedMarkups).length === 1
+      ? selectedMarkups[0]?.groupPath?.[0]
+      : undefined;
+  const editGroups = (operation: "group" | "ungroup" | "rename") => {
+    try {
+      const ids = selectedMarkups.map((m) => m.id);
+      change(
+        operation === "group"
+          ? groupMarkups(project, ids, groupName || "Group")
+          : operation === "ungroup"
+            ? ungroupMarkups(project, ids)
+            : renameGroup(project, ids, groupName),
+      );
+      setGroupName("");
+    } catch (error) {
+      reportError(error);
+    }
+  };
   const saveFile = async (
     data: Uint8Array | string,
     name: string,
@@ -1394,8 +1439,47 @@ export default function App() {
               <button onClick={() => pasteSelection()} disabled={!!busy}>
                 Paste
               </button>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={groupMembers}
+                  onChange={(e) => {
+                    setGroupMembers(e.target.checked);
+                    setSelected([]);
+                  }}
+                />
+                Select group members
+              </label>
               {selectedMarkups.length > 1 && (
                 <>
+                  <input
+                    aria-label="Group name"
+                    placeholder={selectedGroup?.name ?? "Group name"}
+                    value={groupName}
+                    onChange={(e) => setGroupName(e.target.value)}
+                  />
+                  <button
+                    onClick={() => editGroups("group")}
+                    disabled={!!busy || markupUnits(selectedMarkups).length < 2}
+                  >
+                    Group selection
+                  </button>
+                  <button
+                    onClick={() => editGroups("ungroup")}
+                    disabled={
+                      !!busy || !selectedMarkups.some((m) => m.groupPath)
+                    }
+                  >
+                    Ungroup selection
+                  </button>
+                  {selectedGroup && (
+                    <button
+                      onClick={() => editGroups("rename")}
+                      disabled={!!busy || !groupName.trim()}
+                    >
+                      Rename group
+                    </button>
+                  )}
                   <button onClick={duplicate} disabled={!!busy}>
                     Duplicate selection
                   </button>
@@ -1405,7 +1489,7 @@ export default function App() {
                   <select
                     aria-label="Align selection"
                     value=""
-                    disabled={!!busy}
+                    disabled={!!busy || selectionUnits.length < 2}
                     onChange={(e) =>
                       alignSelection(e.target.value as Alignment)
                     }
@@ -1421,13 +1505,13 @@ export default function App() {
                     <option value="bottom">Align bottom</option>
                     <option
                       value="horizontal"
-                      disabled={selectedMarkups.length < 3}
+                      disabled={selectionUnits.length < 3}
                     >
                       Distribute centers horizontally
                     </option>
                     <option
                       value="vertical"
-                      disabled={selectedMarkups.length < 3}
+                      disabled={selectionUnits.length < 3}
                     >
                       Distribute centers vertically
                     </option>
@@ -1447,6 +1531,7 @@ export default function App() {
                 tool={tool}
                 draft={draft}
                 selected={selected}
+                groupMembers={groupMembers}
                 onPoint={start}
                 onDrag={drag}
                 onFinish={finish}
@@ -1891,16 +1976,20 @@ export default function App() {
                       setNotice("Show the markup's layer before selecting it.");
                       return;
                     }
-                    if (m.page !== page) switchPage(m.page);
-                    setSelected(
-                      e.shiftKey || e.metaKey || e.ctrlKey
-                        ? m.page !== page
-                          ? [m.id]
-                          : selected.includes(m.id)
-                            ? selected.filter((id) => id !== m.id)
-                            : [...selected, m.id]
-                        : [m.id],
-                    );
+                    try {
+                      const ids = selectMarkup(
+                        project,
+                        m,
+                        m.page === page ? selected : [],
+                        !!(e.shiftKey || e.metaKey || e.ctrlKey),
+                        groupMembers,
+                      );
+                      if (m.page !== page) switchPage(m.page);
+                      setSelected(ids);
+                    } catch (error) {
+                      reportError(error);
+                      return;
+                    }
                     setTool("select");
                     setWorkingDraft(null);
                   }}
@@ -1911,6 +2000,11 @@ export default function App() {
                       style={{ background: m.color }}
                     />
                     {m.subject || m.kind}
+                    {m.groupPath && (
+                      <small className="group-label">
+                        {m.groupPath.map((g) => g.name).join(" / ")}
+                      </small>
+                    )}
                   </td>
                   <td>{pageNumber(project, m.page)}</td>
                   <td>

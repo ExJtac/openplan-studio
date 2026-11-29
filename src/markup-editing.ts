@@ -1,3 +1,9 @@
+import {
+  groupIssues,
+  markupUnits,
+  normalizeGroups,
+  remapGroups,
+} from "./markup-groups";
 import { z } from "zod";
 import {
   markupSchema,
@@ -43,17 +49,35 @@ export function applyMarkupEdits(
     }),
   };
 }
-const clipboardSchema = z.object({
-  format: z.literal("openplan-markups"),
-  version: z.literal(1),
-  markups: z.array(markupSchema).min(1),
-});
+const clipboardSchema = z
+  .object({
+    format: z.literal("openplan-markups"),
+    version: z.union([z.literal(1), z.literal(2)]),
+    markups: z.array(markupSchema).min(1),
+  })
+  .superRefine((data, ctx) => {
+    if (data.version === 1 && data.markups.some((m) => m.groupPath))
+      ctx.addIssue({
+        code: "custom",
+        message: "Version 1 cannot contain groups.",
+      });
+    if (
+      new Set(data.markups.map((m) => m.id)).size !== data.markups.length ||
+      new Set(data.markups.map((m) => m.page)).size !== 1
+    )
+      ctx.addIssue({
+        code: "custom",
+        message: "Clipboard markups must have unique identities on one page.",
+      });
+    for (const message of groupIssues(data.markups))
+      ctx.addIssue({ code: "custom", message });
+  });
 export function copyMarkups(project: Project, marks: Markup[], frame: Frame) {
   return JSON.stringify(
     clipboardSchema.parse({
       format: "openplan-markups",
-      version: 1,
-      markups: marks.map((m) => ({
+      version: 2,
+      markups: normalizeGroups(marks).map((m) => ({
         ...transformMarkupCoordinates(
           freezeCalibration(m, project),
           frame.transform,
@@ -91,7 +115,7 @@ export function pasteMarkups(text: string, frame: Frame, page: number) {
     throw new Error(
       "The clipboard contains unsupported or invalid OpenPlan markup data.",
     );
-  const source = parsed.data.markups;
+  const source = remapGroups(parsed.data.markups);
   // Copied measurements must carry a fixed calibration; never inherit the destination page's scale.
   if (
     source.some(
@@ -131,7 +155,7 @@ export function duplicateMarkups(
 ) {
   const [a, b, c, d] = inverseFrame(frame),
     created = new Date().toISOString();
-  return marks.map((m) =>
+  return remapGroups(marks).map((m) =>
     markupSchema.parse({
       ...freezeCalibration(m, project),
       id: crypto.randomUUID(),
@@ -157,10 +181,16 @@ export function alignMarkups(
   marks: Markup[],
   frame: Frame,
   alignment: Alignment,
+  members = false,
 ) {
-  if (marks.length < 2) return project;
-  const bounds = marks.map((m) =>
-    pointBounds(transformMarkupCoordinates(m, frame.transform).points),
+  const units = markupUnits(marks, members);
+  if (units.length < 2) return project;
+  const bounds = units.map((unit) =>
+    pointBounds(
+      unit.flatMap(
+        (m) => transformMarkupCoordinates(m, frame.transform).points,
+      ),
+    ),
   );
   const all = pointBounds(
     bounds.flatMap((b) => [
@@ -172,21 +202,21 @@ export function alignMarkups(
     alignment,
   );
   const distributing = ["horizontal", "vertical"].includes(alignment);
-  if (distributing && marks.length < 3) return project;
+  if (distributing && units.length < 3) return project;
   const center = (b: typeof all) =>
     horizontal ? (b.left + b.right) / 2 : (b.top + b.bottom) / 2;
-  const indices = marks
+  const indices = units
     .map((_, i) => i)
     .sort((a, b) => center(bounds[a]) - center(bounds[b]));
   const from = center(bounds[indices[0]]),
     to = center(bounds[indices.at(-1)!]);
   const updates = new Map<string, Partial<Markup>>();
   const [a, b, c, d] = inverseFrame(frame);
-  for (let i = 0; i < marks.length; i++) {
+  for (let i = 0; i < units.length; i++) {
     const v = bounds[i];
     const delta = distributing
       ? from +
-        ((to - from) * indices.indexOf(i)) / (marks.length - 1) -
+        ((to - from) * indices.indexOf(i)) / (units.length - 1) -
         center(v)
       : alignment === "left"
         ? all.left - v.left
@@ -199,12 +229,13 @@ export function alignMarkups(
               : center(all) - center(v);
     const dx = horizontal ? delta : 0,
       dy = horizontal ? 0 : delta;
-    updates.set(marks[i].id, {
-      points: marks[i].points.map((p) => ({
-        x: p.x + a * dx + c * dy,
-        y: p.y + b * dx + d * dy,
-      })),
-    });
+    for (const m of units[i])
+      updates.set(m.id, {
+        points: m.points.map((p) => ({
+          x: p.x + a * dx + c * dy,
+          y: p.y + b * dx + d * dy,
+        })),
+      });
   }
   return applyMarkupEdits(project, updates);
 }

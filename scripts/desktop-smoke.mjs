@@ -527,6 +527,56 @@ try {
     2,
   );
   await page
+    .getByLabel("Group name", { exact: true })
+    .fill("Native measurement group");
+  await page
+    .getByRole("button", { name: "Group selection", exact: true })
+    .click();
+  const groupOutput = path.resolve("test-results/desktop/grouped.ops");
+  await app.evaluate(({ dialog }, target) => {
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath: target });
+  }, groupOutput);
+  await page.getByRole("button", { name: "Save project", exact: true }).click();
+  await page.getByText("Editable project saved", { exact: true }).waitFor();
+  const groupZip = await JSZip.loadAsync(await fs.readFile(groupOutput));
+  const groupProject = JSON.parse(
+    await groupZip.file("project.json").async("string"),
+  );
+  assert.equal(
+    groupProject.markups[0].groupPath[0].name,
+    "Native measurement group",
+  );
+  assert.equal(
+    groupProject.markups[0].groupPath[0].id,
+    groupProject.markups[1].groupPath[0].id,
+  );
+  await page.getByLabel("Open PDF or project").setInputFiles(groupOutput);
+  await page.getByText("Document opened locally", { exact: true }).waitFor();
+  await page.locator("tbody tr").first().click();
+  assert.match(
+    await page.locator(".selection-toolbar").innerText(),
+    /2 selected/,
+  );
+  await page.getByRole("button", { name: "Copy", exact: true }).click();
+  await page.getByText(/2 markup\(s\) copied/).waitFor();
+  const groupedClipboard = await app.evaluate(async ({ clipboard }) => {
+    const text = await clipboard.readText();
+    globalThis.__openplanOwnedClipboard = text;
+    return text;
+  });
+  assert.equal(
+    JSON.parse(groupedClipboard).markups[0].groupPath[0].name,
+    "Native measurement group",
+  );
+  await page.getByRole("button", { name: "Paste", exact: true }).click();
+  await page.getByText(/2 markup\(s\) pasted/).waitFor();
+  assert.equal(await page.locator("tbody tr").count(), 4);
+  await page
+    .getByRole("button", { name: "Delete selection", exact: true })
+    .click();
+  assert.equal(await page.locator("tbody tr").count(), 2);
+  await page.locator("tbody tr").first().click();
+  await page
     .getByRole("button", { name: "Delete selection", exact: true })
     .click();
   assert.equal(await page.locator("tbody tr").count(), 0);
@@ -559,5 +609,5 @@ try {
   }
 }
 console.log(
-  "Desktop smoke passed: sandboxed PDF viewing, native project save/reopen, cancellation, editable PDF export/reopen, native sheet extraction, PDF insertion, original-file recovery, bookmark navigation and non-destructive crop save/export/reopen, fixed scale-region measurements, scale presets, batch assignment, region boundary redraw, native viewport import/export/reopen, foreign measurement conversion/project reopening, system markup clipboard and multi-selection batch edit/delete/undo.",
+  "Desktop smoke passed: sandboxed PDF viewing, native project save/reopen, cancellation, editable PDF export/reopen, native sheet extraction, PDF insertion, original-file recovery, bookmark navigation and non-destructive crop save/export/reopen, fixed scale-region measurements, scale presets, batch assignment, region boundary redraw, native viewport import/export/reopen, foreign measurement conversion/project reopening, system markup clipboard, multi-selection batch edit/delete/undo and persistent group save/reopen/copy/paste.",
 );

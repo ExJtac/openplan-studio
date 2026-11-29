@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { groupIssues, normalizeGroups } from "./markup-groups";
 export const pointSchema = z.object({
   x: z.number().finite(),
   y: z.number().finite(),
@@ -79,6 +80,12 @@ export const markupSchema = z
     created: z.string(),
     depthMeters: z.number().nonnegative().finite(),
     calibration: calibrationSchema.optional(),
+    groupPath: z
+      .array(
+        z.object({ id: z.string().min(1), name: z.string().trim().min(1) }),
+      )
+      .min(1)
+      .optional(),
   })
   .superRefine((m, ctx) => {
     const min = ["area", "perimeter", "angle", "volume", "polygon"].includes(
@@ -154,7 +161,7 @@ export type ViewportSource = z.infer<typeof viewportSourceSchema>;
 const currentProjectSchema = z
   .object({
     format: z.literal("openplan-studio"),
-    version: z.literal(7),
+    version: z.literal(8),
     viewportSources: z
       .record(z.string().regex(/^(0|[1-9]\d*)$/), viewportSourceSchema)
       .default({}),
@@ -264,6 +271,8 @@ const currentProjectSchema = z
         });
       refs.add(key);
     });
+    for (const message of groupIssues(project.markups))
+      ctx.addIssue({ code: "custom", path: ["markups"], message });
     const ids = new Set<string>();
     project.markups.forEach((markup, index) => {
       if (ids.has(markup.id))
@@ -275,80 +284,93 @@ const currentProjectSchema = z
       ids.add(markup.id);
     });
   });
-export const projectSchema = z.preprocess((value) => {
-  if (value && typeof value === "object" && "version" in value) {
-    const legacy = value as Record<string, unknown>;
-    if (legacy.version === 7) return value;
-    if (
-      [legacy.viewportSources, legacy.regionSelection].some(
-        (v) =>
-          v !== undefined &&
-          (!v ||
-            typeof v !== "object" ||
-            Array.isArray(v) ||
-            Object.keys(v).length),
+export const projectSchema = z
+  .preprocess((value) => {
+    if (value && typeof value === "object" && "version" in value) {
+      const legacy = value as Record<string, unknown>;
+      if (legacy.version === 8) return value;
+      if (
+        Array.isArray(legacy.markups) &&
+        legacy.markups.some(
+          (m) => m && typeof m === "object" && "groupPath" in m,
+        )
       )
-    )
-      return value;
-    if (
-      Array.isArray(legacy.markups) &&
-      legacy.markups.some((m) => m?.calibration?.reason === "unsupported")
-    )
-      return value;
-    if (legacy.version === 6) return { ...legacy, version: 7 };
-    if (
-      legacy.scaleRegions !== undefined &&
-      (!Array.isArray(legacy.scaleRegions) || legacy.scaleRegions.length)
-    )
-      return value;
-    if (
-      legacy.markups &&
-      Array.isArray(legacy.markups) &&
-      legacy.markups.some(
-        (m) => m && typeof m === "object" && "calibration" in m,
+        return value;
+      if (legacy.version === 7) return { ...legacy, version: 8 };
+      if (
+        [legacy.viewportSources, legacy.regionSelection].some(
+          (v) =>
+            v !== undefined &&
+            (!v ||
+              typeof v !== "object" ||
+              Array.isArray(v) ||
+              Object.keys(v).length),
+        )
       )
-    )
-      return value;
-    if (
-      legacy.scales &&
-      typeof legacy.scales === "object" &&
-      Object.values(legacy.scales).some(
-        (s) => s && typeof s === "object" && "metersPerPointY" in s,
+        return value;
+      if (
+        Array.isArray(legacy.markups) &&
+        legacy.markups.some((m) => m?.calibration?.reason === "unsupported")
       )
-    )
-      return value;
-    if (legacy.version === 5) return { ...legacy, version: 7 };
-    if (
-      legacy.crops !== undefined &&
-      (!legacy.crops ||
-        typeof legacy.crops !== "object" ||
-        Array.isArray(legacy.crops) ||
-        Object.keys(legacy.crops).length)
-    )
-      return value;
-    if (legacy.version === 4) return { ...legacy, version: 7 };
-    if (
-      legacy.sourceDocuments !== undefined ||
-      legacy.documentDigest !== undefined
-    )
-      return value;
-    if (legacy.version === 3) return { ...legacy, version: 7 };
-    if (legacy.pageOrder !== undefined) return value;
-    if (
-      legacy.version === 2 ||
-      (legacy.version === 1 &&
-        (legacy.annotationSources === undefined ||
-          (Array.isArray(legacy.annotationSources) &&
-            legacy.annotationSources.length === 0)))
-    )
-      return { ...legacy, version: 7 };
-  }
-  return value;
-}, currentProjectSchema);
+        return value;
+      if (legacy.version === 6) return { ...legacy, version: 8 };
+      if (
+        legacy.scaleRegions !== undefined &&
+        (!Array.isArray(legacy.scaleRegions) || legacy.scaleRegions.length)
+      )
+        return value;
+      if (
+        legacy.markups &&
+        Array.isArray(legacy.markups) &&
+        legacy.markups.some(
+          (m) => m && typeof m === "object" && "calibration" in m,
+        )
+      )
+        return value;
+      if (
+        legacy.scales &&
+        typeof legacy.scales === "object" &&
+        Object.values(legacy.scales).some(
+          (s) => s && typeof s === "object" && "metersPerPointY" in s,
+        )
+      )
+        return value;
+      if (legacy.version === 5) return { ...legacy, version: 8 };
+      if (
+        legacy.crops !== undefined &&
+        (!legacy.crops ||
+          typeof legacy.crops !== "object" ||
+          Array.isArray(legacy.crops) ||
+          Object.keys(legacy.crops).length)
+      )
+        return value;
+      if (legacy.version === 4) return { ...legacy, version: 8 };
+      if (
+        legacy.sourceDocuments !== undefined ||
+        legacy.documentDigest !== undefined
+      )
+        return value;
+      if (legacy.version === 3) return { ...legacy, version: 8 };
+      if (legacy.pageOrder !== undefined) return value;
+      if (
+        legacy.version === 2 ||
+        (legacy.version === 1 &&
+          (legacy.annotationSources === undefined ||
+            (Array.isArray(legacy.annotationSources) &&
+              legacy.annotationSources.length === 0)))
+      )
+        return { ...legacy, version: 8 };
+    }
+    return value;
+  }, currentProjectSchema)
+  .transform((project) => ({
+    ...project,
+    markups: normalizeGroups(project.markups),
+  }));
 export type Project = z.infer<typeof projectSchema>;
 export const emptyProject = (name: string): Project => ({
   format: "openplan-studio",
-  version: 7,
+  version: 8,
   scaleRegions: [],
   viewportSources: {},
   regionSelection: {},
