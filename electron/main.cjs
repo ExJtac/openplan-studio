@@ -89,7 +89,9 @@ app
       const url = new URL(request.url);
       if (url.hostname !== "app")
         return new Response("Not found", { status: 404 });
-      const root = path.join(app.getAppPath(), "dist");
+      const root = app.isPackaged
+        ? path.join(app.getAppPath(), "dist")
+        : require("../scripts/artifacts.cjs").artifactPaths().dist;
       let relative;
       try {
         relative = decodeURIComponent(url.pathname);

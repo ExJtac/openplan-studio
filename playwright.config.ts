@@ -1,7 +1,8 @@
 import { defineConfig } from "@playwright/test";
+import { ensureArtifacts } from "./scripts/artifacts.cjs";
 export default defineConfig({
   testDir: "tests/e2e",
-  outputDir: "test-results/browser",
+  outputDir: ensureArtifacts().tests + "/browser",
   fullyParallel: false,
   workers: 1,
   timeout: 45_000,

@@ -124,7 +124,10 @@ npm run test:e2e      # Real UI review/save/reopen/export workflows
 node scripts/desktop-smoke.mjs  # Requires a build; runs actual Electron shell
 npm run package -- --publish never
 node scripts/packaged-smoke.mjs # Tests the executable produced by packaging
+npm run clean:artifacts # Remove this checkout's generated files after use
 ```
+
+Build bundles, generated PDF.js assets, icons, tool caches, test outputs and installers live in a checkout-specific folder under the system temporary directory. `node scripts/artifacts.cjs paths` prints its exact locations. Commands share this folder so a build can be tested and packaged without copying the checkout. `npm run clean:artifacts` verifies the folder belongs to this checkout before deleting it; run it after verification or after copying needed downloads elsewhere. It leaves source files, installed dependencies and application user data alone. CI uploads its installers or failure diagnostics before cleaning the folder.
 
 On Linux, the desktop smoke check needs a display (for example `xvfb-run -a node scripts/desktop-smoke.mjs`). GitHub Actions builds and tests on all three desktop operating systems and retains installer artifacts. An OS target in the configuration does not establish a verified release: use the result of the matching CI job.
 

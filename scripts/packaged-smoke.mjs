@@ -1,14 +1,16 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
+import { artifactPaths } from "./artifacts.cjs";
+const artifacts = artifactPaths();
 const pkg = JSON.parse(await fs.readFile("package.json", "utf8"));
 const product = pkg.build.productName;
-const folders = (await fs.readdir("release", { withFileTypes: true })).filter(
-  (e) => e.isDirectory(),
-);
+const folders = (
+  await fs.readdir(artifacts.release, { withFileTypes: true })
+).filter((e) => e.isDirectory());
 const candidates = [];
 for (const folder of folders) {
-  const root = path.resolve("release", folder.name);
+  const root = path.join(artifacts.release, folder.name);
   const file =
     process.platform === "darwin" && folder.name.startsWith("mac")
       ? path.join(root, product + ".app", "Contents", "MacOS", product)

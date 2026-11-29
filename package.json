@@ -8,36 +8,27 @@
   "type": "module",
   "main": "electron/main.cjs",
   "engines": {
-    "node": ">=22.13.0"
+    "node": "^22.18.0 || >=24.0.0"
   },
   "scripts": {
-    "dev": "vite --host 127.0.0.1",
-    "build": "tsc --noEmit && vite build",
-    "preview": "vite preview --host 127.0.0.1",
+    "dev": "vite --configLoader native --host 127.0.0.1",
+    "build": "tsc --noEmit && vite build --configLoader native",
+    "preview": "vite preview --configLoader native --host 127.0.0.1",
     "desktop": "npm run build && electron .",
-    "test": "vitest run",
+    "test": "vitest run --configLoader native",
     "test:e2e": "playwright test",
-    "package": "npm run build && electron-builder",
+    "package": "npm run build && electron-builder --config scripts/electron-builder.cjs",
     "check": "npm run build && npm test && npm run test:e2e",
     "prepare:assets": "node scripts/prepare-assets.mjs",
     "predev": "npm run prepare:assets",
     "prebuild": "npm run prepare:assets && node scripts/build-icons.mjs",
     "format": "prettier --write src tests electron scripts *.ts *.json *.html .github/workflows/*.yml",
-    "format:check": "prettier --check src tests electron scripts *.ts *.json *.html .github/workflows/*.yml"
+    "format:check": "prettier --check src tests electron scripts *.ts *.json *.html .github/workflows/*.yml",
+    "clean:artifacts": "node scripts/artifacts.cjs clean"
   },
   "build": {
     "appId": "org.openplan.studio",
     "productName": "OpenPlan Studio",
-    "directories": {
-      "output": "release"
-    },
-    "files": [
-      "dist/**/*",
-      "electron/**/*",
-      "package.json",
-      "LICENSE",
-      "THIRD_PARTY_NOTICES.md"
-    ],
     "mac": {
       "target": [
         "dmg",
@@ -62,8 +53,7 @@
     "nsis": {
       "oneClick": false,
       "allowToChangeInstallationDirectory": true
-    },
-    "icon": "build/icon.png"
+    }
   },
   "dependencies": {
     "jszip": "3.10.2",

@@ -11,8 +11,10 @@ import {
   PDFNumber,
 } from "pdf-lib";
 import JSZip from "jszip";
-await fs.mkdir("test-results/desktop", { recursive: true });
-const profile = await fs.mkdtemp(path.resolve("test-results/desktop/profile-"));
+import { ensureArtifacts } from "./artifacts.cjs";
+const outputDirectory = path.join(ensureArtifacts().tests, "desktop");
+await fs.mkdir(outputDirectory, { recursive: true });
+const profile = await fs.mkdtemp(path.join(outputDirectory, "profile-"));
 const app = await electron.launch({
   args: [
     ...(process.env.OPENPLAN_EXECUTABLE ? [] : ["."]),
@@ -59,7 +61,7 @@ try {
     .click({ position: { x: 100, y: 100 } });
   assert.equal(await page.locator("tbody tr").count(), 1);
   // Replace only the native picker in this verifier; exercise the real IPC and disk writer.
-  const output = path.resolve("test-results/desktop/native.ops");
+  const output = path.join(outputDirectory, "native.ops");
   await app.evaluate(({ dialog }, target) => {
     dialog.showSaveDialog = async () => ({ canceled: false, filePath: target });
   }, output);
@@ -79,7 +81,7 @@ try {
   await page.getByText("Document opened locally", { exact: true }).waitFor();
   await page.getByTestId("drawing-surface").waitFor();
   assert.equal(await page.locator("tbody tr").count(), 1);
-  const pdfOutput = path.resolve("test-results/desktop/native.pdf");
+  const pdfOutput = path.join(outputDirectory, "native.pdf");
   await app.evaluate(({ dialog }, target) => {
     dialog.showSaveDialog = async () => ({ canceled: false, filePath: target });
   }, pdfOutput);
@@ -105,7 +107,7 @@ try {
     .getByRole("button", { name: "Move source page 2 up", exact: true })
     .click();
   await page.getByLabel("Select source page 1").check();
-  const extractOutput = path.resolve("test-results/desktop/extracted.pdf");
+  const extractOutput = path.join(outputDirectory, "extracted.pdf");
   await app.evaluate(({ dialog }, target) => {
     dialog.showSaveDialog = async () => ({ canceled: false, filePath: target });
   }, extractOutput);
@@ -130,7 +132,7 @@ try {
   assert.equal(await page.locator(".page-card").count(), 4);
   assert.equal(await page.locator("tbody tr").count(), 2);
   await page.getByRole("button", { name: "Source files", exact: true }).click();
-  const recovered = path.resolve("test-results/desktop/recovered-original.pdf");
+  const recovered = path.join(outputDirectory, "recovered-original.pdf");
   await app.evaluate(({ dialog }, target) => {
     dialog.showSaveDialog = async () => ({ canceled: false, filePath: target });
   }, recovered);
@@ -151,7 +153,7 @@ try {
   await page.getByText("Document opened locally", { exact: true }).waitFor();
   assert.equal(await page.locator(".page-card").count(), 4);
   assert.equal(await page.locator("tbody tr").count(), 2);
-  await page.screenshot({ path: "test-results/desktop/app.png" });
+  await page.screenshot({ path: path.join(outputDirectory, "app.png") });
   const navigation = await PDFDocument.create();
   navigation.addPage([400, 300]);
   const detail = navigation.addPage([400, 300]);
@@ -168,7 +170,7 @@ try {
   outline.set(PDFName.of("First"), bookmarkRef);
   outline.set(PDFName.of("Last"), bookmarkRef);
   navigation.catalog.set(PDFName.of("Outlines"), outlineRef);
-  const navigationFile = path.resolve("test-results/desktop/bookmarks.pdf");
+  const navigationFile = path.join(outputDirectory, "bookmarks.pdf");
   await fs.writeFile(navigationFile, await navigation.save());
   await page.getByLabel("Open PDF or project").setInputFiles(navigationFile);
   await page.getByText("Document opened locally", { exact: true }).waitFor();
@@ -191,7 +193,7 @@ try {
   await page
     .getByRole("dialog", { name: "Crop sheet", exact: true })
     .waitFor({ state: "hidden" });
-  const croppedOutput = path.resolve("test-results/desktop/cropped.pdf");
+  const croppedOutput = path.join(outputDirectory, "cropped.pdf");
   await app.evaluate(({ dialog }, target) => {
     dialog.showSaveDialog = async () => ({ canceled: false, filePath: target });
   }, croppedOutput);
@@ -355,9 +357,7 @@ try {
       },
     ]),
   );
-  const viewportInput = path.resolve(
-    "test-results/desktop/viewport-source.pdf",
-  );
+  const viewportInput = path.join(outputDirectory, "viewport-source.pdf");
   await fs.writeFile(viewportInput, await viewportPDF.save());
   await page.getByLabel("Open PDF or project").setInputFiles(viewportInput);
   await page.getByText("Document opened locally", { exact: true }).waitFor();
@@ -391,9 +391,7 @@ try {
     viewportProject.markups[0].calibration.id,
     viewportProject.scaleRegions[0].id,
   );
-  const viewportOutput = path.resolve(
-    "test-results/desktop/viewport-export.pdf",
-  );
+  const viewportOutput = path.join(outputDirectory, "viewport-export.pdf");
   await app.evaluate(({ dialog }, target) => {
     dialog.showSaveDialog = async () => ({ canceled: false, filePath: target });
   }, viewportOutput);
@@ -452,9 +450,7 @@ try {
       A: [numberFormat("m²", 1)],
     }),
   );
-  const measurementInput = path.resolve(
-    "test-results/desktop/measurement-source.pdf",
-  );
+  const measurementInput = path.join(outputDirectory, "measurement-source.pdf");
   const measurementBytes = await nativeViewportExport.save();
   await fs.writeFile(measurementInput, measurementBytes);
   await page.getByLabel("Open PDF or project").setInputFiles(measurementInput);
@@ -542,7 +538,7 @@ try {
   await page
     .getByRole("button", { name: "Group selection", exact: true })
     .click();
-  const groupOutput = path.resolve("test-results/desktop/grouped.ops");
+  const groupOutput = path.join(outputDirectory, "grouped.ops");
   await app.evaluate(({ dialog }, target) => {
     dialog.showSaveDialog = async () => ({ canceled: false, filePath: target });
   }, groupOutput);
@@ -604,7 +600,7 @@ try {
   await page
     .getByText("Saved Desktop assembly to the tool library.", { exact: true })
     .waitFor();
-  const toolsOutput = path.resolve("test-results/desktop/library.optools.json");
+  const toolsOutput = path.join(outputDirectory, "library.optools.json");
   await app.evaluate(({ dialog }, target) => {
     dialog.showSaveDialog = async () => ({ canceled: false, filePath: target });
   }, toolsOutput);
@@ -773,7 +769,7 @@ try {
   await page.waitForFunction(
     () => document.querySelectorAll(".register tbody tr").length === 2,
   );
-  const textOutput = path.resolve("test-results/desktop/text-markups.ops");
+  const textOutput = path.join(outputDirectory, "text-markups.ops");
   await app.evaluate(({ dialog }, target) => {
     dialog.showSaveDialog = async () => ({ canceled: false, filePath: target });
   }, textOutput);
@@ -795,7 +791,7 @@ try {
   await page.getByLabel("Open PDF or project").setInputFiles(textOutput);
   await page.getByText("Document opened locally", { exact: true }).waitFor();
   assert.equal(await page.locator("tbody tr").count(), 2);
-  const textExport = path.resolve("test-results/desktop/text-markups.pdf");
+  const textExport = path.join(outputDirectory, "text-markups.pdf");
   await app.evaluate(({ dialog }, target) => {
     dialog.showSaveDialog = async () => ({ canceled: false, filePath: target });
   }, textExport);
