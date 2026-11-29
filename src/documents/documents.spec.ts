@@ -40,16 +40,16 @@ async function installBridge(page: Page) {
       writeMarkupClipboard: async () => {},
       readMarkupClipboard: async () => "",
       saveFile: async ({ name, data }) => {
+        const outcome = state.outcome;
         state.calls.push({ name, data: Array.from(data) });
-        if (state.outcome === "wait")
+        if (outcome === "wait")
           await new Promise<void>((resolve) => {
             state.release = resolve;
           });
-        if (state.outcome === "fail")
-          throw new Error("Destination is unavailable");
-        if (state.outcome === "cancel-second" && state.calls.length === 2)
+        if (outcome === "fail") throw new Error("Destination is unavailable");
+        if (outcome === "cancel-second" && state.calls.length === 2)
           return false;
-        return state.outcome !== "cancel";
+        return outcome !== "cancel";
       },
     };
   });
@@ -194,6 +194,9 @@ test("Save All stops on cancellation, keeps archives separate, and save-and-clos
       "Your document remains open",
     );
     await expect(page.getByRole("tab")).toHaveCount(2);
+    await expect(
+      page.getByRole("button", { name: "Save and close", exact: true }),
+    ).toBeEnabled();
   }
   await page.evaluate(() => {
     (window as unknown as TestWindow).documentTest.outcome = "wait";
@@ -204,6 +207,7 @@ test("Save All stops on cancellation, keeps archives separate, and save-and-clos
   await expect(
     page.getByRole("button", { name: "Keep open", exact: true }),
   ).toBeDisabled();
+  await expect(page.getByRole("dialog").getByRole("alert")).toHaveCount(0);
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).toBeVisible();
   expect(

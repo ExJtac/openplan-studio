@@ -213,6 +213,7 @@ function Workspace() {
     if (!closing) return;
     const id = closing.id;
     void run("Saving project…", async () => {
+      setClosing({ id, cleanup: false, error: "" });
       if (await actions.current.get(id)?.save()) await finishClose(id);
       else
         setClosing({
