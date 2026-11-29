@@ -1,3 +1,4 @@
+import { PDFDocument } from "pdf-lib";
 import { describe, it, expect } from "vitest";
 import {
   area,
@@ -94,7 +95,9 @@ describe("editable project boundary", () => {
     p.scales[0] = ratioScale(48, "ft");
     p.rotations[0] = 90;
     p.hiddenLayers = ["General"];
-    const bytes = new Uint8Array([37, 80, 68, 70]);
+    const pdf = await PDFDocument.create();
+    pdf.addPage();
+    const bytes = await pdf.save();
     const archive = await saveProject(p, bytes);
     const restored = await loadProject(archive.buffer as ArrayBuffer);
     expect(restored.project).toEqual(p);

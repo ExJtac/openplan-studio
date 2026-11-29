@@ -103,7 +103,7 @@ test("format 9 projects preserve text annotations and reject them under legacy f
     );
   expect(
     projectSchema.parse({ ...emptyProject("old.pdf"), version: 8 }).version,
-  ).toBe(9);
+  ).toBe(10);
 });
 test("clipboard version 3 and drawing tools preserve all text fragments; legacy contracts reject new kinds", () => {
   const m = {

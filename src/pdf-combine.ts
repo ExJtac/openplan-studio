@@ -1,3 +1,8 @@
+import { readPageLabelRanges } from "./page-authoring/pdf-page-labels";
+import {
+  archiveInitialSource,
+  bindWorkingPDF,
+} from "./page-authoring/source-pages";
 import { remapGroups } from "./markup-groups";
 import {
   PDFDocument,
@@ -146,45 +151,8 @@ function appendPageLabels(
   copier: PDFObjectCopier,
   offset: number,
 ) {
-  const collect = (
-    pdf: PDFDocument,
-    raw: PDFObject | undefined,
-    seen = new Set<PDFObject>(),
-  ): [number, PDFObject][] => {
-    if (!raw) return [];
-    const node = pdf.context.lookup(raw, PDFDict);
-    if (seen.has(node)) throw new Error("The PDF page-label tree is cyclic.");
-    seen.add(node);
-    const entries: [number, PDFObject][] = [];
-    const nums = node.lookupMaybe(PDFName.of("Nums"), PDFArray);
-    if (nums) {
-      if (nums.size() % 2)
-        throw new Error("The PDF page-label ranges are malformed.");
-      for (let i = 0; i < nums.size(); i += 2) {
-        const index = nums.lookup(i, PDFNumber).asNumber();
-        if (
-          !Number.isInteger(index) ||
-          index < 0 ||
-          index >= pdf.getPageCount()
-        )
-          throw new Error("A PDF page-label range lies outside its document.");
-        entries.push([index, nums.get(i + 1)]);
-      }
-    }
-    const kids = node.lookupMaybe(PDFName.of("Kids"), PDFArray);
-    if (kids)
-      for (let i = 0; i < kids.size(); i++)
-        entries.push(...collect(pdf, kids.get(i), seen));
-    return entries;
-  };
-  const existing = collect(
-    target,
-    target.catalog.get(PDFName.of("PageLabels")),
-  );
-  const incoming = collect(
-    source,
-    source.catalog.get(PDFName.of("PageLabels")),
-  );
+  const existing = readPageLabelRanges(target);
+  const incoming = readPageLabelRanges(source);
   const values = new Map<number, PDFObject>(existing);
   if (!values.has(0)) values.set(0, target.context.obj({ S: "D", St: 1 }));
   values.set(offset, target.context.obj({ S: "D", St: 1 }));
@@ -306,19 +274,7 @@ export async function combinePDFs(
     throw new Error("The insertion position is not an included sheet.");
   const project: Project = structuredClone(current.project),
     originals = { ...current.originals };
-  if (!project.sourceDocuments) {
-    const id = crypto.randomUUID();
-    originals[id] = current.pdf;
-    project.sourceDocuments = [
-      {
-        id,
-        name: project.name,
-        digest: await sourceFingerprint(current.pdf),
-        pageStart: 0,
-        pageCount: originalCount,
-      },
-    ];
-  }
+  await archiveInitialSource(project, originals, current, originalCount);
   const warnings: string[] = [];
   let signedBase = false;
   visitPDFDictionaries(target, (d) => {
@@ -473,12 +429,14 @@ export async function combinePDFs(
         ),
       });
     }
+    project.pageSources!.push(
+      ...Array.from({ length: count }, (_, page) => ({ sourceId: id, page })),
+    );
     originals[id] = file.bytes;
-    project.sourceDocuments.push({
+    project.sourceDocuments!.push({
       id,
       name: file.name,
       digest: await sourceFingerprint(file.bytes),
-      pageStart: offset,
       pageCount: count,
     });
   }
@@ -500,14 +458,8 @@ export async function combinePDFs(
     ...Array.from({ length: addedPages }, (_, i) => originalCount + i),
     ...order.slice(position + 1),
   ];
-  const pdf = await target.save(),
-    digest = await sourceFingerprint(pdf);
-  project.documentDigest = digest;
-  for (const binding of Object.values(project.viewportSources))
-    binding.digest = digest;
-  project.annotationSources = project.annotationSources.map((s) =>
-    s.scope === "document" ? { ...s, digest } : s,
-  );
+  const pdf = await target.save();
+  await bindWorkingPDF(project, pdf);
   return {
     snapshot: { project: projectSchema.parse(project), pdf, originals },
     addedPages,

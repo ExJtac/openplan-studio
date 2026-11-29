@@ -7,6 +7,7 @@ export default function SheetOrganizer({
   busy,
   onChange,
   onExtract,
+  onDuplicate,
   onClose,
 }: {
   project: Project;
@@ -14,6 +15,7 @@ export default function SheetOrganizer({
   busy: boolean;
   onChange: (order: number[]) => void;
   onExtract: (pages: number[]) => void;
+  onDuplicate: (pages: number[]) => void;
   onClose: () => void;
 }) {
   const order = orderedPages(project, pageCount);
@@ -131,6 +133,13 @@ export default function SheetOrganizer({
           redaction.
         </p>
         <div className="modal-actions">
+          <button
+            disabled={busy || selected.length === 0}
+            onClick={() => onDuplicate(selected)}
+          >
+            Duplicate {selected.length} selected{" "}
+            {selected.length === 1 ? "sheet" : "sheets"}
+          </button>
           <button
             className="primary"
             disabled={busy || selected.length === 0}

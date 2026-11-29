@@ -13,7 +13,7 @@ export default function SourceLibrary({
   onDownload: (id: string) => void;
 }) {
   const sources = project.sourceDocuments ?? [
-    { id: "original", name: project.name, pageCount, pageStart: 0 },
+    { id: "original", name: project.name, pageCount },
   ];
   return (
     <div className="modal-backdrop">

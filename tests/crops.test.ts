@@ -101,6 +101,15 @@ test("version migration retains combined-source manifests and rejects unsupporte
     ...combined.project,
     markups: legacyMarkups,
     version: 4,
+    pageSources: undefined,
+    sourceDocuments: combined.project.sourceDocuments!.map(
+      (source, index, sources) => ({
+        ...source,
+        pageStart: sources
+          .slice(0, index)
+          .reduce((sum, s) => sum + s.pageCount, 0),
+      }),
+    ),
     crops: undefined,
   };
   expect(projectSchema.parse(old)).toEqual({

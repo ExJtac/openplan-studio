@@ -171,10 +171,16 @@ export const viewportSourceSchema = z.object({
     ),
 });
 export type ViewportSource = z.infer<typeof viewportSourceSchema>;
+const sourceDocumentSchema = z.object({
+  id: z.string().regex(/^[a-zA-Z0-9_-]+$/),
+  name: z.string().min(1),
+  digest: z.string().regex(/^[a-f0-9]{64}$/),
+  pageCount: z.number().int().positive(),
+});
 const currentProjectSchema = z
   .object({
     format: z.literal("openplan-studio"),
-    version: z.literal(9),
+    version: z.literal(10),
     viewportSources: z
       .record(z.string().regex(/^(0|[1-9]\d*)$/), viewportSourceSchema)
       .default({}),
@@ -185,14 +191,12 @@ const currentProjectSchema = z
     crops: z
       .record(z.string().regex(/^(0|[1-9]\d*)$/), cropBoxSchema)
       .default({}),
-    sourceDocuments: z
+    sourceDocuments: z.array(sourceDocumentSchema).min(1).optional(),
+    pageSources: z
       .array(
         z.object({
-          id: z.string().regex(/^[a-zA-Z0-9_-]+$/),
-          name: z.string().min(1),
-          digest: z.string().regex(/^[a-f0-9]{64}$/),
-          pageStart: z.number().int().nonnegative(),
-          pageCount: z.number().int().positive(),
+          sourceId: z.string().regex(/^[a-zA-Z0-9_-]+$/),
+          page: z.number().int().nonnegative(),
         }),
       )
       .min(1)
@@ -222,24 +226,34 @@ const currentProjectSchema = z
         path: ["scaleRegions"],
         message: "Scale region IDs must be unique.",
       });
-    if (!!project.sourceDocuments !== !!project.documentDigest)
+    if (
+      !!project.sourceDocuments !== !!project.documentDigest ||
+      !!project.sourceDocuments !== !!project.pageSources
+    )
       ctx.addIssue({
         code: "custom",
         message:
-          "Source documents and working PDF digest must be recorded together.",
+          "Source documents, page associations and working PDF digest must be recorded together.",
       });
-    let nextPage = 0;
-    const sourceIds = new Set<string>();
+    const sources = new Map<string, number>();
     for (const source of project.sourceDocuments ?? []) {
-      if (sourceIds.has(source.id) || source.pageStart !== nextPage)
+      if (sources.has(source.id))
         ctx.addIssue({
           code: "custom",
           path: ["sourceDocuments"],
-          message:
-            "Source documents must have unique IDs and contiguous page ranges.",
+          message: "Source documents must have unique IDs.",
         });
-      sourceIds.add(source.id);
-      nextPage += source.pageCount;
+      sources.set(source.id, source.pageCount);
+    }
+    for (const [index, source] of (project.pageSources ?? []).entries()) {
+      const count = sources.get(source.sourceId);
+      if (count === undefined || source.page >= count)
+        ctx.addIssue({
+          code: "custom",
+          path: ["pageSources", index],
+          message:
+            "A working page must identify a page in an archived original PDF.",
+        });
     }
 
     if (
@@ -297,92 +311,147 @@ const currentProjectSchema = z
       ids.add(markup.id);
     });
   });
+const upgradeLegacyProject = (value: unknown) => {
+  if (value && typeof value === "object" && "version" in value) {
+    const legacy = value as Record<string, unknown>;
+    if (legacy.version === 9) return value;
+    if (
+      Array.isArray(legacy.markups) &&
+      legacy.markups.some(
+        (m) => m && typeof m === "object" && isTextMarkupKind(m.kind),
+      )
+    )
+      return value;
+    if (legacy.version === 8) return { ...legacy, version: 9 };
+    if (
+      Array.isArray(legacy.markups) &&
+      legacy.markups.some((m) => m && typeof m === "object" && "groupPath" in m)
+    )
+      return value;
+    if (legacy.version === 7) return { ...legacy, version: 9 };
+    if (
+      [legacy.viewportSources, legacy.regionSelection].some(
+        (v) =>
+          v !== undefined &&
+          (!v ||
+            typeof v !== "object" ||
+            Array.isArray(v) ||
+            Object.keys(v).length),
+      )
+    )
+      return value;
+    if (
+      Array.isArray(legacy.markups) &&
+      legacy.markups.some((m) => m?.calibration?.reason === "unsupported")
+    )
+      return value;
+    if (legacy.version === 6) return { ...legacy, version: 9 };
+    if (
+      legacy.scaleRegions !== undefined &&
+      (!Array.isArray(legacy.scaleRegions) || legacy.scaleRegions.length)
+    )
+      return value;
+    if (
+      legacy.markups &&
+      Array.isArray(legacy.markups) &&
+      legacy.markups.some(
+        (m) => m && typeof m === "object" && "calibration" in m,
+      )
+    )
+      return value;
+    if (
+      legacy.scales &&
+      typeof legacy.scales === "object" &&
+      Object.values(legacy.scales).some(
+        (s) => s && typeof s === "object" && "metersPerPointY" in s,
+      )
+    )
+      return value;
+    if (legacy.version === 5) return { ...legacy, version: 9 };
+    if (
+      legacy.crops !== undefined &&
+      (!legacy.crops ||
+        typeof legacy.crops !== "object" ||
+        Array.isArray(legacy.crops) ||
+        Object.keys(legacy.crops).length)
+    )
+      return value;
+    if (legacy.version === 4) return { ...legacy, version: 9 };
+    if (
+      legacy.sourceDocuments !== undefined ||
+      legacy.documentDigest !== undefined
+    )
+      return value;
+    if (legacy.version === 3) return { ...legacy, version: 9 };
+    if (legacy.pageOrder !== undefined) return value;
+    if (
+      legacy.version === 2 ||
+      (legacy.version === 1 &&
+        (legacy.annotationSources === undefined ||
+          (Array.isArray(legacy.annotationSources) &&
+            legacy.annotationSources.length === 0)))
+    )
+      return { ...legacy, version: 9 };
+  }
+  return value;
+};
+// Interpret the old contiguous ranges once at the project-file boundary.
+const legacySourcesSchema = z
+  .array(
+    sourceDocumentSchema.extend({ pageStart: z.number().int().nonnegative() }),
+  )
+  .min(1)
+  .refine((sources) => {
+    let next = 0;
+    return sources.every((source) => {
+      const valid = source.pageStart === next;
+      next += source.pageCount;
+      return valid;
+    });
+  }, "Legacy source ranges must be contiguous.");
 export const projectSchema = z
-  .preprocess((value) => {
-    if (value && typeof value === "object" && "version" in value) {
-      const legacy = value as Record<string, unknown>;
-      if (legacy.version === 9) return value;
-      if (
-        Array.isArray(legacy.markups) &&
-        legacy.markups.some(
-          (m) => m && typeof m === "object" && isTextMarkupKind(m.kind),
-        )
-      )
-        return value;
-      if (legacy.version === 8) return { ...legacy, version: 9 };
-      if (
-        Array.isArray(legacy.markups) &&
-        legacy.markups.some(
-          (m) => m && typeof m === "object" && "groupPath" in m,
-        )
-      )
-        return value;
-      if (legacy.version === 7) return { ...legacy, version: 9 };
-      if (
-        [legacy.viewportSources, legacy.regionSelection].some(
-          (v) =>
-            v !== undefined &&
-            (!v ||
-              typeof v !== "object" ||
-              Array.isArray(v) ||
-              Object.keys(v).length),
-        )
-      )
-        return value;
-      if (
-        Array.isArray(legacy.markups) &&
-        legacy.markups.some((m) => m?.calibration?.reason === "unsupported")
-      )
-        return value;
-      if (legacy.version === 6) return { ...legacy, version: 9 };
-      if (
-        legacy.scaleRegions !== undefined &&
-        (!Array.isArray(legacy.scaleRegions) || legacy.scaleRegions.length)
-      )
-        return value;
-      if (
-        legacy.markups &&
-        Array.isArray(legacy.markups) &&
-        legacy.markups.some(
-          (m) => m && typeof m === "object" && "calibration" in m,
-        )
-      )
-        return value;
-      if (
-        legacy.scales &&
-        typeof legacy.scales === "object" &&
-        Object.values(legacy.scales).some(
-          (s) => s && typeof s === "object" && "metersPerPointY" in s,
-        )
-      )
-        return value;
-      if (legacy.version === 5) return { ...legacy, version: 9 };
-      if (
-        legacy.crops !== undefined &&
-        (!legacy.crops ||
-          typeof legacy.crops !== "object" ||
-          Array.isArray(legacy.crops) ||
-          Object.keys(legacy.crops).length)
-      )
-        return value;
-      if (legacy.version === 4) return { ...legacy, version: 9 };
-      if (
-        legacy.sourceDocuments !== undefined ||
-        legacy.documentDigest !== undefined
-      )
-        return value;
-      if (legacy.version === 3) return { ...legacy, version: 9 };
-      if (legacy.pageOrder !== undefined) return value;
-      if (
-        legacy.version === 2 ||
-        (legacy.version === 1 &&
-          (legacy.annotationSources === undefined ||
-            (Array.isArray(legacy.annotationSources) &&
-              legacy.annotationSources.length === 0)))
-      )
-        return { ...legacy, version: 9 };
+  .preprocess((value, ctx) => {
+    if (
+      value &&
+      typeof value === "object" &&
+      "version" in value &&
+      value.version === 10
+    )
+      return value;
+    const upgraded = upgradeLegacyProject(value);
+    if (
+      !upgraded ||
+      typeof upgraded !== "object" ||
+      !("version" in upgraded) ||
+      upgraded.version !== 9
+    )
+      return value;
+    const legacy = upgraded as Record<string, unknown>;
+    if (legacy.pageSources !== undefined) return value;
+    if (legacy.sourceDocuments === undefined) return { ...legacy, version: 10 };
+    const parsed = legacySourcesSchema.safeParse(legacy.sourceDocuments);
+    if (!parsed.success) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["sourceDocuments"],
+        message:
+          "The original source ranges in this older project are invalid or noncontiguous. Restore an intact project archive.",
+      });
+      return z.NEVER;
     }
-    return value;
+    return {
+      ...legacy,
+      version: 10,
+      sourceDocuments: parsed.data.map(
+        ({ pageStart: _start, ...source }) => source,
+      ),
+      pageSources: parsed.data.flatMap((source) =>
+        Array.from({ length: source.pageCount }, (_, page) => ({
+          sourceId: source.id,
+          page,
+        })),
+      ),
+    };
   }, currentProjectSchema)
   .transform((project) => ({
     ...project,
@@ -391,7 +460,7 @@ export const projectSchema = z
 export type Project = z.infer<typeof projectSchema>;
 export const emptyProject = (name: string): Project => ({
   format: "openplan-studio",
-  version: 9,
+  version: 10,
   scaleRegions: [],
   viewportSources: {},
   regionSelection: {},
@@ -426,18 +495,17 @@ export function validateProjectPages(project: Project, pageCount: number) {
       ...Object.keys(project.viewportSources),
       ...Object.keys(project.regionSelection),
     ].some((k) => Number(k) >= pageCount) ||
-    (project.sourceDocuments &&
-      project.sourceDocuments.reduce((sum, s) => sum + s.pageCount, 0) !==
-        pageCount)
+    (project.pageSources && project.pageSources.length !== pageCount)
   )
     throw new Error("Project references do not match its working PDF pages.");
 }
 export function sourcePageDescription(project: Project, page: number) {
+  const association = project.pageSources?.[page];
   const source = project.sourceDocuments?.find(
-    (s) => page >= s.pageStart && page < s.pageStart + s.pageCount,
+    (s) => s.id === association?.sourceId,
   );
-  return source
-    ? `${source.name} · page ${page - source.pageStart + 1}`
+  return source && association
+    ? `${source.name} · page ${association.page + 1}`
     : `Source page ${page + 1}`;
 }
 export function includesPage(project: Project, sourcePage: number) {

@@ -1,3 +1,8 @@
+import DuplicateSheetsReview from "./page-authoring/DuplicateSheetsReview";
+import {
+  duplicateSheets,
+  type DuplicatedSheets,
+} from "./page-authoring/duplicate-sheets";
 import PDFSearchPanel from "./PDFSearchPanel";
 import type { SearchHighlights } from "./pdf-search";
 import { textMarkupKinds, type TextMarkupKind } from "./text-markup";
@@ -201,6 +206,10 @@ export default function App() {
     result: CombinedDocument;
     base: DocumentSnapshot;
   } | null>(null);
+  const [pendingDuplicate, setPendingDuplicate] = useState<{
+    base: DocumentSnapshot;
+    result: DuplicatedSheets;
+  } | null>(null);
   const [originals, setOriginals] = useState<SourceFiles>({});
   const [doc, setDoc] = useState<PDFDocumentProxy | null>(null),
     [bytes, setBytes] = useState<Uint8Array | null>(null);
@@ -346,6 +355,7 @@ export default function App() {
     setBytes(data);
     setOriginals(sourceFiles);
     setPendingInsert(null);
+    setPendingDuplicate(null);
     setBlankSession(null);
     setActiveSaved(null);
     setSourcesOpen(false);
@@ -645,6 +655,38 @@ export default function App() {
       setPendingInsert(null);
       setNotice(
         `${result.addedPages} ${result.addedPages === 1 ? "sheet" : "sheets"} inserted. Original PDFs are available in Source files and the saved project.`,
+      );
+    });
+  const prepareDuplicate = (pages: number[]) =>
+    void run("Preparing sheet copies…", async () => {
+      if (!bytes || !doc) return;
+      const base = capture();
+      const result = await duplicateSheets(base, pages);
+      setWorkingDraft(null);
+      setSelected([]);
+      setOrganizerOpen(false);
+      setPendingDuplicate({ base, result });
+    });
+  const confirmDuplicate = () =>
+    void run("Duplicating sheets…", async () => {
+      if (!pendingDuplicate) return;
+      const { base, result } = pendingDuplicate;
+      if (
+        base.project !== project ||
+        base.pdf !== bytes ||
+        base.originals !== originals
+      )
+        throw new Error(
+          "The document changed. Cancel and select the sheets again.",
+        );
+      await applySnapshot(result.snapshot, () => {
+        past.current.push(capture());
+        future.current = [];
+      });
+      setPage(result.pages[0]);
+      setPendingDuplicate(null);
+      setNotice(
+        `${result.pages.length} ${result.pages.length === 1 ? "sheet duplicated" : "sheets duplicated"}. Copies can be edited independently.`,
       );
     });
   const confirmReplace = () =>
@@ -1246,6 +1288,7 @@ export default function App() {
           e.preventDefault();
         if (e.key === "Escape" && !busy) {
           setPendingInsert(null);
+          setPendingDuplicate(null);
           setBlankSession(null);
           setCropSession(null);
           setScaleSession(null);
@@ -2498,6 +2541,17 @@ export default function App() {
           onCreate={createBlankSheets}
         />
       )}
+      {pendingDuplicate && (
+        <DuplicateSheetsReview
+          result={pendingDuplicate.result}
+          busy={!!busy}
+          onCancel={() => {
+            setPendingDuplicate(null);
+            setOrganizerOpen(true);
+          }}
+          onConfirm={confirmDuplicate}
+        />
+      )}
       {pendingInsert && (
         <InsertReview
           result={pendingInsert.result}
@@ -2538,6 +2592,7 @@ export default function App() {
           busy={!!busy}
           onChange={(order) => change({ ...project, pageOrder: order })}
           onExtract={exportDocument}
+          onDuplicate={prepareDuplicate}
           onClose={() => setOrganizerOpen(false)}
         />
       )}

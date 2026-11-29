@@ -120,7 +120,6 @@ test("combined archives reject missing, tampered or inconsistent originals and p
   ).rejects.toThrow(/changed/);
   const badCount = structuredClone(result.snapshot.project);
   badCount.sourceDocuments![0].pageCount = 2;
-  badCount.sourceDocuments![1].pageStart = 2;
   await expect(
     saveProject(badCount, result.snapshot.pdf, result.snapshot.originals),
   ).rejects.toThrow(/page count/);
@@ -148,6 +147,9 @@ test("source IDs are literal archive identities rather than inherited JavaScript
   );
   const oldId = snapshot.project.sourceDocuments![1].id;
   snapshot.project.sourceDocuments![1].id = "__proto__";
+  snapshot.project.pageSources = snapshot.project.pageSources!.map((s) =>
+    s.sourceId === oldId ? { ...s, sourceId: "__proto__" } : s,
+  );
   snapshot.originals = Object.fromEntries(
     Object.entries(snapshot.originals).map(([id, bytes]) => [
       id === oldId ? "__proto__" : id,
@@ -203,15 +205,18 @@ test("repeated insertion after an included sheet keeps excluded sheets and all s
   );
   expect(result.snapshot.project.pageOrder).toEqual([2, 3, 4, 0]);
   expect(
-    result.snapshot.project.sourceDocuments?.map((s) => [
-      s.pageStart,
-      s.pageCount,
+    result.snapshot.project.pageSources?.map((s) => [
+      result.snapshot.project.sourceDocuments!.findIndex(
+        (d) => d.id === s.sourceId,
+      ),
+      s.page,
     ]),
   ).toEqual([
-    [0, 1],
-    [1, 2],
-    [3, 1],
-    [4, 1],
+    [0, 0],
+    [1, 0],
+    [1, 1],
+    [2, 0],
+    [3, 0],
   ]);
   expect((await PDFDocument.load(result.snapshot.pdf)).getPageCount()).toBe(5);
   expect(smaller.project.pageOrder).toEqual([2, 0]);

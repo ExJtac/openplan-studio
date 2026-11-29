@@ -1,7 +1,7 @@
 import { validateViewportSources } from "./pdf-viewports";
 import JSZip from "jszip";
 import { PDFDocument } from "pdf-lib";
-import { projectSchema, type Project } from "./model";
+import { projectSchema, validateProjectPages, type Project } from "./model";
 import { sourceFingerprint } from "./digest";
 import { validatedPageCrops } from "./page-crop";
 export type SourceFiles = Record<string, Uint8Array>;
@@ -15,13 +15,18 @@ export async function validateSourceFiles(
   pdf: Uint8Array,
   originals: SourceFiles,
 ) {
+  projectSchema.parse(project);
+  // Unmodified originals may be encrypted. Archiving their bytes does not
+  // require the editing library; the viewer validates their page references.
   if (
+    project.pageSources ||
     Object.keys(project.crops).length ||
     Object.keys(project.viewportSources).length
   ) {
     const parsed = await PDFDocument.load(pdf);
     validatedPageCrops(parsed, project.crops);
     await validateViewportSources(parsed, pdf, project);
+    validateProjectPages(project, parsed.getPageCount());
   }
   if (
     project.documentDigest &&

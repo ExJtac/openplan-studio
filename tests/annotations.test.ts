@@ -144,10 +144,12 @@ it("accepts old projects without imported annotation references", async () => {
   const JSZip = (await import("jszip")).default;
   const zip = new JSZip();
   zip.file("project.json", JSON.stringify({ ...old, version: 1 }));
-  zip.file("document.pdf", new Uint8Array([1, 2, 3]));
+  const pdf = await PDFDocument.create();
+  pdf.addPage();
+  zip.file("document.pdf", await pdf.save());
   const bytes = await zip.generateAsync({ type: "arraybuffer" });
   expect((await loadProject(bytes)).project.annotationSources).toEqual([]);
-  expect((await loadProject(bytes)).project.version).toBe(9);
+  expect((await loadProject(bytes)).project.version).toBe(10);
 });
 
 it("converts supported native geometry and styles while retaining unsupported objects", async () => {

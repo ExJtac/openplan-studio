@@ -143,7 +143,7 @@ test("nested group ownership, selection, rename and ungroup preserve markup geom
   expect(projectSchema.safeParse({ ...project, version: 7 }).success).toBe(
     false,
   );
-  expect(projectSchema.parse({ ...fixture(), version: 7 }).version).toBe(9);
+  expect(projectSchema.parse({ ...fixture(), version: 7 }).version).toBe(10);
   expect(
     projectSchema.parse({ ...project, markups: [project.markups[0]] })
       .markups[0].groupPath,
