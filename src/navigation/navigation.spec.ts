@@ -34,6 +34,10 @@ async function bookmark(page: Page, name: string) {
   await page
     .getByRole("button", { name: `Bookmark: ${name}`, exact: true })
     .click();
+  // The previous drawing stays visible while content bounds are computed.
+  await expect(page.locator(".statusbar")).not.toContainText(
+    "Opening PDF destination…",
+  );
   await expect(page.getByTestId("drawing-surface")).toBeVisible();
 }
 const zoom = (page: Page) => page.locator(".view-controls").getByText(/^\d+%$/);
@@ -131,9 +135,20 @@ test("destination placement follows crop, every native rotation and UserUnit; Fi
     expect(Math.abs(s.x - expectedX)).toBeLessThan(2);
     expect(Math.abs(s.y - expectedY)).toBeLessThan(2);
     await bookmark(page, "Paper fit");
+    await expect
+      .poll(async () => {
+        const s = await state(page);
+        return Math.min(
+          Math.abs(s.width - 64 - s.paperWidth),
+          Math.abs(s.height - 64 - s.paperHeight),
+        );
+      })
+      .toBeLessThan(2);
     const paperFit = (await state(page)).paperWidth;
     await bookmark(page, "Content fit");
-    expect((await state(page)).paperWidth).toBeGreaterThan(paperFit * 1.5);
+    await expect
+      .poll(async () => (await state(page)).paperWidth)
+      .toBeGreaterThan(paperFit * 1.5);
     await bookmark(page, "Width fit");
     await expect
       .poll(async () => {
