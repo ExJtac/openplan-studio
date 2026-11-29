@@ -357,6 +357,11 @@ label textarea {
   border-top: 1px solid #e8ece7;
 }
 .document-search {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  max-height: 55%;
+  flex-shrink: 0;
   padding: 14px 12px;
   border-top: 1px solid #e3e9e3;
 }
@@ -368,6 +373,14 @@ label textarea {
 .search-input input {
   min-width: 0;
   font-size: 10px;
+}
+.search-results {
+  overflow: auto;
+  min-height: 0;
+  flex: 1;
+}
+.document-search > :not(.search-results) {
+  flex-shrink: 0;
 }
 .search-result {
   white-space: normal;
@@ -1386,6 +1399,7 @@ td:first-child {
    PDF.js owns glyph
    positioning, font sizing, and rotation; the viewport supplies the scale. */
 .pdf-text-layer {
+  mix-blend-mode: multiply;
   color-scheme: only light;
   position: absolute;
   text-align: initial;
@@ -1452,4 +1466,52 @@ td:first-child {
   flex-basis: 100%;
   font-size: 11px;
   color: #596d75;
+}
+
+.search-options,
+.search-navigation {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin: 8px 0;
+}
+.search-options label {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+}
+.search-options input {
+  width: auto;
+}
+.search-status {
+  font-size: 11px;
+  margin: 8px 0;
+}
+.search-result[aria-current="true"] {
+  background: #f9e5b6;
+  border-left: 3px solid #b66a10;
+}
+.pdf-text-layer.search-only,
+.pdf-text-layer.search-only :is(span, br) {
+  pointer-events: none;
+  user-select: none;
+  cursor: inherit;
+}
+::highlight(openplan-search) {
+  background-color: #ffe16580;
+  color: transparent;
+}
+::highlight(openplan-search-active) {
+  background-color: #ff9b3db0;
+  color: transparent;
+}
+.search-layout-status {
+  position: absolute;
+  top: 0;
+  z-index: 4;
+  background: #fff3d4;
+  color: #704c10;
+  padding: 8px;
+  font-size: 12px;
 }

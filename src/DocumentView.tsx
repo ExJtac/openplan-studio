@@ -1,3 +1,4 @@
+import type { SearchHighlights } from "./pdf-search";
 import PDFTextLayer, {
   type PDFTextSelection,
   type TextSelectionState,
@@ -20,6 +21,7 @@ export default function DocumentView({
   groupMembers,
   textSelectionRef,
   onTextState,
+  searchHighlights,
   onPoint,
   onPlace,
   onDrag,
@@ -41,6 +43,7 @@ export default function DocumentView({
   groupMembers: boolean;
   textSelectionRef: Ref<PDFTextSelection>;
   onTextState: (state: TextSelectionState) => void;
+  searchHighlights: SearchHighlights | null;
   onPoint: (p: Point) => void;
   onPlace?: (p: Point) => void;
   onDrag: (p: Point) => void;
@@ -430,7 +433,8 @@ export default function DocumentView({
           )}
         </svg>
       )}
-      {tool === "text-select" &&
+      {(tool === "text-select" ||
+        searchHighlights?.matches.some((m) => m.page === page)) &&
         textViewport &&
         currentRender &&
         completed.success && (
@@ -440,6 +444,8 @@ export default function DocumentView({
             viewport={textViewport}
             selectionRef={textSelectionRef}
             onState={onTextState}
+            selectable={tool === "text-select"}
+            highlights={searchHighlights}
           />
         )}
     </div>

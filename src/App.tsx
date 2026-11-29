@@ -1,3 +1,5 @@
+import PDFSearchPanel from "./PDFSearchPanel";
+import type { SearchHighlights } from "./pdf-search";
 import { textMarkupKinds, type TextMarkupKind } from "./text-markup";
 import { loadingText, type PDFTextSelection } from "./PDFTextLayer";
 import ToolChest from "./ToolChest";
@@ -84,7 +86,6 @@ import {
   orderedPages,
   validateProjectPages,
   sourcePageDescription,
-  includesPage,
   includedMarkups,
   pageNumber,
   markupSchema,
@@ -244,11 +245,10 @@ export default function App() {
   const [filter, setFilter] = useState(""),
     [tab, setTab] = useState<"pages" | "bookmarks" | "layers" | "tools">(
       "pages",
-    ),
-    [search, setSearch] = useState(""),
-    [searchResults, setSearchResults] = useState<
-      { page: number; text: string }[]
-    >([]);
+    );
+  const [searchFocus, setSearchFocus] = useState(0);
+  const [searchHighlights, setSearchHighlights] =
+    useState<SearchHighlights | null>(null);
   const [initialLibrary] = useState(() => {
     try {
       return { library: readToolLibrary(localStorage), error: "" };
@@ -359,7 +359,6 @@ export default function App() {
     setOrganizerOpen(false);
     setSelected([]);
     setWorkingDraft(null);
-    setSearchResults([]);
     setTool("select");
     setNotice("Document opened locally");
     if (old) await old.loadingTask.destroy();
@@ -392,7 +391,6 @@ export default function App() {
     setOriginals(nextState.originals);
     if (!orderedPages(next, pageCount).includes(page))
       setPage(orderedPages(next, pageCount)[0]);
-    if (nextState.pdf !== bytes) setSearchResults([]);
     setSelected([]);
     setWorkingDraft(null);
     setAnnotationCoverage((current) =>
@@ -1198,6 +1196,17 @@ export default function App() {
         }
         return;
       }
+      if (
+        (e.metaKey || e.ctrlKey) &&
+        e.key.toLowerCase() === "f" &&
+        doc &&
+        !busy
+      ) {
+        e.preventDefault();
+        setTab("pages");
+        setSearchFocus((value) => value + 1);
+        return;
+      }
       if ((e.metaKey || e.ctrlKey) && e.key === "s") {
         e.preventDefault();
         if (doc && !busy) save();
@@ -1336,27 +1345,6 @@ export default function App() {
       .toLowerCase()
       .includes(filter.toLowerCase()),
   );
-  const findText = () =>
-    void run("Searching document…", async () => {
-      if (!doc) return;
-      const results = [];
-      if (search.trim())
-        for (const i of pages) {
-          const p = await doc.getPage(i + 1);
-          const content = await p.getTextContent();
-          const text = content.items
-            .map((item) => ("str" in item ? item.str : ""))
-            .join(" ");
-          const index = text.toLowerCase().indexOf(search.toLowerCase());
-          if (index !== -1)
-            results.push({
-              page: i,
-              text: text.slice(Math.max(0, index - 25), index + 100),
-            });
-        }
-      setSearchResults(results);
-      setNotice(`${results.length} matching pages`);
-    });
   const fit = async () => {
     if (!doc || !workspace.current) return;
     const p = await doc.getPage(page + 1);
@@ -1634,42 +1622,13 @@ export default function App() {
                 )}
               </div>
               {doc && (
-                <div className="document-search">
-                  <label>Find PDF text</label>
-                  <div className="search-input">
-                    <input
-                      aria-label="Search PDF text"
-                      placeholder="Search drawing…"
-                      value={search}
-                      onChange={(e) => setSearch(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter") findText();
-                      }}
-                    />
-                    <button
-                      aria-label="Search document"
-                      onClick={findText}
-                      disabled={!!busy}
-                    >
-                      <Search size={15} />
-                    </button>
-                  </div>
-                  {searchResults
-                    .filter((r) => includesPage(project, r.page))
-                    .sort(
-                      (a, b) => pages.indexOf(a.page) - pages.indexOf(b.page),
-                    )
-                    .map((r) => (
-                      <button
-                        className="search-result"
-                        key={r.page}
-                        onClick={() => switchPage(r.page)}
-                      >
-                        Page {pageNumber(project, r.page)}
-                        <small>{r.text}</small>
-                      </button>
-                    ))}
-                </div>
+                <PDFSearchPanel
+                  doc={doc}
+                  pages={pages}
+                  onNavigate={switchPage}
+                  onHighlights={setSearchHighlights}
+                  focusRequest={searchFocus}
+                />
               )}
             </>
           ) : tab === "bookmarks" ? (
@@ -1940,6 +1899,7 @@ export default function App() {
                 groupMembers={groupMembers}
                 textSelectionRef={textSelection}
                 onTextState={setTextState}
+                searchHighlights={searchHighlights}
                 onPlace={
                   activeSaved?.tool.mode === "drawing"
                     ? placeSavedTool

@@ -819,6 +819,30 @@ try {
   await page.getByLabel("Open PDF or project").setInputFiles(textExport);
   await page.getByText("Document opened locally", { exact: true }).waitFor();
   assert.equal(await page.locator("tbody tr").count(), 2);
+  await page.getByRole("button", { name: "Tools", exact: true }).click();
+  await page.keyboard.press(
+    process.platform === "darwin" ? "Meta+f" : "Control+f",
+  );
+  await page.waitForFunction(
+    () =>
+      document.activeElement?.getAttribute("aria-label") === "Search PDF text",
+  );
+  await page.getByLabel("Search PDF text").fill("Desktop text");
+  await page
+    .getByRole("button", { name: "Search document", exact: true })
+    .click();
+  await page.getByText("1 match · 1 of 1", { exact: true }).waitFor();
+  await page.waitForFunction(
+    () =>
+      [...(CSS.highlights.get("openplan-search-active") ?? [])]
+        .map((range) => range.toString())
+        .join("") === "Desktop text",
+  );
+  assert.equal(await page.locator("tbody tr").count(), 2);
+  await page.getByRole("button", { name: "Next match", exact: true }).click();
+  await page.getByText("1 match · 1 of 1", { exact: true }).waitFor();
+  await page.getByRole("button", { name: "Clear search", exact: true }).click();
+  await page.waitForFunction(() => !CSS.highlights.has("openplan-search"));
   assert.deepEqual(errors, []);
 } finally {
   try {
@@ -846,5 +870,5 @@ try {
   }
 }
 console.log(
-  "Desktop smoke passed: sandboxed PDF viewing, native project save/reopen, cancellation, editable PDF export/reopen, native sheet extraction, PDF insertion, original-file recovery, bookmark navigation and non-destructive crop save/export/reopen, fixed scale-region measurements, scale presets, batch assignment, region boundary redraw, native viewport import/export/reopen, foreign measurement conversion/project reopening, system markup clipboard, multi-selection batch edit/delete/undo and persistent group save/reopen/copy/paste and tool-library save/reload/place/export/import, PDF text selection and toolbar/native menu clipboard copying, text annotation save/export/reopen and native input/project undo/redo in an isolated profile.",
+  "Desktop smoke passed: sandboxed PDF viewing, native project save/reopen, cancellation, editable PDF export/reopen, native sheet extraction, PDF insertion, original-file recovery, bookmark navigation and non-destructive crop save/export/reopen, fixed scale-region measurements, scale presets, batch assignment, region boundary redraw, native viewport import/export/reopen, foreign measurement conversion/project reopening, system markup clipboard, multi-selection batch edit/delete/undo and persistent group save/reopen/copy/paste and tool-library save/reload/place/export/import, PDF text selection and toolbar/native menu clipboard copying, text annotation save/export/reopen and native input/project undo/redo and PDF search navigation/highlight cleanup in an isolated profile.",
 );
