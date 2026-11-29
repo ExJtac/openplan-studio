@@ -27,7 +27,7 @@ For browser-based development, run `npm run dev` and open the local URL printed 
 - Multiple PDF/project tabs with independent edits, undo/redo, scales, page, zoom, scroll and export choices; shared tool libraries, Save All and per-document save/close controls (added in v0.16.0-alpha.1).
 - Local PDF opening, real page thumbnails, sheet navigation, zoom, fit, rotation, text search, and selectable/copyable embedded PDF text.
 - Native rectilinear PDF viewport import/export with source-order selection, independent X/Y units and preservation of unsupported viewport entries (added in v0.6.0-alpha.1).
-- Native PDF bookmark hierarchy with expand/collapse and navigation to included target sheets and destination views (added in v0.3.0-alpha.3).
+- Native PDF bookmark hierarchy with expand/collapse and navigation to included target sheets (added in v0.3.0-alpha.3); precise destination views are added in v0.21.0-alpha.1.
 - Lines, arrows, rectangles, ellipses, revision clouds, freehand pen, boxed highlights, and text labels. Selected embedded text supports highlights, underlines, strikeouts and squiggles. Drawing polygons and paths are also available.
 - Multi-markup selection, batch movement/properties/deletion, alignment/distribution and calibrated system clipboard transfer between sheets and documents (added in v0.7.0-alpha.1).
 - Persistent nested markup groups with group/ungroup, renaming, rigid movement/alignment, individual-member editing and independent copies (added in v0.7.0-alpha.2).
