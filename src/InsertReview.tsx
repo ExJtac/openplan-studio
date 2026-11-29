@@ -31,9 +31,10 @@ export default function InsertReview({
           </button>
         </div>
         <p>
-          {result.addedPages} sheets from {result.names.length} PDF files will
-          be inserted after sheet {afterSheet}. You can undo the entire
-          insertion.
+          {result.addedPages} {result.addedPages === 1 ? "sheet" : "sheets"}{" "}
+          from {result.names.length} PDF{" "}
+          {result.names.length === 1 ? "file" : "files"} will be inserted after
+          sheet {afterSheet}. You can undo the entire insertion.
         </p>
         <ul>
           {result.names.map((name, i) => (
@@ -59,7 +60,8 @@ export default function InsertReview({
             Cancel
           </button>
           <button className="primary" disabled={busy} onClick={onConfirm}>
-            Insert {result.addedPages} sheets
+            Insert {result.addedPages}{" "}
+            {result.addedPages === 1 ? "sheet" : "sheets"}
           </button>
         </div>
       </section>

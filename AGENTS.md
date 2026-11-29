@@ -10,3 +10,6 @@ Build an independent, open-source desktop drawing review application. Preserve o
 - Run `npm run build`, `npm test`, and relevant Playwright tests. Run `node scripts/desktop-smoke.mjs` for desktop changes. Package on each target OS before claiming it verified.
 - Keep dependencies pinned and license notices intact. Use native code and original assets; do not copy proprietary implementation or branding.
 - Keep feature plans and task lists in GitHub issues. README describes implemented behavior and limitations.
+
+- Keep the latest intended source committed and pushed to the public GitHub repository under Apache-2.0. Exclude credentials, customer data, generated outputs and unrelated proprietary code. Report unfinished work and actual verification status honestly.
+- Use the existing checkout and work on a branch. Generated build/test files belong in the external temporary paths provided by `scripts/artifacts.cjs`; clean owned outputs after use. Put new source and tests in their feature folder, and update existing documentation or GitHub issues instead of creating per-task reports. Do not delete pre-existing user files without explicit item-level permission.

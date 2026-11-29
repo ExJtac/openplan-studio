@@ -34,7 +34,7 @@ For browser-based development, run `npm run dev` and open the local URL printed 
 - Editable `.ops` project archives containing the original PDF and versioned markup data.
 - Separate PDF exports with either flattened visible markups or standard editable PDF annotation objects (annotation mode added in v0.2.0-alpha.1).
 - Reopening unchanged OpenPlan annotation exports as editable markups, and explicit conversion of supported native PDF lines, shapes, paths, and single-stroke ink. Unsupported objects remain in the source PDF (added in v0.2.0-alpha.1).
-- Sheet reordering, exclusion/restoration, selected-sheet extraction, and insertion of multiple PDFs after the current sheet (added in v0.3.0-alpha.2).
+- Sheet reordering, exclusion/restoration, selected-sheet extraction, and insertion of multiple PDFs after the current sheet (added in v0.3.0-alpha.2). Blank document creation and sheet insertion support preset/custom paper sizes, unit conversion, orientation and undo/redo (added in v0.12.0-alpha.1).
 - Archived original PDFs with verified digests, original-file downloads, and undo/redo across PDF insertion (added in v0.3.0-alpha.2).
 - Non-destructive sheet cropping with drag selection, paper-margin controls, source-crop restoration and undo/redo (added in v0.4.0-alpha.1).
 - Isolated, sandboxed desktop renderer; narrow native Save As bridge; unsaved-change prompts.
@@ -113,6 +113,12 @@ Search can be canceled; failed sheets are listed and results are explicitly mark
 The **Bookmarks** sidebar reads the PDF's existing hierarchy and opens local target sheets. Targets follow source-page identity through sheet reordering, exclusion/restoration and insertion. Excluded sheets and unsupported or unresolved actions are labeled unavailable. Malformed or cyclic branches are reported. External files, URLs, scripts and additional actions are not executed. Bookmark authoring and exact destination zoom/position are not implemented yet; this initial navigation selects the sheet.
 
 Large pages use a bounded canvas resolution (16 million pixels); project archives and document data currently reside in memory. This alpha is not yet qualified for large production drawing sets. Desktop installers are unsigned; a signed and notarized distribution pipeline is not configured.
+
+## Blank sheets
+
+Use **Blank sheets** to create a new document from an empty workspace or add sheets after the current sheet. Choose Letter, Legal, Tabloid, ARCH A–E or ISO A0–A5, set custom dimensions in inches or millimetres, and swap orientation. **Current sheet** starts with the visible paper size, including rotation, cropping and PDF UserUnit. Changing units keeps the physical dimensions. New sheets start without a measurement calibration; set their drawing scale before taking dimensions.
+
+Create up to 1,000 sheets per batch, with each paper side between 1/24 and 200 inches (about 1.0583–5080 mm). New documents are marked unsaved. Insertion presents the existing PDF-combination review and supports cancel, undo/redo, project save/reopen and both PDF export modes. Existing source sheets, scales and markups stay associated with their original pages; original files remain recoverable. Arbitrary paper sizes beyond these bounds, templates and sheet duplication remain unfinished.
 
 ## Development and validation
 

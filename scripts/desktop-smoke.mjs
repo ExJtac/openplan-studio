@@ -839,6 +839,54 @@ try {
   await page.getByText("1 match · 1 of 1", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Clear search", exact: true }).click();
   await page.waitForFunction(() => !CSS.highlights.has("openplan-search"));
+  await page.getByRole("button", { name: "Blank sheets", exact: true }).click();
+  await page.getByLabel("Paper size", { exact: true }).selectOption("letter");
+  await page
+    .getByRole("button", { name: "Prepare blank sheets", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Insert 1 sheet", exact: true })
+    .click();
+  await page.waitForFunction(
+    () => document.querySelectorAll(".page-card").length === 2,
+  );
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await page.waitForFunction(
+    () => document.querySelectorAll(".page-card").length === 1,
+  );
+  await page.getByRole("button", { name: "Redo", exact: true }).click();
+  await page.waitForFunction(
+    () => document.querySelectorAll(".page-card").length === 2,
+  );
+  const blankOutput = path.join(outputDirectory, "blank-inserted.ops");
+  await app.evaluate(({ dialog }, target) => {
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath: target });
+  }, blankOutput);
+  await page.getByRole("button", { name: "Save project", exact: true }).click();
+  await page.getByText("Editable project saved", { exact: true }).waitFor();
+  const blankZip = await JSZip.loadAsync(await fs.readFile(blankOutput));
+  const blankProject = JSON.parse(
+    await blankZip.file("project.json").async("string"),
+  );
+  assert.deepEqual(blankProject.pageOrder, [0, 1]);
+  assert.equal(blankProject.markups.length, 2);
+  assert.deepEqual(
+    await blankZip
+      .file(`sources/${blankProject.sourceDocuments[0].id}.pdf`)
+      .async("uint8array"),
+    new Uint8Array(await fs.readFile(textExport)),
+  );
+  const blankDocument = await PDFDocument.load(
+    await blankZip.file("document.pdf").async("uint8array"),
+  );
+  assert.deepEqual(blankDocument.getPage(1).getSize(), {
+    width: 612,
+    height: 792,
+  });
+  await page.getByLabel("Open PDF or project").setInputFiles(blankOutput);
+  await page.getByText("Document opened locally", { exact: true }).waitFor();
+  assert.equal(await page.locator(".page-card").count(), 2);
+  assert.equal(await page.locator("tbody tr").count(), 2);
   assert.deepEqual(errors, []);
 } finally {
   try {
@@ -866,5 +914,5 @@ try {
   }
 }
 console.log(
-  "Desktop smoke passed: sandboxed PDF viewing, native project save/reopen, cancellation, editable PDF export/reopen, native sheet extraction, PDF insertion, original-file recovery, bookmark navigation and non-destructive crop save/export/reopen, fixed scale-region measurements, scale presets, batch assignment, region boundary redraw, native viewport import/export/reopen, foreign measurement conversion/project reopening, system markup clipboard, multi-selection batch edit/delete/undo and persistent group save/reopen/copy/paste and tool-library save/reload/place/export/import, PDF text selection and toolbar/native menu clipboard copying, text annotation save/export/reopen and native input/project undo/redo and PDF search navigation/highlight cleanup in an isolated profile.",
+  "Desktop smoke passed: sandboxed PDF viewing, native project save/reopen, cancellation, editable PDF export/reopen, native sheet extraction, PDF insertion, original-file recovery, bookmark navigation and non-destructive crop save/export/reopen, fixed scale-region measurements, scale presets, batch assignment, region boundary redraw, native viewport import/export/reopen, foreign measurement conversion/project reopening, system markup clipboard, multi-selection batch edit/delete/undo and persistent group save/reopen/copy/paste and tool-library save/reload/place/export/import, PDF text selection and toolbar/native menu clipboard copying, text annotation save/export/reopen and native input/project undo/redo and PDF search navigation/highlight cleanup and blank-sheet insertion/undo/redo/save/reopen in an isolated profile.",
 );

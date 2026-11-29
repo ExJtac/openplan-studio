@@ -1515,3 +1515,59 @@ td:first-child {
   padding: 8px;
   font-size: 12px;
 }
+
+.blank-sheets-modal {
+  width: min(580px, 94vw);
+  max-height: 92vh;
+  overflow: auto;
+}
+.blank-sheets-modal label {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 12px;
+}
+.blank-sheets-modal input,
+.blank-sheets-modal select {
+  width: 100%;
+  min-width: 0;
+}
+.blank-sheets-layout {
+  display: grid;
+  grid-template-columns: 180px 1fr;
+  gap: 22px;
+}
+.blank-paper-preview {
+  display: grid;
+  place-items: center;
+  background: #e7ece7;
+  min-height: 220px;
+  padding: 10px;
+}
+.blank-paper-preview > div {
+  display: grid;
+  place-items: center;
+  background: white;
+  border: 1px solid #bdc9c2;
+  box-shadow: 0 3px 10px #17332518;
+}
+.blank-paper-preview span {
+  font-size: 10px;
+  text-align: center;
+  color: #52675c;
+  padding: 4px;
+  overflow-wrap: anywhere;
+}
+.blank-paper-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.blank-paper-dimensions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+}
+.blank-sheets-modal .blank-paper-error {
+  color: #a13932;
+}

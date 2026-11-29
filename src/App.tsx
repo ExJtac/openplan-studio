@@ -128,6 +128,11 @@ import CropSheet from "./CropSheet";
 import ScaleEditor from "./ScaleEditor";
 import ScaleControls from "./ScaleControls";
 import InsertReview from "./InsertReview";
+import BlankSheetsDialog from "./page-authoring/BlankSheetsDialog";
+import {
+  createBlankPDF,
+  type BlankSheetsOptions,
+} from "./page-authoring/blank-sheets";
 import DocumentView from "./DocumentView";
 import PageThumbnail from "./PageThumbnail";
 import SheetOrganizer from "./SheetOrganizer";
@@ -186,6 +191,11 @@ export default function App() {
   const [cropSession, setCropSession] = useState<{
     base: DocumentSnapshot;
     page: number;
+  } | null>(null);
+  const [blankSession, setBlankSession] = useState<{
+    base: DocumentSnapshot | null;
+    page: number;
+    size?: [number, number];
   } | null>(null);
   const [pendingInsert, setPendingInsert] = useState<{
     result: CombinedDocument;
@@ -336,6 +346,7 @@ export default function App() {
     setBytes(data);
     setOriginals(sourceFiles);
     setPendingInsert(null);
+    setBlankSession(null);
     setActiveSaved(null);
     setSourcesOpen(false);
     setCropSession(null);
@@ -556,6 +567,50 @@ export default function App() {
         "Sheet crop applied. Original content, markups and scales are retained.",
       );
     });
+  const openBlankSheets = () =>
+    void run("Preparing blank sheets…", async () => {
+      const base = doc && bytes ? capture() : null;
+      let size: [number, number] | undefined;
+      if (doc) {
+        const sheet = await doc.getPage(page + 1);
+        const viewport = sheet.getViewport({
+          scale: 1,
+          rotation: (sheet.rotate + (project.rotations[page] ?? 0)) % 360,
+        });
+        size = [viewport.width, viewport.height];
+      }
+      setWorkingDraft(null);
+      setBlankSession({ base, page, size });
+    });
+  const createBlankSheets = (options: BlankSheetsOptions) =>
+    void run("Creating blank sheets…", async () => {
+      if (!blankSession) return;
+      const { base } = blankSession;
+      if (
+        base
+          ? base.project !== project ||
+            base.pdf !== bytes ||
+            base.originals !== originals
+          : !!doc
+      )
+        throw new Error(
+          "The document changed. Reopen Blank sheets and try again.",
+        );
+      const file = await createBlankPDF(options);
+      if (base) {
+        const result = await combinePDFs(base, [file], blankSession.page);
+        setSelected([]);
+        setPendingInsert({ base, result });
+        setBlankSession(null);
+      } else {
+        const imported = await inspectAnnotations(file.bytes, file.name);
+        await replace(file.bytes, imported.project, imported.coverage);
+        setSaved("");
+        setNotice(
+          `${options.count} blank ${options.count === 1 ? "sheet" : "sheets"} created. Save a project or export a PDF to keep them.`,
+        );
+      }
+    });
   const prepareInsert = (files: File[]) =>
     void run("Preparing PDF insertion…", async () => {
       if (!bytes || !doc || !files.length) return;
@@ -589,7 +644,7 @@ export default function App() {
       });
       setPendingInsert(null);
       setNotice(
-        `${result.addedPages} sheets inserted. Original PDFs are available in Source files and the saved project.`,
+        `${result.addedPages} ${result.addedPages === 1 ? "sheet" : "sheets"} inserted. Original PDFs are available in Source files and the saved project.`,
       );
     });
   const confirmReplace = () =>
@@ -1191,6 +1246,7 @@ export default function App() {
           e.preventDefault();
         if (e.key === "Escape" && !busy) {
           setPendingInsert(null);
+          setBlankSession(null);
           setCropSession(null);
           setScaleSession(null);
         }
@@ -1407,6 +1463,9 @@ export default function App() {
             disabled={!doc || !!busy}
           >
             Insert PDFs
+          </button>
+          <button onClick={openBlankSheets} disabled={!!busy}>
+            Blank sheets
           </button>
           <button onClick={save} disabled={!doc || !!busy}>
             <Save size={16} />
@@ -2429,6 +2488,15 @@ export default function App() {
             <X size={16} />
           </button>
         </div>
+      )}
+      {blankSession && (
+        <BlankSheetsDialog
+          size={blankSession.size}
+          afterSheet={blankSession.base ? pagePosition + 1 : undefined}
+          busy={!!busy}
+          onCancel={() => setBlankSession(null)}
+          onCreate={createBlankSheets}
+        />
       )}
       {pendingInsert && (
         <InsertReview
