@@ -482,19 +482,21 @@ try {
   assert.match(await page.locator("tbody tr").innerText(), /40 m/);
   await app.evaluate(async ({ clipboard, ClipboardItem }) => {
     globalThis.__openplanSavedClipboard = await Promise.all(
-      (await clipboard.read()).map(
-        async (item) =>
-          new ClipboardItem(
-            Object.fromEntries(
-              await Promise.all(
-                item.types.map(async (type) => [
-                  type,
-                  await item.getType(type),
-                ]),
+      (await clipboard.read())
+        .filter((item) => item.types.length > 0)
+        .map(
+          async (item) =>
+            new ClipboardItem(
+              Object.fromEntries(
+                await Promise.all(
+                  item.types.map(async (type) => [
+                    type,
+                    await item.getType(type),
+                  ]),
+                ),
               ),
             ),
-          ),
-      ),
+        ),
     );
   });
   await page
@@ -538,8 +540,11 @@ try {
       if (
         globalThis.__openplanSavedClipboard &&
         globalThis.__openplanOwnedClipboard === (await clipboard.readText())
-      )
-        await clipboard.write(globalThis.__openplanSavedClipboard);
+      ) {
+        if (globalThis.__openplanSavedClipboard.length)
+          await clipboard.write(globalThis.__openplanSavedClipboard);
+        else await clipboard.clear();
+      }
     });
   } finally {
     try {
