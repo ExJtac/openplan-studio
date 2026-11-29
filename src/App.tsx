@@ -2,6 +2,7 @@ import {
   DocumentResources,
   documentName,
   type DocumentSessionProps,
+  type ReviewDocument,
 } from "./documents/session";
 import { useToolLibrary } from "./documents/ToolLibraryProvider";
 import SheetRevisionDialog from "./page-authoring/SheetRevisionDialog";
@@ -372,6 +373,7 @@ export default function App({
   const run = async <T,>(
     title: string,
     fn: () => Promise<T>,
+    propagate = false,
   ): Promise<T | undefined> => {
     if (busyRef.current) return;
     busyRef.current = true;
@@ -381,6 +383,7 @@ export default function App({
       return await fn();
     } catch (e) {
       reportError(e);
+      if (propagate) throw e;
     } finally {
       busyRef.current = false;
       setBusy("");
@@ -435,6 +438,11 @@ export default function App({
     setTool("select");
     setNotice("Document opened locally");
     if (old) await resources.current.release(old);
+    return {
+      doc: opened,
+      project: next,
+      page: orderedPages(next, opened.numPages)[0],
+    };
   };
   const applySnapshot = async (
     nextState: DocumentSnapshot,
@@ -806,38 +814,61 @@ export default function App({
         `${result.pairs.length} ${result.pairs.length === 1 ? "sheet replaced" : "sheets replaced"}. Previous sheets remain recoverable in Organize sheets.`,
       );
     });
-  const loadFile = (file: File) =>
-    run("Opening document…", async () => {
-      const raw = await file.arrayBuffer();
-      if (file.name.toLowerCase().endsWith(".ops")) {
-        const loaded = await loadProject(raw);
-        await replace(loaded.pdf, loaded.project, null, loaded.originals);
-      } else {
-        const original = new Uint8Array(raw);
-        const imported = await inspectAnnotations(original, file.name);
-        await replace(original, imported.project, imported.coverage);
-      }
-    });
-  const openDemo = () =>
-    run("Preparing sample…", async () => {
-      const next = emptyProject("North House — A-101.pdf");
-      next.scales[0] = ratioScale(48, "ft");
-      await replace(await demoPDF(), next);
-    });
   const [openedName, setOpenedName] = useState(() => documentName(seed));
-  const startedSeed = useRef<DocumentSessionProps["seed"]>(undefined);
-  useEffect(() => {
-    if (!seed) {
-      startedSeed.current = undefined;
-      return;
-    }
-    if (!active || startedSeed.current === seed) return;
-    startedSeed.current = seed;
+  const loadingDocument = useRef<Promise<ReviewDocument> | null>(null);
+  const loadSeed = (): Promise<ReviewDocument> => {
+    if (loadingDocument.current) return loadingDocument.current;
+    if (!seed)
+      return Promise.reject(
+        new Error("Choose a PDF or project in this tab first."),
+      );
     setOpenedName(documentName(seed));
-    void (seed === "sample" ? openDemo() : loadFile(seed)).finally(() =>
-      onLoaded(id),
-    );
+    const pending = run(
+      "Opening document…",
+      async () => {
+        if (seed === "sample") {
+          const next = emptyProject("North House — A-101.pdf");
+          next.scales[0] = ratioScale(48, "ft");
+          return replace(await demoPDF(), next);
+        }
+        const raw = await seed.arrayBuffer();
+        if (seed.name.toLowerCase().endsWith(".ops")) {
+          const loaded = await loadProject(raw);
+          return replace(loaded.pdf, loaded.project, null, loaded.originals);
+        }
+        const original = new Uint8Array(raw);
+        const imported = await inspectAnnotations(original, seed.name);
+        return replace(original, imported.project, imported.coverage);
+      },
+      true,
+    )
+      .then((result) => {
+        if (!result)
+          throw new Error(
+            "Wait for this document's current operation to finish.",
+          );
+        return result;
+      })
+      .finally(() => {
+        loadingDocument.current = null;
+        onLoaded(id);
+      });
+    loadingDocument.current = pending;
+    return pending;
+  };
+  useEffect(() => {
+    if (active && seed)
+      void loadSeed().catch(() => {
+        /* The session already reports opening errors. */
+      });
   }, [active, seed]);
+  const reviewDocument = async (): Promise<ReviewDocument> => {
+    if (loadingDocument.current) return loadingDocument.current;
+    if (busyRef.current)
+      throw new Error("Wait for this document's current operation to finish.");
+    if (!doc) return loadSeed();
+    return { doc, project, page };
+  };
   const undo = () => {
     const previous = past.current.at(-1);
     if (previous)
@@ -991,7 +1022,12 @@ export default function App({
       return false;
     });
   useLayoutEffect(() => {
-    onRegister(id, { save, dispose: () => resources.current.dispose() });
+    onRegister(id, {
+      save,
+      dispose: () => resources.current.dispose(),
+      review: reviewDocument,
+      navigate: (page) => switchPage(page),
+    });
     return () => onRegister(id, null);
   });
   useLayoutEffect(() => {

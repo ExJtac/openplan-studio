@@ -118,6 +118,34 @@ export async function verifyDesktopDocuments(app, page, directory) {
     await page.getByRole("tab").getByLabel("Unsaved changes").count(),
     0,
   );
+  // Native review borrows both document sessions; browsing and view rotation
+  // must not modify their markups or steal the editor's undo commands.
+  await menu("review");
+  await expect(page.getByTestId("review-surface-left")).toBeVisible();
+  await expect(page.getByTestId("review-surface-right")).toBeVisible();
+  await page.getByLabel("Left zoom percent").fill("150");
+  await page.getByLabel("Link pan and zoom").check();
+  await expect(page.getByLabel("Right zoom percent")).toHaveValue("150");
+  await page.getByLabel("Rotate right review view").click();
+  await page.getByLabel("Left drawing viewport").focus();
+  await page.keyboard.press(`${modifier}+z`);
+  await page.keyboard.press("Escape");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.locator("tbody tr")).toHaveCount(1);
+  await menu("review");
+  await expect(page.getByTestId("review-surface-right")).toBeVisible();
+  await page
+    .getByRole("region", { name: "Right drawing", exact: true })
+    .getByRole("button", { name: "Edit this sheet", exact: true })
+    .click();
+  await expect(
+    page.getByRole("tab", { name: "Desktop B.pdf" }),
+  ).toHaveAttribute("aria-selected", "true");
+  await expect(page.locator("tbody tr")).toHaveCount(1);
+  await menu("previous");
+  await expect(
+    page.getByRole("tab", { name: "Desktop A.pdf" }),
+  ).toHaveAttribute("aria-selected", "true");
   await menu("next");
   await expect(
     page.getByRole("tab", { name: "Desktop B.pdf" }),

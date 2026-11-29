@@ -1,3 +1,5 @@
+import type { PDFDocumentProxy } from "pdfjs-dist";
+import type { Project } from "../model";
 import type { ReactNode } from "react";
 
 export type DocumentSeed = File | "sample";
@@ -10,7 +12,14 @@ export type DocumentStatus = {
   dirty: boolean;
   busy: string;
 };
+export type ReviewDocument = {
+  doc: PDFDocumentProxy;
+  project: Project;
+  page: number;
+};
 export type DocumentActions = {
+  review: () => Promise<ReviewDocument>;
+  navigate: (page: number) => void;
   save: () => Promise<boolean | undefined>;
   dispose: () => Promise<void>;
 };

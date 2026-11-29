@@ -317,6 +317,11 @@ app
         {
           label: "View",
           submenu: [
+            {
+              id: "document-review",
+              label: "Side-by-Side Review…",
+              click: () => main?.webContents.send("document-command", "review"),
+            },
             { role: "togglefullscreen" },
             ...(!app.isPackaged ? [{ role: "toggleDevTools" }] : []),
           ],

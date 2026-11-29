@@ -1,3 +1,4 @@
+import SideBySideReview from "./SideBySideReview";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { Plus, X } from "lucide-react";
 import App from "../App";
@@ -24,6 +25,11 @@ function entry(seed?: DocumentSeed): Entry {
 function Workspace() {
   const [documents, setDocuments] = useState(() => [entry()]);
   const [active, setActive] = useState(documents[0].id);
+  const [review, setReview] = useState<{
+    left: string;
+    right: string;
+    ids: string[];
+  } | null>(null);
   const [operation, setOperation] = useState("");
   const operationRef = useRef(false);
   const [notice, setNotice] = useState("");
@@ -35,10 +41,37 @@ function Workspace() {
   const actions = useRef(new Map<string, DocumentActions>());
   const input = useRef<HTMLInputElement>(null);
   const current = documents.find((document) => document.id === active)!;
-  const blocked = !!operation || !!closing;
+  const blocked = !!operation || !!closing || !!review;
   const unavailable = blocked || !!current.busy || !!current.seed;
   const canCommand = () =>
     !unavailable && !document.querySelector('[role="dialog"]');
+  const prepareReview = useCallback(async (id: string) => {
+    const session = actions.current.get(id);
+    if (!session) throw new Error("This document is no longer open.");
+    return session.review();
+  }, []);
+  const closeReview = useCallback(() => {
+    setReview(null);
+    requestAnimationFrame(() =>
+      document.getElementById("open-side-review")?.focus(),
+    );
+  }, []);
+  const openReview = () => {
+    if (!canCommand() || !current.loaded) return;
+    const ids = documents
+      .filter((item) => item.loaded || item.seed)
+      .map((item) => item.id);
+    setReview({
+      left: active,
+      right: ids.find((id) => id !== active) ?? active,
+      ids,
+    });
+  };
+  useLayoutEffect(() => {
+    document
+      .getElementById(`document-tab-${active}`)
+      ?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [active, documents.length, current.name, !!review]);
   const onRegister = useCallback(
     (id: string, value: DocumentActions | null) => {
       if (value) actions.current.set(id, value);
@@ -202,6 +235,7 @@ function Workspace() {
     const command = (value: DocumentCommand) => {
       if (!canCommand()) return;
       if (value === "open") openPicker();
+      if (value === "review") openReview();
       if (value === "new") newDocument();
       if (value === "close") requestClose(active);
       if (value === "save") void actions.current.get(active)?.save();
@@ -292,6 +326,13 @@ function Workspace() {
         ))}
       </div>
       <button
+        id="open-side-review"
+        disabled={unavailable || !current.loaded}
+        onClick={openReview}
+      >
+        Review side by side
+      </button>
+      <button
         aria-label="New document tab"
         title="New document tab"
         disabled={unavailable}
@@ -326,7 +367,7 @@ function Workspace() {
           <App
             key={item.id}
             id={item.id}
-            active={item.id === active}
+            active={item.id === active && !review}
             blocked={blocked}
             seed={item.seed}
             tabs={tabs}
@@ -339,12 +380,26 @@ function Workspace() {
           />
         ))}
       </div>
+      {review && (
+        <SideBySideReview
+          left={review.left}
+          right={review.right}
+          documents={documents.filter((item) => review.ids.includes(item.id))}
+          prepare={prepareReview}
+          onClose={closeReview}
+          onEdit={(id, page) => {
+            actions.current.get(id)?.navigate(page);
+            setActive(id);
+            setReview(null);
+          }}
+        />
+      )}
       {(notice || operation) && (
         <div
           className="workspace-message"
           role="status"
           aria-label="Workspace status"
-          inert={!!closing}
+          inert={!!closing || !!review}
         >
           {operation || notice}
           {!operation && (

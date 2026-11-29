@@ -1,3 +1,4 @@
+import { usePageCanvas } from "./viewing/usePageCanvas";
 import type { SearchHighlights } from "./pdf-search";
 import PDFTextLayer, {
   type PDFTextSelection,
@@ -12,7 +13,7 @@ import {
   useState,
   type Ref,
 } from "react";
-import type { PDFDocumentProxy, PageViewport, RenderTask } from "pdfjs-dist";
+import type { PDFDocumentProxy } from "pdfjs-dist";
 import type { Markup, Point, Project, Tool } from "./model";
 import { pointBounds, sheetMarkups } from "./markup-editing";
 import { MarkupShape } from "./MarkupShape";
@@ -63,8 +64,14 @@ export default function DocumentView({
   onCancel: () => void;
   onViewReady: () => void;
 }) {
-  const canvas = useRef<HTMLCanvasElement>(null),
-    dragging = useRef(false);
+  const dragging = useRef(false);
+  const { canvas, view, ready, loading } = usePageCanvas(
+    doc,
+    page,
+    rotation,
+    zoom,
+    onError,
+  );
   const surface = useRef<SVGSVGElement>(null);
   const edit = useRef<{
     markups: Markup[];
@@ -110,65 +117,10 @@ export default function DocumentView({
     window.addEventListener("keydown", cancel);
     return () => window.removeEventListener("keydown", cancel);
   }, []);
-  const [view, setView] = useState<PageViewport | null>(null);
-  const [completed, setCompleted] = useState<{
-    doc: PDFDocumentProxy;
-    page: number;
-    rotation: number;
-    zoom: number;
-    success: boolean;
-  } | null>(null);
   const textViewport = useMemo(
     () => view?.clone({ scale: zoom }),
     [view, zoom],
   );
-  const currentRender =
-    completed?.doc === doc &&
-    completed.page === page &&
-    completed.rotation === rotation &&
-    completed.zoom === zoom;
-  const loading = !currentRender;
-  useEffect(() => {
-    let cancelled = false;
-    let render: RenderTask | undefined;
-    setCompleted(null);
-    setView(null);
-    void (async () => {
-      const p = await doc.getPage(page + 1);
-      if (cancelled) return;
-      const v = p.getViewport({
-        scale: 1,
-        rotation: (p.rotate + rotation) % 360,
-      });
-      setView(v);
-      const ratio = Math.min(
-        window.devicePixelRatio * zoom,
-        Math.sqrt(16_000_000 / (v.width * v.height)),
-      );
-      const c = canvas.current!;
-      c.width = Math.ceil(v.width * ratio);
-      c.height = Math.ceil(v.height * ratio);
-      render = p.render({
-        canvas: c,
-        viewport: p.getViewport({
-          scale: ratio,
-          rotation: (p.rotate + rotation) % 360,
-        }),
-      });
-      await render.promise;
-      if (!cancelled)
-        setCompleted({ doc, page, rotation, zoom, success: true });
-    })().catch((e) => {
-      if (!cancelled) {
-        setCompleted({ doc, page, rotation, zoom, success: false });
-        onError(e);
-      }
-    });
-    return () => {
-      cancelled = true;
-      render?.cancel();
-    };
-  }, [doc, page, rotation, zoom, onError]);
   useLayoutEffect(() => {
     if (view) onViewReady();
   }, [view, onViewReady]);
@@ -240,7 +192,7 @@ export default function DocumentView({
     >
       <canvas ref={canvas} />
       {loading && <div className="rendering">Rendering page…</div>}
-      {view && currentRender && completed.success && (
+      {view && ready && (
         <svg
           ref={surface}
           style={tool === "text-select" ? { pointerEvents: "none" } : undefined}
@@ -448,8 +400,7 @@ export default function DocumentView({
       {(tool === "text-select" ||
         searchHighlights?.matches.some((m) => m.page === page)) &&
         textViewport &&
-        currentRender &&
-        completed.success && (
+        ready && (
           <PDFTextLayer
             doc={doc}
             page={page}

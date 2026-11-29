@@ -1,6 +1,13 @@
 /// <reference types="vite/client" />
 type DocumentCommand =
-  "open" | "new" | "save" | "save-all" | "close" | "next" | "previous";
+  | "open"
+  | "new"
+  | "save"
+  | "save-all"
+  | "close"
+  | "next"
+  | "previous"
+  | "review";
 interface Window {
   desktop?: {
     openFiles(): Promise<{ name: string; data: Uint8Array }[]>;
