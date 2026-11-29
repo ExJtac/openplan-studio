@@ -45,6 +45,7 @@ test("native viewport order chooses the first point, preserves independent units
     "native.pdf",
   );
   expect(project.scaleRegions).toHaveLength(4);
+  expect(coverage.reasons.join(" ")).toContain("decimal ft units");
   expect(project.regionSelection).toEqual({ 0: "pdf", 1: "pdf" });
   expect(project.viewportSources[0].entries[2].reason).toMatch(/rectilinear/);
   expect(coverage.reasons.join(" ")).toContain("Geographic region");

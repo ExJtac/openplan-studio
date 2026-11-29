@@ -119,7 +119,17 @@ function formats(
       );
     if (i > 0 && meters >= previous!)
       throw new Error("Compound measurement units must decrease in size.");
-    rows.push({ label, meters, factor });
+    const style = dict.lookup(PDFName.of("F")),
+      precision = dict.lookup(PDFName.of("D"));
+    const customFormat =
+      (style !== undefined &&
+        (!(style instanceof PDFName) || style.asString() !== "/D")) ||
+      (precision !== undefined &&
+        (!(precision instanceof PDFNumber) || precision.asNumber() !== 100)) ||
+      ["FD", "RT", "RD", "PS", "SS", "O"].some((key) =>
+        dict.has(PDFName.of(key)),
+      );
+    rows.push({ label, meters, factor, customFormat });
     previous = meters;
   }
   return rows;
@@ -157,6 +167,9 @@ export function readMeasure(dict: PDFDict): { scale: Scale; notes: string[] } {
     label,
   });
   const notes =
+    [...x, ...y, ...d, ...a].some((f) => f.customFormat) ||
+    dict.has(PDFName.of("T")) ||
+    dict.has(PDFName.of("S")) ||
     x.length > 1 ||
     y.length > 1 ||
     d.length > 1 ||
