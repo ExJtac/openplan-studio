@@ -100,7 +100,15 @@ try {
     );
     const directory = path.join(root, "Installed application");
     const executable = path.join(directory, product + ".exe");
-    const env = { ...process.env, OPENPLAN_INSTALL_PRODUCT: product };
+    const env = {
+      ...process.env,
+      OPENPLAN_INSTALL_PRODUCT: product,
+      OPENPLAN_INSTALL_GUID: pkg.build.nsis.guid,
+    };
+    assert.ok(
+      env.OPENPLAN_INSTALL_GUID,
+      "Pin the Windows application GUID before installation testing.",
+    );
     const powershell = (source) =>
       command(
         "powershell.exe",
@@ -116,7 +124,13 @@ try {
       JSON.parse(
         powershell(`
       $ErrorActionPreference = 'Stop'
-      $records = @(Get-ItemProperty 'HKCU:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*','HKLM:\\Software\\WOW6432Node\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\*' -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -eq $env:OPENPLAN_INSTALL_PRODUCT } | Select-Object InstallLocation, UninstallString)
+      $records = @(foreach ($root in @('HKCU:\\Software','HKLM:\\Software','HKCU:\\Software\\WOW6432Node','HKLM:\\Software\\WOW6432Node')) {
+        $installation = Get-ItemProperty -LiteralPath (Join-Path $root $env:OPENPLAN_INSTALL_GUID) -ErrorAction SilentlyContinue
+        $uninstall = Get-ItemProperty -LiteralPath (Join-Path $root ('Microsoft\\Windows\\CurrentVersion\\Uninstall\\' + $env:OPENPLAN_INSTALL_GUID)) -ErrorAction SilentlyContinue
+        if (($null -ne $installation) -or ($null -ne $uninstall)) {
+          [PSCustomObject]@{ InstallLocation = $installation.InstallLocation; UninstallString = $uninstall.UninstallString; HasInstallation = ($null -ne $installation); HasUninstall = ($null -ne $uninstall) }
+        }
+      })
       ConvertTo-Json -Compress -InputObject $records
     `),
       );
@@ -140,6 +154,12 @@ try {
       );
       const records = registrations();
       assert.equal(records.length, 1);
+      assert.equal(records[0].HasInstallation, true);
+      assert.equal(records[0].HasUninstall, true);
+      assert.equal(
+        records[0].UninstallString,
+        `"${path.join(directory, `Uninstall ${product}.exe`)}" /currentuser`,
+      );
       assert.equal(
         path.resolve(records[0].InstallLocation).toLowerCase(),
         path.resolve(directory).toLowerCase(),

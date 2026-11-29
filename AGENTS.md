@@ -8,6 +8,7 @@ Build an independent, open-source desktop drawing review application. Preserve o
 - Preserve document bytes, markup identity, layers, units, and source page associations across save/reopen and page operations. Project format 11 maps working pages through `pageSources` to immutable original files; repeated sheets must not create fake originals or share mutable markup/group/scale identities. Interpret older contiguous ranges only at the project migration boundary. Sheet revisions retain predecessors and record lineage; navigation resolves excluded predecessors to included revisions through the shared model owner.
 - Add tests for meaningful behavior at public UI or owning boundaries. Use numeric tolerances for floating-point measurements.
 - Run `npm run build`, `npm test`, and relevant Playwright tests. Run `node scripts/desktop-smoke.mjs` for desktop changes. Package on each target OS before claiming it verified.
+- Keep the explicit Windows NSIS GUID stable across releases; installer identity and registry checks read the same configuration.
 - Keep dependencies pinned and license notices intact. Use native code and original assets; do not copy proprietary implementation or branding.
 - Keep feature plans and task lists in GitHub issues. README describes implemented behavior and limitations.
 
