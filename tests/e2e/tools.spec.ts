@@ -277,6 +277,9 @@ test("corrupt storage is recoverable, failed writes retain library state, and in
   await page.evaluate(() => {
     window.desktop = {
       saveFile: async () => false,
+      onSelectAll: () => () => {},
+      selectAllText: async () => {},
+      writeTextClipboard: async () => {},
       writeMarkupClipboard: async () => {},
       readMarkupClipboard: async () => "",
     };

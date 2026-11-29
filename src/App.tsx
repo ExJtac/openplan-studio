@@ -1,3 +1,4 @@
+import { loadingText, type PDFTextSelection } from "./PDFTextLayer";
 import ToolChest from "./ToolChest";
 import {
   emptyToolLibrary,
@@ -37,6 +38,7 @@ import type { PDFDocumentProxy } from "pdfjs-dist";
 import {
   ArrowUpRight,
   MousePointer2,
+  TextSelect,
   Minus,
   Square,
   Circle,
@@ -127,6 +129,7 @@ import { inspectAnnotations, type AnnotationCoverage } from "./annotation-data";
 import { prepareRenderingSource } from "./rendering-source";
 const tools = [
   ["select", "Select", MousePointer2],
+  ["text-select", "Select PDF text", TextSelect],
   ["line", "Line", Minus],
   ["arrow", "Arrow", ArrowUpRight],
   ["rectangle", "Rectangle", Square],
@@ -191,6 +194,8 @@ export default function App() {
     [zoom, setZoom] = useState(0.9),
     [tool, setTool] = useState<Tool>("select"),
     [selected, setSelected] = useState<string[]>([]);
+  const textSelection = useRef<PDFTextSelection>(null);
+  const [textState, setTextState] = useState(loadingText);
   const [groupMembers, setGroupMembers] = useState(false),
     [groupName, setGroupName] = useState("");
   const [draft, setDraft] = useState<Markup | null>(null),
@@ -968,7 +973,7 @@ export default function App() {
     kind:
       tool === "calibrate"
         ? "length"
-        : tool === "select"
+        : tool === "select" || tool === "text-select"
           ? "line"
           : tool === "region"
             ? "rectangle"
@@ -1085,6 +1090,15 @@ export default function App() {
     }
     commit(current);
   };
+  const copyPDFText = () => {
+    const text = textSelection.current?.text();
+    if (!text) return;
+    void run("Copying PDF text…", async () => {
+      if (window.desktop) await window.desktop.writeTextClipboard(text);
+      else await navigator.clipboard.writeText(text);
+      setNotice(`${text.length} character(s) copied from PDF text.`);
+    });
+  };
   const pickTool = (t: Tool) => {
     setActiveSaved(null);
     setWorkingDraft(null);
@@ -1112,6 +1126,22 @@ export default function App() {
     return () => window.removeEventListener("beforeunload", before);
   }, [dirty]);
   useEffect(() => {
+    const selectContent = () => {
+      if (tool === "text-select") textSelection.current?.selectAll();
+      else selectAll();
+    };
+    const removeSelectAll = window.desktop?.onSelectAll(() => {
+      if (busy) return;
+      if (
+        !doc ||
+        document.querySelector('[role="dialog"]') ||
+        document.activeElement?.closest(
+          "input,textarea,select,[contenteditable]",
+        )
+      ) {
+        void window.desktop?.selectAllText().catch(reportError);
+      } else selectContent();
+    });
     const handler = (e: KeyboardEvent) => {
       const input = (e.target as HTMLElement).closest(
         "input,textarea,select,[contenteditable]",
@@ -1139,7 +1169,12 @@ export default function App() {
         const key = e.key.toLowerCase();
         if (["a", "c", "x", "v", "d"].includes(key) && doc) {
           e.preventDefault();
-          if (key === "a") selectAll();
+          if (tool === "text-select") {
+            if (key === "a") selectContent();
+            if (key === "c") copyPDFText();
+            return;
+          }
+          if (key === "a") selectContent();
           if (key === "c") copySelection();
           if (key === "x") copySelection(true);
           if (key === "v") pasteSelection();
@@ -1170,6 +1205,7 @@ export default function App() {
           useSavedTool(saved, set);
         }
       }
+      if (tool === "text-select") return;
       if (e.key === "Enter") finish();
       if (e.key === "Delete" || e.key === "Backspace") {
         e.preventDefault();
@@ -1192,6 +1228,10 @@ export default function App() {
       )
         return;
       e.preventDefault();
+      if (tool === "text-select") {
+        if (e.type === "copy") copyPDFText();
+        return;
+      }
       if (e.type === "paste")
         pasteSelection(e.clipboardData?.getData("text/plain") || undefined);
       else copySelection(e.type === "cut");
@@ -1200,6 +1240,7 @@ export default function App() {
     for (const event of ["copy", "cut", "paste"])
       window.addEventListener(event, clipboardHandler as EventListener);
     return () => {
+      removeSelectAll?.();
       window.removeEventListener("keydown", handler);
       for (const event of ["copy", "cut", "paste"])
         window.removeEventListener(event, clipboardHandler as EventListener);
@@ -1665,7 +1706,7 @@ export default function App() {
                   key={id}
                   className={
                     (tool === id ? "active " : "") +
-                    (i === 9 ? "tool-divider" : "")
+                    (i === 10 ? "tool-divider" : "")
                   }
                   title={name}
                   aria-label={name}
@@ -1678,7 +1719,37 @@ export default function App() {
               ))}
             </div>
           </div>
-          {doc && (
+          {doc && tool === "text-select" && (
+            <div
+              className="selection-toolbar text-selection-toolbar"
+              aria-label="PDF text selection"
+            >
+              <span>{textState.selected} characters selected</span>
+              <button
+                disabled={!textState.ready || !!busy}
+                onClick={() => textSelection.current?.selectAll()}
+              >
+                Select page text
+              </button>
+              <button
+                disabled={!textState.selected || !!busy}
+                onPointerDown={(e) => e.preventDefault()}
+                onClick={copyPDFText}
+              >
+                Copy selected text
+              </button>
+              <button
+                disabled={!textState.selected || !!busy}
+                onClick={() => textSelection.current?.clear()}
+              >
+                Clear text selection
+              </button>
+              <span role="status" className="text-selection-status">
+                {textState.message}
+              </span>
+            </div>
+          )}
+          {doc && tool !== "text-select" && (
             <div className="selection-toolbar" aria-label="Markup selection">
               <span>{selectedMarkups.length} selected</span>
               <button onClick={selectAll} disabled={!!busy}>
@@ -1798,6 +1869,8 @@ export default function App() {
                 draft={draft}
                 selected={selected}
                 groupMembers={groupMembers}
+                textSelectionRef={textSelection}
+                onTextState={setTextState}
                 onPlace={
                   activeSaved?.tool.mode === "drawing"
                     ? placeSavedTool

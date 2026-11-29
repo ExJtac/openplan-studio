@@ -235,8 +235,8 @@ try {
   await page
     .getByRole("button", { name: "Add scale region", exact: true })
     .click();
-  const surface = await page.getByTestId("drawing-surface").boundingBox();
   const draw = async (a, b, c, d) => {
+    const surface = await page.getByTestId("drawing-surface").boundingBox();
     await page.mouse.move(
       surface.x + a * surface.width,
       surface.y + b * surface.height,
@@ -507,9 +507,11 @@ try {
         ),
     );
   });
-  await page
-    .getByRole("button", { name: "Select sheet markups", exact: true })
-    .click();
+  await page.getByRole("button", { name: "Select", exact: true }).click();
+  await app.evaluate(({ Menu }) =>
+    Menu.getApplicationMenu().getMenuItemById("select-all").click(),
+  );
+  await page.getByText("1 selected", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Copy", exact: true }).click();
   await page.getByText(/1 markup\(s\) copied/).waitFor();
   const clipboardText = await app.evaluate(async ({ clipboard }) => {
@@ -643,6 +645,90 @@ try {
       .count(),
     2,
   );
+  // Exercise the text layer and real clipboard through both toolbar and native
+  // Edit/Copy. The existing clipboard snapshot is restored by the outer owner.
+  const textPDF = await PDFDocument.create();
+  textPDF
+    .addPage([600, 400])
+    .drawText("Desktop text copy", { x: 50, y: 300, size: 20 });
+  await page.getByRole("button", { name: "Save project", exact: true }).click();
+  await page.getByText("Editable project saved", { exact: true }).waitFor();
+  await page.getByLabel("Open PDF or project").setInputFiles({
+    name: "desktop-text.pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.from(await textPDF.save()),
+  });
+  await page.getByText("Document opened locally", { exact: true }).waitFor();
+  await page
+    .getByRole("button", { name: "Select PDF text", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Select page text", exact: true })
+    .click();
+  await page
+    .getByRole("button", { name: "Copy selected text", exact: true })
+    .click();
+  await page
+    .getByText("17 character(s) copied from PDF text.", { exact: true })
+    .waitFor();
+  assert.equal(
+    await app.evaluate(async ({ clipboard }) => {
+      const text = await clipboard.readText();
+      globalThis.__openplanOwnedClipboard = text;
+      return text;
+    }),
+    "Desktop text copy",
+  );
+  await app.evaluate(async ({ clipboard }) => {
+    globalThis.__openplanOwnedClipboard = "native menu copy control";
+    await clipboard.writeText(globalThis.__openplanOwnedClipboard);
+  });
+  await page.getByTestId("pdf-text-layer").focus();
+  await app.evaluate(({ BrowserWindow }) =>
+    BrowserWindow.getAllWindows()[0].webContents.copy(),
+  );
+  await page.waitForFunction(
+    async () =>
+      (await window.desktop.readMarkupClipboard()) === "Desktop text copy",
+  );
+  await app.evaluate(() => {
+    globalThis.__openplanOwnedClipboard = "Desktop text copy";
+  });
+  await page
+    .getByRole("button", { name: "Clear text selection", exact: true })
+    .click();
+  await page.getByTestId("pdf-text-layer").focus();
+  await page.keyboard.press(
+    process.platform === "darwin" ? "Meta+a" : "Control+a",
+  );
+  assert.equal(
+    await page.evaluate(() => window.getSelection()?.toString()),
+    "Desktop text copy",
+  );
+  await page
+    .getByRole("button", { name: "Clear text selection", exact: true })
+    .click();
+  await page.getByTestId("pdf-text-layer").focus();
+  await app.evaluate(({ Menu }) =>
+    Menu.getApplicationMenu().getMenuItemById("select-all").click(),
+  );
+  await page.waitForFunction(
+    () => window.getSelection()?.toString() === "Desktop text copy",
+  );
+  const textInput = page.getByRole("textbox", {
+    name: "Label / comment",
+    exact: true,
+  });
+  await textInput.fill("Keep input editing");
+  await app.evaluate(({ Menu }) =>
+    Menu.getApplicationMenu().getMenuItemById("select-all").click(),
+  );
+  await page.waitForFunction(() => {
+    const input = document.activeElement;
+    return (
+      input.selectionStart === 0 && input.selectionEnd === input.value.length
+    );
+  });
   assert.deepEqual(errors, []);
 } finally {
   try {
@@ -670,5 +756,5 @@ try {
   }
 }
 console.log(
-  "Desktop smoke passed: sandboxed PDF viewing, native project save/reopen, cancellation, editable PDF export/reopen, native sheet extraction, PDF insertion, original-file recovery, bookmark navigation and non-destructive crop save/export/reopen, fixed scale-region measurements, scale presets, batch assignment, region boundary redraw, native viewport import/export/reopen, foreign measurement conversion/project reopening, system markup clipboard, multi-selection batch edit/delete/undo and persistent group save/reopen/copy/paste and tool-library save/reload/place/export/import in an isolated profile.",
+  "Desktop smoke passed: sandboxed PDF viewing, native project save/reopen, cancellation, editable PDF export/reopen, native sheet extraction, PDF insertion, original-file recovery, bookmark navigation and non-destructive crop save/export/reopen, fixed scale-region measurements, scale presets, batch assignment, region boundary redraw, native viewport import/export/reopen, foreign measurement conversion/project reopening, system markup clipboard, multi-selection batch edit/delete/undo and persistent group save/reopen/copy/paste and tool-library save/reload/place/export/import, PDF text selection and toolbar/native menu clipboard copying in an isolated profile.",
 );

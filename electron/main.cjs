@@ -114,6 +114,16 @@ app
       )
         throw new Error("Untrusted desktop request");
     };
+    ipcMain.handle("select-all-text", (event) => {
+      trustedRequest(event);
+      main.webContents.selectAll();
+    });
+    ipcMain.handle("write-text-clipboard", (event, text) => {
+      trustedRequest(event);
+      if (typeof text !== "string")
+        throw new Error("Invalid text clipboard data");
+      return clipboard.writeText(text);
+    });
     ipcMain.handle("write-markup-clipboard", (event, text) => {
       trustedRequest(event);
       if (typeof text !== "string")
@@ -191,7 +201,12 @@ app
             { role: "cut" },
             { role: "copy" },
             { role: "paste" },
-            { role: "selectAll" },
+            {
+              id: "select-all",
+              label: "Select All",
+              accelerator: "CmdOrCtrl+A",
+              click: () => main?.webContents.send("select-all"),
+            },
           ],
         },
         {

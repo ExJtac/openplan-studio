@@ -25,7 +25,7 @@ export const kinds = [
   "path",
 ] as const;
 export type Kind = (typeof kinds)[number];
-export type Tool = Kind | "select" | "calibrate" | "region";
+export type Tool = Kind | "select" | "text-select" | "calibrate" | "region";
 export const units = { ft: 0.3048, in: 0.0254, m: 1, mm: 0.001 };
 export type Unit = keyof typeof units;
 export const scaleSchema = z.object({

@@ -1,5 +1,9 @@
+import PDFTextLayer, {
+  type PDFTextSelection,
+  type TextSelectionState,
+} from "./PDFTextLayer";
 import { selectableUnits, selectMarkup } from "./markup-groups";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState, type Ref } from "react";
 import type { PDFDocumentProxy, PageViewport, RenderTask } from "pdfjs-dist";
 import type { Markup, Point, Project, Tool } from "./model";
 import { pointBounds, sheetMarkups } from "./markup-editing";
@@ -14,6 +18,8 @@ export default function DocumentView({
   draft,
   selected,
   groupMembers,
+  textSelectionRef,
+  onTextState,
   onPoint,
   onPlace,
   onDrag,
@@ -33,6 +39,8 @@ export default function DocumentView({
   draft: Markup | null;
   selected: string[];
   groupMembers: boolean;
+  textSelectionRef: Ref<PDFTextSelection>;
+  onTextState: (state: TextSelectionState) => void;
   onPoint: (p: Point) => void;
   onPlace?: (p: Point) => void;
   onDrag: (p: Point) => void;
@@ -98,6 +106,10 @@ export default function DocumentView({
     zoom: number;
     success: boolean;
   } | null>(null);
+  const textViewport = useMemo(
+    () => view?.clone({ scale: zoom }),
+    [view, zoom],
+  );
   const currentRender =
     completed?.doc === doc &&
     completed.page === page &&
@@ -216,6 +228,7 @@ export default function DocumentView({
       {view && currentRender && completed.success && (
         <svg
           ref={surface}
+          style={tool === "text-select" ? { pointerEvents: "none" } : undefined}
           data-testid="drawing-surface"
           data-source-page={page + 1}
           className={
@@ -224,7 +237,7 @@ export default function DocumentView({
           }
           viewBox={`0 0 ${view.width} ${view.height}`}
           onPointerDown={(e) => {
-            if (e.button !== 0) return;
+            if (e.button !== 0 || tool === "text-select") return;
             e.preventDefault();
             if (onPlace) {
               onPlace(point(e));
@@ -417,6 +430,18 @@ export default function DocumentView({
           )}
         </svg>
       )}
+      {tool === "text-select" &&
+        textViewport &&
+        currentRender &&
+        completed.success && (
+          <PDFTextLayer
+            doc={doc}
+            page={page}
+            viewport={textViewport}
+            selectionRef={textSelectionRef}
+            onState={onTextState}
+          />
+        )}
     </div>
   );
 }
