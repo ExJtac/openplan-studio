@@ -1,5 +1,8 @@
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
+import { realpath } from "node:fs";
+import { promisify } from "node:util";
+const nativePath = promisify(realpath.native);
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { ensureArtifacts } from "./artifacts.cjs";
@@ -52,7 +55,11 @@ function smoke(executable) {
     env: { ...process.env, OPENPLAN_EXECUTABLE: executable },
   });
 }
-const root = await fs.mkdtemp(path.join(artifacts.root, "installation-"));
+// Resolve the fresh directory at its owner: Windows temporary paths can use
+// 8.3 aliases, while installed shortcuts return the long path to the same file.
+const root = await nativePath(
+  await fs.mkdtemp(path.join(artifacts.root, "installation-")),
+);
 try {
   const files = releaseFiles(pkg.version);
   if (process.platform === "darwin") {
@@ -116,7 +123,10 @@ try {
           "-NoProfile",
           "-NonInteractive",
           "-EncodedCommand",
-          Buffer.from(source, "utf16le").toString("base64"),
+          Buffer.from(
+            "$ProgressPreference = 'SilentlyContinue'\n" + source,
+            "utf16le",
+          ).toString("base64"),
         ],
         { capture: true, env },
       ).stdout.trim();
@@ -156,13 +166,19 @@ try {
       assert.equal(records.length, 1);
       assert.equal(records[0].HasInstallation, true);
       assert.equal(records[0].HasUninstall, true);
-      assert.equal(
+      const uninstallCommand = /^"([^"\r\n]+)" \/currentuser$/.exec(
         records[0].UninstallString,
-        `"${path.join(directory, `Uninstall ${product}.exe`)}" /currentuser`,
+      );
+      assert.ok(uninstallCommand, "Unexpected per-user uninstall command.");
+      assert.equal(
+        (await nativePath(uninstallCommand[1])).toLowerCase(),
+        (
+          await nativePath(path.join(directory, `Uninstall ${product}.exe`))
+        ).toLowerCase(),
       );
       assert.equal(
-        path.resolve(records[0].InstallLocation).toLowerCase(),
-        path.resolve(directory).toLowerCase(),
+        (await nativePath(records[0].InstallLocation)).toLowerCase(),
+        (await nativePath(directory)).toLowerCase(),
       );
       const link = JSON.parse(
         powershell(`
@@ -175,8 +191,8 @@ try {
       );
       shortcut = link.path;
       assert.equal(
-        path.resolve(link.target).toLowerCase(),
-        path.resolve(executable).toLowerCase(),
+        (await nativePath(link.target)).toLowerCase(),
+        (await nativePath(executable)).toLowerCase(),
       );
       smoke(executable);
     } finally {

@@ -1,6 +1,9 @@
 import { _electron as electron } from "playwright";
 import assert from "node:assert/strict";
 import fs from "node:fs/promises";
+import { realpath } from "node:fs";
+import { promisify } from "node:util";
+const nativePath = promisify(realpath.native);
 import path from "node:path";
 import {
   PDFDocument,
@@ -32,8 +35,8 @@ try {
   if (process.env.OPENPLAN_EXECUTABLE) {
     assert.equal(await app.evaluate(({ app }) => app.isPackaged), true);
     assert.equal(
-      await fs.realpath(await app.evaluate(({ app }) => app.getPath("exe"))),
-      await fs.realpath(process.env.OPENPLAN_EXECUTABLE),
+      await nativePath(await app.evaluate(({ app }) => app.getPath("exe"))),
+      await nativePath(process.env.OPENPLAN_EXECUTABLE),
     );
     const metadata = JSON.parse(await fs.readFile("package.json", "utf8"));
     assert.equal(
