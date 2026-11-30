@@ -142,4 +142,182 @@ export async function verifyDesktopNavigationEditing(
   console.log(
     "Native bookmark/link editing passed: drawing, create, undo/redo, original preservation, native save/reopen and both PDF exports.",
   );
+  await verifyExternalAutomaticLinks(app, page, folder);
+}
+
+async function verifyExternalAutomaticLinks(app, page, folder) {
+  const pdf = await PDFDocument.create();
+  for (let i = 0; i < 2; i++)
+    pdf
+      .addPage([500, 400])
+      .drawText("SEE A101 / A101", { x: 60, y: 300, size: 18 });
+  const original = await pdf.save(),
+    source = path.join(folder, "automatic-original.pdf");
+  await fs.writeFile(source, original);
+  await page.getByLabel("Open PDF or project").setInputFiles(source);
+  await page.getByText("Document opened locally", { exact: true }).waitFor();
+  await page
+    .getByRole("button", { name: "Automatic links", exact: true })
+    .click();
+  const auto = page.getByRole("dialog", {
+    name: "Automatic PDF links",
+    exact: true,
+  });
+  await auto.getByLabel("Reference text", { exact: true }).fill("A101");
+  await auto.getByLabel("Link destination").selectOption("uri");
+  const url = "https://example.com/specification.pdf#page=8";
+  await auto.getByLabel("External URL", { exact: true }).fill(url);
+  await auto
+    .getByRole("button", { name: "Preview links", exact: true })
+    .click();
+  await auto
+    .getByRole("button", { name: "Create 4 links", exact: true })
+    .click();
+  await auto.waitFor({ state: "hidden" });
+  const links = page.getByRole("link", { name: "PDF link: A101", exact: true });
+  await links.first().waitFor();
+  assert.equal(await links.count(), 2);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await links.first().waitFor({ state: "hidden" });
+  await page.getByRole("button", { name: "Redo", exact: true }).click();
+  await links.first().waitFor();
+  // Intercept only the OS browser boundary and native confirmation, retaining real IPC.
+  await app.evaluate(({ shell, dialog }) => {
+    globalThis.openplanExternalCheck = {
+      urls: [],
+      prompts: [],
+      response: 0,
+      open: shell.openExternal,
+      message: dialog.showMessageBox,
+    };
+    shell.openExternal = async (url) => {
+      globalThis.openplanExternalCheck.urls.push(url);
+    };
+    dialog.showMessageBox = async (_window, options) => {
+      globalThis.openplanExternalCheck.prompts.push(options);
+      return {
+        response: globalThis.openplanExternalCheck.response,
+        checkboxChecked: false,
+      };
+    };
+  });
+  try {
+    await links.first().click();
+    await page.locator(".busy-shield").waitFor({ state: "hidden" });
+    assert.deepEqual(
+      await app.evaluate(() => globalThis.openplanExternalCheck.urls),
+      [],
+    );
+    await app.evaluate(() => {
+      globalThis.openplanExternalCheck.response = 1;
+    });
+    await links.first().click();
+    await page.locator(".busy-shield").waitFor({ state: "hidden" });
+    assert.deepEqual(
+      await app.evaluate(() => globalThis.openplanExternalCheck.urls),
+      [url],
+    );
+    const prompts = await app.evaluate(
+      () => globalThis.openplanExternalCheck.prompts,
+    );
+    assert.equal(prompts.length, 2);
+    assert.equal(prompts[1].detail, url);
+    assert.equal(prompts[1].defaultId, 0);
+    assert.equal(
+      await page
+        .getByRole("button", { name: "Previous view", exact: true })
+        .isDisabled(),
+      true,
+    );
+    for (const invalid of [
+      "file:///tmp/private.pdf",
+      "javascript:alert(1)",
+      "https://name:secret@example.com/",
+    ])
+      assert.equal(
+        await page.evaluate(async (value) => {
+          try {
+            await window.desktop.openExternal(value);
+            return false;
+          } catch {
+            return true;
+          }
+        }, invalid),
+        true,
+      );
+    assert.deepEqual(
+      await app.evaluate(() => globalThis.openplanExternalCheck.urls),
+      [url],
+    );
+  } finally {
+    await app.evaluate(({ shell, dialog }) => {
+      shell.openExternal = globalThis.openplanExternalCheck.open;
+      dialog.showMessageBox = globalThis.openplanExternalCheck.message;
+      delete globalThis.openplanExternalCheck;
+    });
+  }
+  const verify = async (bytes) => {
+    const parsed = await PDFDocument.load(bytes);
+    for (const sheet of parsed.getPages()) {
+      const annots = sheet.node.Annots();
+      assert.equal(annots.size(), 2);
+      for (const ref of annots.asArray()) {
+        const dict = parsed.context.lookup(ref, PDFDict);
+        assert.equal(
+          dict
+            .lookup(PDFName.of("A"), PDFDict)
+            .lookup(PDFName.of("URI"))
+            .decodeText(),
+          url,
+        );
+        assert.equal(dict.lookup(PDFName.of("QuadPoints"), PDFArray).size(), 8);
+      }
+    }
+  };
+  const saved = path.join(folder, "automatic-links.ops");
+  await app.evaluate(({ dialog }, file) => {
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath: file });
+  }, saved);
+  await page.getByRole("button", { name: "Save project", exact: true }).click();
+  await page.getByText("Editable project saved", { exact: true }).waitFor();
+  const archive = await JSZip.loadAsync(await fs.readFile(saved));
+  const project = JSON.parse(
+    await archive.file("project.json").async("string"),
+  );
+  assert.deepEqual(
+    await archive
+      .file(`sources/${project.sourceDocuments[0].id}.pdf`)
+      .async("uint8array"),
+    original,
+  );
+  await verify(await archive.file("document.pdf").async("uint8array"));
+  for (const mode of ["annotations", "flattened"]) {
+    const file = path.join(folder, `automatic-${mode}.pdf`);
+    await app.evaluate(({ dialog }, file) => {
+      dialog.showSaveDialog = async () => ({ canceled: false, filePath: file });
+    }, file);
+    await page.getByLabel("PDF export mode").selectOption(mode);
+    await page.getByRole("button", { name: "Export PDF", exact: true }).click();
+    await page.locator(".busy-shield").waitFor({ state: "hidden" });
+    await verify(await fs.readFile(file));
+  }
+  await page.getByLabel("Open PDF or project").setInputFiles(saved);
+  await page.getByText("Document opened locally", { exact: true }).waitFor();
+  await page
+    .getByRole("button", { name: "Automatic links", exact: true })
+    .click();
+  await auto.getByLabel("Reference text", { exact: true }).fill("A101");
+  await auto
+    .getByRole("button", { name: "Preview links", exact: true })
+    .click();
+  await auto
+    .getByText(
+      "0 candidate links · 2 sheets examined · 4 overlapping or outside-crop matches skipped.",
+      { exact: true },
+    )
+    .waitFor();
+  await auto.getByRole("button", { name: "Close", exact: true }).click();
+  console.log(
+    "Native external/automatic links passed: exact URL confirmation/cancel/browser handoff, unsafe protocol rejection, batch undo/redo, glyph quads, duplicate prevention, original preservation, project reopen and both PDF exports.",
+  );
 }

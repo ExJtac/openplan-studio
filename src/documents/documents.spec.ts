@@ -32,6 +32,7 @@ async function installBridge(page: Page) {
     };
     Object.assign(window, { documentTest: state });
     window.desktop = {
+      openExternal: async () => false,
       openFiles: async () => [],
       onDocumentCommand: () => () => {},
       onEditCommand: () => () => {},

@@ -1,3 +1,4 @@
+import { externalURL } from "../../electron/external-url.mjs";
 import {
   PDFArray,
   PDFDict,
@@ -26,13 +27,14 @@ export type DestinationView =
   | { kind: "FitH" | "FitBH"; top: number | null }
   | { kind: "FitV" | "FitBV"; left: number | null }
   | { kind: "FitR"; left: number; bottom: number; right: number; top: number };
-export type LocalTarget =
+export type NavigationTarget =
   | {
       kind: "page";
       page: number;
       view: DestinationView | null;
       warning?: string;
     }
+  | { kind: "uri"; url: string }
   | { kind: "unavailable"; reason: string }
   | { kind: "group" };
 
@@ -59,7 +61,7 @@ export function createTargetReader(pdf: PDFDocument, warnings: Set<string>) {
       oldDests: undefined,
     };
   }
-  const destination = (raw: PDFObject | undefined): LocalTarget => {
+  const destination = (raw: PDFObject | undefined): NavigationTarget => {
     const array = resolveDestinationArray(pdf, raw, names);
     const first = array?.size() ? array.get(0) : undefined;
     const page =
@@ -75,7 +77,7 @@ export function createTargetReader(pdf: PDFDocument, warnings: Set<string>) {
       page >= pages.size
     )
       return { kind: "unavailable", reason: "Unresolved local destination" };
-    const invalid = (): LocalTarget => ({
+    const invalid = (): NavigationTarget => ({
       kind: "page",
       page,
       view: null,
@@ -132,7 +134,7 @@ export function createTargetReader(pdf: PDFDocument, warnings: Set<string>) {
     } else return invalid();
     return { kind: "page", page, view };
   };
-  return (dict: PDFDict): LocalTarget => {
+  return (dict: PDFDict): NavigationTarget => {
     let raw = dict.get(PDFName.of("Dest"));
     const action = resolve(dict.get(PDFName.of("A")));
     if (raw !== undefined && action !== undefined)
@@ -140,16 +142,30 @@ export function createTargetReader(pdf: PDFDocument, warnings: Set<string>) {
     if (action !== undefined) {
       if (!(action instanceof PDFDict))
         return { kind: "unavailable", reason: "Malformed PDF action" };
+      if (action.has(PDFName.of("Next")))
+        warnings.add(
+          "Additional PDF actions are not executed; only the primary destination is followed.",
+        );
+      if (resolve(action.get(PDFName.of("S"))) === PDFName.of("URI")) {
+        const uri = resolve(action.get(PDFName.of("URI")));
+        try {
+          if (!(uri instanceof PDFString || uri instanceof PDFHexString))
+            throw new Error("Malformed PDF URL");
+          // Relative URLs require a catalog base; do not guess a filesystem or web base.
+          return { kind: "uri", url: externalURL(uri.decodeText()) };
+        } catch (error) {
+          return {
+            kind: "unavailable",
+            reason: error instanceof Error ? error.message : String(error),
+          };
+        }
+      }
       if (resolve(action.get(PDFName.of("S"))) !== PDFName.of("GoTo"))
         return {
           kind: "unavailable",
           reason: "External or unsupported action",
         };
       raw = action.get(PDFName.of("D"));
-      if (action.has(PDFName.of("Next")))
-        warnings.add(
-          "Additional PDF actions are not executed; only the local destination is followed.",
-        );
       if (raw === undefined)
         return { kind: "unavailable", reason: "Missing local destination" };
     }
@@ -161,7 +177,7 @@ export type PageLink = {
   id: number;
   label: string;
   rect: [number, number, number, number];
-  target: LocalTarget;
+  target: NavigationTarget;
 };
 export function readPageLinks(
   pdf: PDFDocument,

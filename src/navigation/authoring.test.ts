@@ -39,7 +39,10 @@ test("bookmark edits preserve unknown actions, unicode, closed hierarchy counts,
   const parsed = await PDFDocument.load(renamed.pdf),
     tree = readOutline(parsed);
   expect(tree.entries[1].title).toBe("Reference Ω");
-  expect(tree.entries[1].target.kind).toBe("unavailable");
+  expect(tree.entries[1].target).toEqual({
+    kind: "uri",
+    url: "https://example.com/",
+  });
   expect(
     tree.nodes
       .get(1)!
@@ -313,4 +316,106 @@ test("navigation authoring retains calibrated native markup bindings through ren
       .target,
   ).toMatchObject({ page: 1 });
   expect(Object.values(copied.snapshot.originals)).toEqual([f.source]);
+});
+
+test("external destinations and atomic automatic batches preserve originals and reject unsafe or malformed targets", async () => {
+  const current = snapshot((await navigationFixture()).bytes);
+  const rect: [number, number, number, number] = [20, 20, 100, 40];
+  const quads = [
+    { x: 20, y: 40 },
+    { x: 100, y: 40 },
+    { x: 20, y: 20 },
+    { x: 100, y: 20 },
+  ];
+  const url = "https://example.com/drawings.pdf#page=3";
+  const changed = await editNavigation(current, {
+    kind: "links",
+    links: [
+      {
+        kind: "link",
+        page: 0,
+        id: null,
+        label: "A101",
+        rect,
+        quads,
+        target: { kind: "uri", url },
+      },
+      {
+        kind: "link",
+        page: 1,
+        id: null,
+        label: "A101",
+        rect,
+        quads,
+        target: { kind: "page", page: 0, view: { kind: "Fit" } },
+      },
+    ],
+  });
+  const parsed = await PDFDocument.load(changed.pdf);
+  expect(readPageLinks(parsed, 0).links.at(-1)).toMatchObject({
+    target: { kind: "uri", url },
+    regions: [expect.any(Array)],
+  });
+  expect(readPageLinks(parsed, 1).links.at(-1)?.target).toMatchObject({
+    kind: "page",
+    page: 0,
+  });
+  expect(Object.values(changed.originals)).toEqual([current.pdf]);
+  const marked = await editNavigation(changed, {
+    kind: "bookmark",
+    id: null,
+    title: "Specification",
+    parent: null,
+    position: 0,
+    target: { kind: "uri", url },
+  });
+  expect(
+    readBookmarks(await PDFDocument.load(marked.pdf)).entries[0].target,
+  ).toEqual({ kind: "uri", url });
+  for (const unsafe of [
+    "javascript:alert(1)",
+    "file:///private/report.pdf",
+    "https://user:secret@example.com/",
+    "https://example.com/\nfoo",
+    "other.pdf",
+    "https://example.com/\\foo",
+  ])
+    await expect(
+      editNavigation(current, {
+        kind: "link",
+        page: 0,
+        id: null,
+        label: "Unsafe",
+        rect,
+        target: { kind: "uri", url: unsafe },
+      }),
+    ).rejects.toThrow();
+  await expect(
+    editNavigation(current, {
+      kind: "links",
+      links: [
+        {
+          kind: "link",
+          page: 0,
+          id: null,
+          label: "valid",
+          rect,
+          target: { kind: "uri", url },
+        },
+        {
+          kind: "link",
+          page: 1,
+          id: null,
+          label: "invalid",
+          rect,
+          quads: [...quads.slice(0, 3), { x: 110, y: 20 }],
+          target: { kind: "uri", url },
+        },
+      ],
+    }),
+  ).rejects.toThrow("fit within");
+  expect(current.originals).toEqual({});
+  expect(
+    readPageLinks(await PDFDocument.load(current.pdf), 0).links,
+  ).toHaveLength(2);
 });

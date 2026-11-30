@@ -94,12 +94,12 @@ test("local links and precise bookmarks restore view history without changing so
   await page.setViewportSize({ width: 980, height: 700 });
   await page.screenshot({ path: info.outputPath("navigation.png") });
   await bookmark(page, "Index");
+  const confirmation = page.waitForEvent("dialog");
+  page.once("dialog", (d) => void d.dismiss());
   await page
     .getByRole("link", { name: "PDF link: External reference" })
     .click();
-  await expect(
-    page.getByText("External or unsupported action", { exact: true }),
-  ).toBeVisible();
+  expect((await confirmation).message()).toContain("https://example.com/");
   expect(page.url()).toMatch(/127\.0\.0\.1/);
   const saving = page.waitForEvent("download");
   await page.getByRole("button", { name: "Save project", exact: true }).click();

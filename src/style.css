@@ -1881,3 +1881,32 @@ td:first-child {
 .navigation-editor-body aside button {
   justify-content: flex-start;
 }
+
+.automatic-links-dialog {
+  gap: 8px;
+}
+.automatic-links-dialog fieldset {
+  padding: 10px;
+}
+.automatic-links-dialog label {
+  margin: 6px 0;
+}
+.automatic-links-dialog .navigation-fields {
+  margin: 8px 0;
+}
+.automatic-links-dialog .navigation-fields > label {
+  margin: 0;
+}
+.automatic-links-dialog > * {
+  flex-shrink: 0;
+}
+.automatic-link-results {
+  max-height: 180px;
+  overflow: auto;
+  margin: 0;
+}
+.automatic-link-results label {
+  display: flex;
+  gap: 8px;
+  padding: 2px;
+}

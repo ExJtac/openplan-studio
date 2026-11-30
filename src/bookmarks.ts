@@ -7,8 +7,11 @@ import {
   type PDFDocument,
   type PDFObject,
 } from "pdf-lib";
-import { createTargetReader, type LocalTarget } from "./navigation/targets";
-export type BookmarkTarget = LocalTarget;
+import {
+  createTargetReader,
+  type NavigationTarget,
+} from "./navigation/targets";
+export type BookmarkTarget = NavigationTarget;
 export type Bookmark = {
   id: number;
   parent: number | null;

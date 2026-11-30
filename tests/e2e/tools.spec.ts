@@ -278,6 +278,7 @@ test("corrupt storage is recoverable, failed writes retain library state, and in
   page.on("dialog", (d) => d.accept());
   await page.evaluate(() => {
     window.desktop = {
+      openExternal: async () => false,
       saveFile: async () => false,
       openFiles: async () => [],
       onDocumentCommand: () => () => {},
@@ -364,6 +365,7 @@ test("Escape stops repeat placement during a pending save without canceling or c
     .click();
   await page.evaluate(() => {
     window.desktop = {
+      openExternal: async () => false,
       openFiles: async () => [],
       onDocumentCommand: () => () => {},
       onEditCommand: () => () => {},

@@ -21,7 +21,7 @@ test("bookmarks navigate stable sheets after reorder, exclusion, insertion and p
   await expect(current).toContainText("Page 1 / 3");
   await bookmark("Unicode destination").click();
   await expect(current).toContainText("Page 3 / 3");
-  await expect(bookmark("External reference")).toBeDisabled();
+  await expect(bookmark("External reference")).toBeEnabled();
   await expect(bookmark("Missing destination")).toBeDisabled();
   await page
     .getByRole("button", { name: "Collapse Drawing set", exact: true })

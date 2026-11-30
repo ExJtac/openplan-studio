@@ -1,7 +1,7 @@
 import { useState } from "react";
 import type { BookmarkInventory } from "../bookmarks";
 import { pageNumber, type Project } from "../model";
-import type { DestinationView, LocalTarget, PageLink } from "./targets";
+import type { DestinationView, NavigationTarget, PageLink } from "./targets";
 import type { EditedTarget, NavigationEdit } from "./authoring";
 
 type Selection = { kind: "bookmark" | "link"; id: number | null };
@@ -185,8 +185,11 @@ function NavigationForm({
         : bookmarks.entries.filter((b) => b.parent === null).length + 1,
     ),
   );
-  const [mode, setMode] = useState<"keep" | "page" | "group">(
+  const [mode, setMode] = useState<"keep" | "page" | "group" | "uri">(
     existing ? "keep" : "page",
+  );
+  const [url, setUrl] = useState(
+    existing?.target.kind === "uri" ? existing.target.url : "https://",
   );
   const [targetPage, setTargetPage] = useState(initialTarget.page);
   const [viewKind, setViewKind] = useState<DestinationView["kind"]>(
@@ -234,6 +237,7 @@ function NavigationForm({
             : { kind: "delete-link", id: selection.id, page },
         );
       let target: EditedTarget | undefined;
+      if (mode === "uri") target = { kind: "uri", url };
       if (mode === "group") target = { kind: "group" };
       if (mode === "page") {
         const coordinates = Object.fromEntries(
@@ -275,12 +279,14 @@ function NavigationForm({
       setError(e instanceof Error ? e.message : String(e));
     }
   };
-  const description = (target: LocalTarget) =>
+  const description = (target: NavigationTarget) =>
     target.kind === "page"
       ? `Sheet ${pageNumber(project, target.page)} · ${target.view?.kind ?? "page only"}`
       : target.kind === "group"
         ? "Bookmark group"
-        : target.reason;
+        : target.kind === "uri"
+          ? target.url
+          : target.reason;
   return (
     <form
       onSubmit={(e) => {
@@ -360,12 +366,29 @@ function NavigationForm({
             {existing && (
               <option value="keep">Keep existing destination / action</option>
             )}
+            <option value="uri">External web / PDF URL</option>
             <option value="page">Local sheet destination</option>
             {selection.kind === "bookmark" && (
               <option value="group">Group without a destination</option>
             )}
           </select>
         </label>
+        {mode === "uri" && (
+          <label>
+            External URL
+            <input
+              aria-label="External URL"
+              type="url"
+              value={url}
+              onChange={(e) => setUrl(e.target.value)}
+              required
+            />
+            <small>
+              HTTP/HTTPS links open in your default browser after confirmation.
+              PDF URLs may include a #page= fragment.
+            </small>
+          </label>
+        )}
         {mode === "page" && (
           <>
             <div className="navigation-fields">

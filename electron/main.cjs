@@ -7,6 +7,7 @@ const {
   dialog,
   Menu,
   clipboard,
+  shell,
 } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs/promises");
@@ -163,6 +164,27 @@ app
       )
         throw new Error("Untrusted desktop request");
     };
+    ipcMain.handle("open-external", async (event, value) => {
+      trustedRequest(event);
+      const { externalURL } = await import("./external-url.mjs");
+      const url = externalURL(value);
+      if (process.platform === "win32" && url.length > 2081)
+        throw new Error(
+          "This URL exceeds the Windows browser handoff limit of 2081 characters.",
+        );
+      const choice = await dialog.showMessageBox(main, {
+        type: "question",
+        title: "Open external PDF link",
+        message: "Open this link in your default browser?",
+        detail: url,
+        buttons: ["Cancel", "Open link"],
+        defaultId: 0,
+        cancelId: 0,
+      });
+      if (choice.response !== 1) return false;
+      await shell.openExternal(url);
+      return true;
+    });
     ipcMain.handle("open-files", async (event) => {
       trustedRequest(event);
       const result = await dialog.showOpenDialog(main, {

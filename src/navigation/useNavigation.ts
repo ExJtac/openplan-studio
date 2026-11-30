@@ -8,7 +8,7 @@ import {
 } from "react";
 import type { PDFDocumentProxy, PageViewport } from "pdfjs-dist";
 import { createRevisionPageResolver, type Project } from "../model";
-import type { DestinationView, LocalTarget } from "./targets";
+import type { DestinationView, NavigationTarget } from "./targets";
 import { contentBounds } from "./content-bounds";
 import { destinationLocation, type Box, type ViewLocation } from "./geometry";
 export function useNavigation({
@@ -167,7 +167,7 @@ export function useNavigation({
     [workspace, version, onZoom],
   );
   const navigate = async (
-    target: LocalTarget,
+    target: NavigationTarget,
     history?: "back" | "forward",
   ) => {
     if (!doc || !active || !enabled) return;

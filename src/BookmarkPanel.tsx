@@ -69,15 +69,17 @@ export default function BookmarkPanel({
           const target = e.target;
           const resolved =
             target.kind === "page" ? resolveRevision(target.page) : null;
-          const included = resolved !== null;
+          const included = target.kind === "uri" || resolved !== null;
           const description =
             target.kind === "page"
               ? included
                 ? `Sheet ${pageNumber(project, resolved!)}`
                 : "Excluded sheet — restore in Organize sheets"
-              : target.kind === "unavailable"
-                ? target.reason
-                : "Bookmark group";
+              : target.kind === "uri"
+                ? target.url
+                : target.kind === "unavailable"
+                  ? target.reason
+                  : "Bookmark group";
           return (
             <li key={e.id} style={{ paddingLeft: Math.min(e.depth, 8) * 10 }}>
               {parents.has(e.id) ? (
@@ -114,7 +116,7 @@ export default function BookmarkPanel({
                     : undefined
                 }
                 onClick={() => {
-                  if (target.kind === "page" && included) onNavigate(target);
+                  if (included) onNavigate(target);
                 }}
               >
                 <span>{e.title || "Untitled bookmark"}</span>

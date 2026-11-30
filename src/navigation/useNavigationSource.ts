@@ -55,6 +55,7 @@ export function useNavigationSource(bytes: Uint8Array | null, page: number) {
     try {
       const links = current?.source?.page(page);
       return {
+        pageLinks: current?.source?.page,
         bookmarks: current?.source?.bookmarks ?? null,
         links: links?.links ?? [],
         warnings: links?.warnings ?? [],
@@ -62,6 +63,7 @@ export function useNavigationSource(bytes: Uint8Array | null, page: number) {
       };
     } catch {
       return {
+        pageLinks: current?.source?.page,
         bookmarks: current?.source?.bookmarks ?? null,
         links: [],
         warnings: ["Page links could not be read."],

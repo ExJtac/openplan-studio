@@ -1,7 +1,7 @@
 import { useId } from "react";
 import type { PageViewport } from "pdfjs-dist";
 import { createRevisionPageResolver, pageNumber, type Project } from "../model";
-import { type PageLink, type LocalTarget } from "./targets";
+import { type PageLink, type NavigationTarget } from "./targets";
 
 export default function LinkLayer({
   links,
@@ -12,7 +12,7 @@ export default function LinkLayer({
   links: PageLink[];
   project: Project;
   view: PageViewport;
-  onNavigate: (target: LocalTarget) => void;
+  onNavigate: (target: NavigationTarget) => void;
 }) {
   const resolve = createRevisionPageResolver(project);
   const clip = useId();
@@ -34,15 +34,18 @@ export default function LinkLayer({
           height = Math.min(view.height, Math.max(a[1], a[3])) - y;
         if (width <= 0 || height <= 0) return null;
         const available =
-          link.target.kind === "page" && resolve(link.target.page) !== null;
+          link.target.kind === "uri" ||
+          (link.target.kind === "page" && resolve(link.target.page) !== null);
         const description =
           link.target.kind === "page"
             ? available
               ? `Open sheet ${pageNumber(project, resolve(link.target.page)!)}`
               : "Excluded destination sheet"
-            : link.target.kind === "unavailable"
-              ? link.target.reason
-              : "No local destination";
+            : link.target.kind === "uri"
+              ? `Open in browser: ${link.target.url}`
+              : link.target.kind === "unavailable"
+                ? link.target.reason
+                : "No local destination";
         return (
           <g
             key={link.id}

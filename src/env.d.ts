@@ -10,6 +10,7 @@ type DocumentCommand =
   | "review";
 interface Window {
   desktop?: {
+    openExternal(url: string): Promise<boolean>;
     openFiles(): Promise<{ name: string; data: Uint8Array }[]>;
     onDocumentCommand(callback: (command: DocumentCommand) => void): () => void;
     onEditCommand(

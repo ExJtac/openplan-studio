@@ -10,14 +10,32 @@ export function selectionQuads(
   selection: Selection,
   viewport: PageViewport,
 ): Point[] {
+  return rangeQuads(
+    root,
+    Array.from({ length: selection.rangeCount }, (_, i) =>
+      selection.getRangeAt(i),
+    ),
+    viewport,
+  );
+}
+
+export function rangeQuads(
+  root: HTMLElement,
+  ranges: Range[],
+  viewport: PageViewport,
+): Point[] {
   const fragments: { range: Range; span: HTMLElement }[] = [];
-  for (let i = 0; i < selection.rangeCount; i++) {
-    const selected = selection.getRangeAt(i);
+  for (const selected of ranges) {
     if (!root.contains(selected.commonAncestorContainer))
       throw new Error("Select text within the current PDF page.");
-    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    let node: Node | null;
-    while ((node = walker.nextNode())) {
+    const common = selected.commonAncestorContainer;
+    const walker = document.createTreeWalker(common, NodeFilter.SHOW_TEXT);
+    for (
+      let node: Node | null =
+        common.nodeType === Node.TEXT_NODE ? common : walker.nextNode();
+      node;
+      node = walker.nextNode()
+    ) {
       if (!selected.intersectsNode(node)) continue;
       const span = node.parentElement;
       if (

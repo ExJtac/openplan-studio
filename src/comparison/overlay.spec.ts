@@ -388,6 +388,7 @@ test("overlay rendering can close safely and native-save cancellation, failure a
     const state = { outcome: "cancel", release: null as null | (() => void) };
     Reflect.set(window, "overlayTest", state);
     window.desktop = {
+      openExternal: async () => false,
       openFiles: async () => [],
       onDocumentCommand: () => () => {},
       onEditCommand: () => () => {},

@@ -1,3 +1,6 @@
+import { externalURL } from "../../electron/external-url.mjs";
+import { textQuads } from "../text-markup";
+import type { Point } from "../model";
 import {
   PDFArray,
   PDFDict,
@@ -5,6 +8,7 @@ import {
   PDFHexString,
   PDFName,
   PDFNumber,
+  PDFString,
 } from "pdf-lib";
 import { readOutline } from "../bookmarks";
 import { validateImportedAnnotations } from "../annotation-data";
@@ -22,7 +26,9 @@ import {
 } from "./targets";
 
 export type EditedTarget =
-  { kind: "page"; page: number; view: DestinationView } | { kind: "group" };
+  | { kind: "page"; page: number; view: DestinationView }
+  | { kind: "uri"; url: string }
+  | { kind: "group" };
 export type NavigationEdit =
   | {
       kind: "bookmark";
@@ -39,8 +45,10 @@ export type NavigationEdit =
       id: number | null;
       label: string;
       rect?: PageLink["rect"];
+      quads?: Point[];
       target?: EditedTarget;
     }
+  | { kind: "links"; links: Extract<NavigationEdit, { kind: "link" }>[] }
   | { kind: "delete-link"; page: number; id: number };
 
 function setTarget(
@@ -51,6 +59,13 @@ function setTarget(
 ) {
   for (const key of ["Dest", "A", "AA"]) dict.delete(PDFName.of(key));
   if (target.kind === "group") return;
+  if (target.kind === "uri") {
+    dict.set(
+      PDFName.of("A"),
+      pdf.context.obj({ S: "URI", URI: PDFString.of(externalURL(target.url)) }),
+    );
+    return;
+  }
   if (!included.includes(target.page))
     throw new Error("Choose an included destination sheet.");
   const v = target.view;
@@ -215,12 +230,14 @@ function editLink(
   pdf: PDFDocument,
   edit: Extract<NavigationEdit, { kind: "link" | "delete-link" }>,
   included: number[],
+  ownedAnnotations?: PDFArray,
 ) {
   if (!included.includes(edit.page))
     throw new Error("Choose an included sheet for the link.");
   const page = pdf.getPage(edit.page);
   const original = page.node.lookupMaybe(PDFName.of("Annots"), PDFArray);
-  const annotations = original?.clone(pdf.context) ?? pdf.context.obj([]);
+  const annotations =
+    ownedAnnotations ?? original?.clone(pdf.context) ?? pdf.context.obj([]);
   if (
     edit.id !== null &&
     !readPageLinks(pdf, edit.page).links.some((link) => link.id === edit.id)
@@ -253,6 +270,30 @@ function editLink(
       dict.delete(PDFName.of("AP"));
     } else if (edit.id === null)
       throw new Error("Draw or enter a link rectangle.");
+    if (edit.quads) {
+      const quads = textQuads(edit.quads);
+      if (
+        !edit.rect ||
+        edit.quads.some(
+          (p) =>
+            p.x < edit.rect![0] ||
+            p.y < edit.rect![1] ||
+            p.x > edit.rect![2] ||
+            p.y > edit.rect![3],
+        )
+      )
+        throw new Error(
+          "Link quadrilaterals must fit within the hotspot rectangle.",
+        );
+      dict.set(
+        PDFName.of("QuadPoints"),
+        pdf.context.obj(
+          quads.flatMap((q) =>
+            [q[2], q[3], q[1], q[0]].flatMap((p) => [p.x, p.y]),
+          ),
+        ),
+      );
+    }
     if (edit.target?.kind === "group")
       throw new Error("A link needs a destination sheet.");
     if (edit.target) setTarget(pdf, dict, edit.target, included);
@@ -282,7 +323,29 @@ export async function editNavigation(
   const included = orderedPages(current.project, pdf.getPageCount());
   if (edit.kind === "bookmark" || edit.kind === "delete-bookmark")
     editOutline(pdf, edit, included);
-  else editLink(pdf, edit, included);
+  else if (edit.kind === "links") {
+    if (!edit.links.length || edit.links.some((link) => link.id !== null))
+      throw new Error(
+        "Choose new link candidates before applying automatic links.",
+      );
+    // Each page owns one cloned array for the whole batch, so adding many
+    // links does not copy all preceding annotations on every insertion.
+    const annotations = new Map<number, PDFArray>();
+    for (const link of edit.links) {
+      if (!included.includes(link.page))
+        throw new Error("Choose an included sheet for the link.");
+      if (!annotations.has(link.page)) {
+        const source = pdf
+          .getPage(link.page)
+          .node.lookupMaybe(PDFName.of("Annots"), PDFArray);
+        annotations.set(
+          link.page,
+          source?.clone(pdf.context) ?? pdf.context.obj([]),
+        );
+      }
+      editLink(pdf, link, included, annotations.get(link.page));
+    }
+  } else editLink(pdf, edit, included);
   const project = structuredClone(current.project),
     originals = { ...current.originals };
   await archiveInitialSource(project, originals, current, pdf.getPageCount());

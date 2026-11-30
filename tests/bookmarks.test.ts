@@ -30,12 +30,7 @@ test("bookmark hierarchy retains direct and distinct named destination identitie
       1,
       { kind: "page", page: 2, view: { kind: "Fit" } },
     ],
-    [
-      "External reference",
-      0,
-      1,
-      { kind: "unavailable", reason: "External or unsupported action" },
-    ],
+    ["External reference", 0, 1, { kind: "uri", url: "https://example.com/" }],
     [
       "Missing destination",
       0,

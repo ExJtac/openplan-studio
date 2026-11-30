@@ -1,6 +1,6 @@
 import LinkRectangle from "./navigation/LinkRectangle";
 import LinkLayer from "./navigation/LinkLayer";
-import type { PageLink, LocalTarget } from "./navigation/targets";
+import type { PageLink, NavigationTarget } from "./navigation/targets";
 import { usePageCanvas } from "./viewing/usePageCanvas";
 import type { SearchHighlights } from "./pdf-search";
 import PDFTextLayer, {
@@ -70,7 +70,7 @@ export default function DocumentView({
   onCancel: () => void;
   onViewReady: (view: PageViewport, page: number, zoom: number) => void;
   links: PageLink[];
-  onNavigate: (target: LocalTarget) => void;
+  onNavigate: (target: NavigationTarget) => void;
   onLinkRectangle?: (rect: PageLink["rect"]) => void;
 }) {
   const dragging = useRef(false);

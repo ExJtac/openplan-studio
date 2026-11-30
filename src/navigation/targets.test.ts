@@ -98,7 +98,7 @@ it("retains resolved sheet identity when view operands are invalid, and rejects 
     ),
   ).toMatchObject({ kind: "page", page: 1 });
   expect([...warnings]).toContain(
-    "Additional PDF actions are not executed; only the local destination is followed.",
+    "Additional PDF actions are not executed; only the primary destination is followed.",
   );
 });
 it("link inventory honors hidden flags, valid quadrilateral hotspots and malformed neighbors without altering source", async () => {
@@ -137,4 +137,32 @@ it("link inventory honors hidden flags, valid quadrilateral hotspots and malform
   expect(result.links[2].label).toBe("Last valid link");
   expect(result.warnings).toHaveLength(4);
   expect(readPageLinks(reopened, 0)).toEqual(result);
+});
+
+it("URI parsing accepts absolute web PDF fragments but never executes action chains or guesses relative bases", async () => {
+  const { pdf } = await navigationFixture(),
+    warnings = new Set<string>(),
+    read = createTargetReader(pdf, warnings);
+  expect(
+    read(
+      pdf.context.obj({
+        A: {
+          S: "URI",
+          URI: PDFString.of("https://example.com/plans.pdf#page=4"),
+          Next: { S: "JavaScript", JS: PDFString.of("no") },
+        },
+      }),
+    ),
+  ).toEqual({ kind: "uri", url: "https://example.com/plans.pdf#page=4" });
+  expect(warnings.size).toBe(1);
+  for (const uri of [
+    "javascript:alert(1)",
+    "file:///tmp/a.pdf",
+    "../other.pdf",
+    "https://name:password@example.com/",
+    "https:\\example.com",
+  ])
+    expect(
+      read(pdf.context.obj({ A: { S: "URI", URI: PDFString.of(uri) } })).kind,
+    ).toBe("unavailable");
 });

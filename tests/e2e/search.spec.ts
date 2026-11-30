@@ -219,6 +219,7 @@ test("search options, restricted previews and document replacement discard stale
     .click();
   await page.evaluate(() => {
     window.desktop = {
+      openExternal: async () => false,
       openFiles: async () => [],
       onDocumentCommand: () => () => {},
       onEditCommand: () => () => {},

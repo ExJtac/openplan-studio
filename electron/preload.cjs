@@ -1,5 +1,6 @@
 const { contextBridge, ipcRenderer } = require("electron");
 contextBridge.exposeInMainWorld("desktop", {
+  openExternal: (url) => ipcRenderer.invoke("open-external", url),
   openFiles: () => ipcRenderer.invoke("open-files"),
   onDocumentCommand: (callback) => {
     const listener = (_event, command) => callback(command);

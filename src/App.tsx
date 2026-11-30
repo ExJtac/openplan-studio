@@ -1,3 +1,6 @@
+import AutomaticLinks from "./navigation/AutomaticLinks";
+import { externalURL } from "../electron/external-url.mjs";
+import type { NavigationTarget } from "./navigation/targets";
 import {
   DocumentResources,
   documentName,
@@ -338,12 +341,12 @@ export default function App({
   const [drawingLink, setDrawingLink] = useState(false);
   const [navigationSession, setNavigationSession] = useState<{
     base: DocumentSnapshot;
-    kind: "bookmark" | "link";
+    kind: "bookmark" | "link" | "automatic";
     captured: Extract<EditedTarget, { kind: "page" }>;
     rect?: PageLink["rect"];
   } | null>(null);
   const openNavigationEditor = (
-    kind: "bookmark" | "link",
+    kind: "bookmark" | "link" | "automatic",
     rect?: PageLink["rect"],
   ) => {
     setDrawingLink(false);
@@ -422,6 +425,15 @@ export default function App({
     onNotice: setNotice,
     onError: reportError,
   });
+  const followDestination = (target: NavigationTarget) => {
+    if (target.kind !== "uri") return void navigation.navigate(target);
+    void run("Opening external link…", async () => {
+      const url = externalURL(target.url);
+      if (window.desktop) await window.desktop.openExternal(url);
+      else if (window.confirm(`Open this link in your browser?\n${url}`))
+        window.open(url, "_blank", "noopener,noreferrer");
+    });
+  };
   const setWorkingDraft = (m: Markup | null) => {
     draftRef.current = m;
     setDraft(m);
@@ -1965,7 +1977,7 @@ export default function App({
                 error={navigationSource.error}
                 project={project}
                 page={page}
-                onNavigate={(target) => void navigation.navigate(target)}
+                onNavigate={followDestination}
                 onEdit={() => openNavigationEditor("bookmark")}
                 disabled={!!busy || navigation.loading}
               />
@@ -2055,6 +2067,14 @@ export default function App({
                 }}
               >
                 Draw PDF link
+              </button>
+              <button
+                disabled={
+                  !!busy || navigation.loading || !navigationSource.pageLinks
+                }
+                onClick={() => openNavigationEditor("automatic")}
+              >
+                Automatic links
               </button>
               {drawingLink && (
                 <span>Drag a rectangle on the drawing. Escape cancels.</span>
@@ -2249,7 +2269,7 @@ export default function App({
               <DocumentView
                 onViewReady={navigation.onViewReady}
                 links={followLinks ? navigationSource.links : []}
-                onNavigate={(target) => void navigation.navigate(target)}
+                onNavigate={followDestination}
                 onLinkRectangle={
                   drawingLink
                     ? (rect) => openNavigationEditor("link", rect)
@@ -2827,21 +2847,37 @@ export default function App({
           {__APP_VERSION__}
         </span>
       </footer>
-      {navigationSession && navigationSource.bookmarks && (
-        <NavigationEditor
-          bookmarks={navigationSource.bookmarks}
-          links={navigationSource.links}
-          project={project}
-          pages={pages}
-          page={page}
-          kind={navigationSession.kind}
-          rect={navigationSession.rect}
-          captured={navigationSession.captured}
-          busy={!!busy}
-          onApply={applyNavigationEdit}
-          onClose={() => setNavigationSession(null)}
-        />
-      )}
+      {navigationSession?.kind === "automatic" &&
+        doc &&
+        navigationSource.pageLinks && (
+          <AutomaticLinks
+            doc={doc}
+            project={project}
+            pages={pages}
+            page={page}
+            links={navigationSource.pageLinks}
+            busy={!!busy}
+            onApply={applyNavigationEdit}
+            onClose={() => setNavigationSession(null)}
+          />
+        )}
+      {navigationSession &&
+        navigationSession.kind !== "automatic" &&
+        navigationSource.bookmarks && (
+          <NavigationEditor
+            bookmarks={navigationSource.bookmarks}
+            links={navigationSource.links}
+            project={project}
+            pages={pages}
+            page={page}
+            kind={navigationSession.kind}
+            rect={navigationSession.rect}
+            captured={navigationSession.captured}
+            busy={!!busy}
+            onApply={applyNavigationEdit}
+            onClose={() => setNavigationSession(null)}
+          />
+        )}
       {busy && <div className="busy-shield" aria-label={busy} />}
       {error && (
         <div className="error-toast" role="alert">

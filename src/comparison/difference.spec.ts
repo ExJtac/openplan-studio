@@ -416,6 +416,7 @@ test("canceling real worker startup and native saves preserves review state and 
   await page.getByLabel("Difference review note").fill("Keep this review note");
   await page.evaluate(() => {
     window.desktop = {
+      openExternal: async () => false,
       openFiles: async () => [],
       onDocumentCommand: () => () => {},
       onEditCommand: () => () => {},
