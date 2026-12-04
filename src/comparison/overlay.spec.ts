@@ -385,7 +385,11 @@ test("overlay rendering can close safely and native-save cancellation, failure a
         );
       });
     };
-    const state = { outcome: "cancel", release: null as null | (() => void) };
+    const state = {
+      outcome: "cancel",
+      calls: [] as string[],
+      release: null as null | (() => void),
+    };
     Reflect.set(window, "overlayTest", state);
     window.desktop = {
       openExternal: async () => false,
@@ -398,6 +402,7 @@ test("overlay rendering can close safely and native-save cancellation, failure a
       readMarkupClipboard: async () => "",
       saveFile: async () => {
         const outcome = state.outcome;
+        state.calls.push(outcome);
         if (outcome === "wait")
           await new Promise<void>((r) => {
             state.release = r;
@@ -419,6 +424,11 @@ test("overlay rendering can close safely and native-save cancellation, failure a
   await page
     .getByRole("button", { name: "Export layered PDF", exact: true })
     .click();
+  // PDF rasterization/serialization precedes the native save boundary and can
+  // exceed an assertion's five-second default on a hosted runner.
+  await page.waitForFunction(() =>
+    Reflect.get(window, "overlayTest").calls.includes("cancel"),
+  );
   await expect(
     page.getByRole("status", { name: "Overlay status" }),
   ).toContainText("Save canceled");
@@ -428,6 +438,9 @@ test("overlay rendering can close safely and native-save cancellation, failure a
   await page
     .getByRole("button", { name: "Export layered PDF", exact: true })
     .click();
+  await page.waitForFunction(() =>
+    Reflect.get(window, "overlayTest").calls.includes("fail"),
+  );
   await expect(page.getByRole("alert")).toContainText(
     "destination unavailable",
   );

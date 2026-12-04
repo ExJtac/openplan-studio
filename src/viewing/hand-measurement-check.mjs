@@ -1,6 +1,19 @@
 import { expect } from "@playwright/test";
 import { PDFDocument } from "pdf-lib";
 
+// Browsers quantize scroll positions and sheet offsets to CSS pixels. Compare
+// the visible anchor in pixels, not a fraction of a platform-dependent page size.
+export function expectCursorAnchor(before, after, point) {
+  for (const [axis, size] of [
+    ["x", "width"],
+    ["y", "height"],
+  ]) {
+    const restored =
+      after[axis] + ((point[axis] - before[axis]) * after[size]) / before[size];
+    expect(Math.abs(restored - point[axis])).toBeLessThanOrEqual(1.25);
+  }
+}
+
 export async function verifyHandAndPolylength(page) {
   const pdf = await PDFDocument.create();
   pdf
@@ -47,14 +60,7 @@ export async function verifyHandAndPolylength(page) {
     .toBeGreaterThan(oldBox.width * 1.4);
   await expect(surface).toBeVisible();
   const zoomed = await surface.boundingBox();
-  expect((cursor.x - zoomed.x) / zoomed.width).toBeCloseTo(
-    (cursor.x - oldBox.x) / oldBox.width,
-    3,
-  );
-  expect((cursor.y - zoomed.y) / zoomed.height).toBeCloseTo(
-    (cursor.y - oldBox.y) / oldBox.height,
-    3,
-  );
+  expectCursorAnchor(oldBox, zoomed, cursor);
   await page.keyboard.down("Control");
   const top = await host.evaluate((e) => e.scrollTop);
   await page.mouse.wheel(0, 30);

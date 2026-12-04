@@ -1,6 +1,9 @@
 import { test, expect } from "@playwright/test";
 import fs from "node:fs/promises";
-import { verifyHandAndPolylength } from "./hand-measurement-check.mjs";
+import {
+  verifyHandAndPolylength,
+  expectCursorAnchor,
+} from "./hand-measurement-check.mjs";
 import { loadProject } from "../project";
 import { measurement } from "../model";
 import { PDFDocument, PDFName, PDFNumber, degrees } from "pdf-lib";
@@ -101,14 +104,7 @@ test("cursor zoom and constrained polylength honor cropped rotated sheets and PD
       .poll(async () => (await surface.boundingBox())!.width)
       .toBeGreaterThan(before.width * 1.2);
     const after = (await surface.boundingBox())!;
-    expect((x - after.x) / after.width).toBeCloseTo(
-      (x - before.x) / before.width,
-      3,
-    );
-    expect((y - after.y) / after.height).toBeCloseTo(
-      (y - before.y) / before.height,
-      3,
-    );
+    expectCursorAnchor(before, after, { x, y });
     const pixelsPerPdfUnit = after.width / (rotation % 180 === 0 ? 1400 : 1000);
     await page.getByRole("button", { name: "Polylength", exact: true }).click();
     await page.mouse.click(x, y);
