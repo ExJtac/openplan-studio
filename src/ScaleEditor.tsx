@@ -47,6 +47,13 @@ export default function ScaleEditor({
   const initialH = String(Number(ratios.horizontal.toPrecision(12))),
     initialV = String(Number(ratios.vertical.toPrecision(12)));
   const initialSeparate = ratios.horizontal !== ratios.vertical;
+  const [lengthFormat, setLengthFormat] = useState(
+    scale?.lengthFormat ?? "decimal",
+  );
+  const [decimalPlaces, setDecimalPlaces] = useState(scale?.decimalPlaces ?? 2);
+  const [fractionDenominator, setFractionDenominator] = useState<
+    NonNullable<Scale["fractionDenominator"]>
+  >(scale?.fractionDenominator ?? 32);
   const [selectedPages, setSelectedPages] = useState([currentPage]);
   const [horizontal, setHorizontal] = useState(initialH),
     [vertical, setVertical] = useState(initialV);
@@ -91,7 +98,7 @@ export default function ScaleEditor({
             rotation,
           )
         : ratioScale(Number(horizontal), unit, userUnit);
-    return next;
+    return { ...next, lengthFormat, decimalPlaces, fractionDenominator };
   };
   return (
     <div className="modal-backdrop">
@@ -214,6 +221,9 @@ export default function ScaleEditor({
               setVertical(String(preset.vertical));
               setSeparate(preset.horizontal !== preset.vertical);
               setUnit(preset.unit);
+              setLengthFormat(preset.lengthFormat ?? "decimal");
+              setDecimalPlaces(preset.decimalPlaces ?? 2);
+              setFractionDenominator(preset.fractionDenominator ?? 32);
             }}
           />
         )}
@@ -273,6 +283,57 @@ export default function ScaleEditor({
             <option value="in">Inches</option>
             <option value="m">Meters</option>
             <option value="mm">Millimeters</option>
+          </select>
+        </label>
+        {(unit === "ft" || unit === "in") && (
+          <label>
+            Length format
+            <select
+              aria-label="Length format"
+              value={lengthFormat}
+              onChange={(e) =>
+                setLengthFormat(e.target.value as "decimal" | "feet-inches")
+              }
+            >
+              <option value="decimal">Decimal</option>
+              <option value="feet-inches">Feet and fractional inches</option>
+            </select>
+          </label>
+        )}
+        {lengthFormat === "feet-inches" && (unit === "ft" || unit === "in") && (
+          <label>
+            Fraction precision
+            <select
+              aria-label="Fraction precision"
+              value={fractionDenominator}
+              onChange={(e) =>
+                setFractionDenominator(
+                  Number(e.target.value) as NonNullable<
+                    Scale["fractionDenominator"]
+                  >,
+                )
+              }
+            >
+              {[1, 2, 4, 8, 16, 32, 64].map((n) => (
+                <option key={n} value={n}>
+                  {n === 1 ? "1 inch" : `1/${n} inch`}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        <label>
+          Decimal precision (including area and volume)
+          <select
+            aria-label="Decimal precision"
+            value={decimalPlaces}
+            onChange={(e) => setDecimalPlaces(Number(e.target.value))}
+          >
+            {[0, 1, 2, 3, 4, 5, 6].map((n) => (
+              <option key={n} value={n}>
+                {n} decimal places
+              </option>
+            ))}
           </select>
         </label>
         <label className="checkbox-label">

@@ -31,7 +31,6 @@ export function usePageCanvas(
     let render: RenderTask | undefined;
     let view: PageViewport | null = null;
     let zoom = typeof scale === "number" ? scale : 1;
-    setState(null);
     void (async () => {
       const sheet = await doc.getPage(page + 1);
       if (cancelled) return;
@@ -68,16 +67,16 @@ export function usePageCanvas(
       render?.cancel();
     };
   }, [doc, page, rotation, key, onError]);
-  const current =
-    state?.doc === doc &&
-    state.page === page &&
-    state.rotation === rotation &&
-    state.key === key
+  const geometry =
+    state?.doc === doc && state.page === page && state.rotation === rotation
       ? state
       : null;
+  const current = geometry?.key === key ? geometry : null;
   return {
     canvas,
-    view: current?.view ?? null,
+    // Paper geometry is independent of raster resolution. Keep it during a
+    // zoom render so scroll anchoring never sees the placeholder sheet size.
+    view: geometry?.view ?? null,
     zoom: current?.zoom ?? 1,
     ready: current?.status === "ready",
     loading: !current || current.status === "rendering",

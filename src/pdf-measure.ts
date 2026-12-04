@@ -19,7 +19,7 @@ export function measureDictionary(context: PDFContext, scale: Scale): PDFDict {
     U: PDFHexString.fromText(unit),
     C: value,
     F: "D",
-    D: 100,
+    D: 10 ** (scale.decimalPlaces ?? 2),
   });
   return context.obj({
     Type: "Measure",

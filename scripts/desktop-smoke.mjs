@@ -1,3 +1,4 @@
+import { verifyHandAndPolylength } from "../src/viewing/hand-measurement-check.mjs";
 import { verifyDesktopNavigationEditing } from "../src/navigation/desktop-check.mjs";
 import { verifyDesktopDocuments } from "../src/documents/desktop-check.mjs";
 import { _electron as electron } from "playwright";
@@ -1189,6 +1190,44 @@ try {
     page,
     outputDirectory,
     navigationFile,
+  );
+  await verifyHandAndPolylength(page);
+  const measurementFile = path.join(outputDirectory, "hand-measurement.ops");
+  await app.evaluate(({ dialog }, filePath) => {
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath });
+  }, measurementFile);
+  await page.getByRole("button", { name: "Save project", exact: true }).click();
+  await page.getByText("Editable project saved", { exact: true }).waitFor();
+  await page.getByLabel("Open PDF or project").setInputFiles(measurementFile);
+  await page.getByText("Document opened locally", { exact: true }).waitFor();
+  assert.equal(
+    await page
+      .getByTestId("drawing-surface")
+      .locator('[data-measurement-caption="segment"]')
+      .count(),
+    2,
+  );
+  assert.ok((await page.locator("tbody tr").innerText()).includes("3'-0\""));
+  const measurementPDF = path.join(outputDirectory, "hand-measurement.pdf");
+  await app.evaluate(({ dialog }, filePath) => {
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath });
+  }, measurementPDF);
+  await page.getByLabel("PDF export mode").selectOption("annotations");
+  await page.getByRole("button", { name: "Export PDF", exact: true }).click();
+  await page
+    .getByText(/^PDF exported with editable annotation objects/)
+    .waitFor();
+  await page.getByLabel("Open PDF or project").setInputFiles(measurementPDF);
+  await page.getByText("Document opened locally", { exact: true }).waitFor();
+  assert.equal(
+    await page
+      .getByTestId("drawing-surface")
+      .locator('[data-measurement-caption="segment"]')
+      .count(),
+    2,
+  );
+  console.log(
+    "Hand/polylength desktop workflow passed: pan, cursor zoom, temporary pan during drawing, X/Y scales, fractional precision, caption editing and native project/PDF save-reopen.",
   );
   assert.deepEqual(errors, []);
 } finally {

@@ -33,6 +33,8 @@ export default function DocumentView({
   textSelectionRef,
   onTextState,
   searchHighlights,
+  onHover,
+  draftAnchor,
   onPoint,
   onPlace,
   onDrag,
@@ -59,6 +61,8 @@ export default function DocumentView({
   textSelectionRef: Ref<PDFTextSelection>;
   onTextState: (state: TextSelectionState) => void;
   searchHighlights: SearchHighlights | null;
+  onHover: (p: Point | null) => void;
+  draftAnchor?: Point;
   onPoint: (p: Point) => void;
   onPlace?: (p: Point) => void;
   onDrag: (p: Point) => void;
@@ -145,6 +149,21 @@ export default function DocumentView({
     );
     return { x, y };
   };
+  const drawingPoint = (e: React.PointerEvent) => {
+    const p = point(e);
+    if (!e.shiftKey || !draftAnchor) return p;
+    const a = projectPoint(draftAnchor),
+      b = projectPoint(p);
+    const angle =
+      (Math.round(Math.atan2(b.y - a.y, b.x - a.x) / (Math.PI / 4)) * Math.PI) /
+      4;
+    const distance = Math.hypot(b.x - a.x, b.y - a.y);
+    const [x, y] = view!.convertToPdfPoint(
+      a.x + distance * Math.cos(angle),
+      a.y + distance * Math.sin(angle),
+    );
+    return { x, y };
+  };
   const startEdit = (
     e: React.PointerEvent<SVGElement>,
     m: Markup,
@@ -213,7 +232,8 @@ export default function DocumentView({
           }
           viewBox={`0 0 ${view.width} ${view.height}`}
           onPointerDown={(e) => {
-            if (e.button !== 0 || tool === "text-select") return;
+            if (e.button !== 0 || tool === "text-select" || tool === "hand")
+              return;
             e.preventDefault();
             if (onPlace) {
               onPlace(point(e));
@@ -230,7 +250,7 @@ export default function DocumentView({
             }
             e.currentTarget.setPointerCapture(e.pointerId);
             dragging.current = !isClickTool;
-            onPoint(point(e));
+            onPoint(drawingPoint(e));
           }}
           onPointerMove={(e) => {
             if (edit.current) {
@@ -251,6 +271,23 @@ export default function DocumentView({
               marquee.current.end = point(e);
               setSelectionBox({ ...marquee.current });
             } else if (dragging.current) onDrag(point(e));
+            else if (isClickTool && draft) onHover(drawingPoint(e));
+          }}
+          onPointerLeave={() => onHover(null)}
+          onDoubleClick={(e) => {
+            if (
+              [
+                "polyline",
+                "area",
+                "perimeter",
+                "volume",
+                "polygon",
+                "path",
+              ].includes(tool)
+            ) {
+              e.preventDefault();
+              onFinish();
+            }
           }}
           onPointerUp={() => {
             if (edit.current) {

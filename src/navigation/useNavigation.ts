@@ -10,7 +10,13 @@ import type { PDFDocumentProxy, PageViewport } from "pdfjs-dist";
 import { createRevisionPageResolver, type Project } from "../model";
 import type { DestinationView, NavigationTarget } from "./targets";
 import { contentBounds } from "./content-bounds";
-import { destinationLocation, type Box, type ViewLocation } from "./geometry";
+import {
+  destinationLocation,
+  minimumZoom,
+  maximumZoom,
+  type Box,
+  type ViewLocation,
+} from "./geometry";
 export function useNavigation({
   doc,
   source,
@@ -53,6 +59,7 @@ export function useNavigation({
   const pending = useRef<
     | (ViewLocation & {
         center: boolean;
+        anchor?: { x: number; y: number };
         fit?: {
           destination: DestinationView | null;
           previous: ViewLocation;
@@ -150,10 +157,10 @@ export function useNavigation({
         host.scrollTo(
           sheet.offsetLeft +
             x * shownZoom -
-            (target.center ? host.clientWidth / 2 : 0),
+            (target.anchor?.x ?? (target.center ? host.clientWidth / 2 : 0)),
           sheet.offsetTop +
             y * shownZoom -
-            (target.center ? host.clientHeight / 2 : 0),
+            (target.anchor?.y ?? (target.center ? host.clientHeight / 2 : 0)),
         );
         pending.current = null;
         setLoading(false);
@@ -322,6 +329,50 @@ export function useNavigation({
   });
   return {
     navigate,
+    zoomAt: (factor: number, clientX: number, clientY: number) => {
+      const host = workspace.current,
+        current = displayed.current;
+      const sheet = host?.querySelector<HTMLElement>(".sheet");
+      if (
+        !enabled ||
+        !active ||
+        !host ||
+        !sheet ||
+        !current ||
+        current.page !== page
+      )
+        return;
+      // Use committed geometry for the cursor's PDF point; accumulate wheel events
+      // against the pending zoom until React commits the new sheet dimensions.
+      const rect = sheet.getBoundingClientRect(),
+        frame = host.getBoundingClientRect();
+      const [x, y] = current.view.convertToPdfPoint(
+        (clientX - rect.left) / current.zoom,
+        (clientY - rect.top) / current.zoom,
+      );
+      const next = Math.max(
+        minimumZoom,
+        Math.min(
+          maximumZoom,
+          (pending.current?.anchor ? pending.current.zoom : current.zoom) *
+            factor,
+        ),
+      );
+      controller.current?.abort();
+      pending.current = {
+        page,
+        zoom: next,
+        point: { x, y },
+        center: false,
+        anchor: {
+          x: clientX - frame.left - host.clientLeft,
+          y: clientY - frame.top - host.clientTop,
+        },
+      };
+      setLoading(false);
+      onZoom(next);
+      setVersion((v) => v + 1);
+    },
     captureTarget: () => {
       const current = capture();
       return {

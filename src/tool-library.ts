@@ -196,6 +196,9 @@ export function toolProperties(tool: SavedTool) {
     fillOpacity: m.fillOpacity,
     dash: m.dash,
     subject: m.subject,
+    showCaption: m.showCaption,
+    showLabel: m.showLabel,
+    showSegments: m.showSegments,
     layer: m.layer,
     depthMeters: m.depthMeters,
   };

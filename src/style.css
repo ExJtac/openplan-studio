@@ -416,6 +416,7 @@ label textarea {
   margin-left: auto;
 }
 .center {
+  position: relative;
   flex: 1;
   min-width: 0;
   display: flex;
@@ -1909,4 +1910,40 @@ td:first-child {
   display: flex;
   gap: 8px;
   padding: 2px;
+}
+
+.viewport.hand-navigation,
+.viewport.hand-navigation * {
+  cursor: grab !important;
+}
+.viewport.panning,
+.viewport.panning * {
+  cursor: grabbing !important;
+  user-select: none;
+}
+.viewport {
+  touch-action: none;
+}
+.live-measurement {
+  position: absolute;
+  z-index: 4;
+  bottom: 58px;
+  right: 18px;
+  max-width: min(340px, calc(100% - 36px));
+  pointer-events: none;
+  background: #fffffff2;
+  border: 1px solid #ccd3dc;
+  border-radius: 6px;
+  box-shadow: 0 3px 12px #203b3020;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 14px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.measurement-captions {
+  border: 1px solid #ccd3dc;
+  border-radius: 6px;
+  padding: 8px;
 }

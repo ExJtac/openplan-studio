@@ -1,6 +1,6 @@
 import { z } from "zod";
-import { scaleRatios, type Scale } from "./model";
-const presetSchema = z.object({
+import { scaleRatios, measurementDisplaySchema, type Scale } from "./model";
+const presetSchema = measurementDisplaySchema.extend({
   id: z.string().min(1),
   name: z.string().trim().min(1),
   horizontal: z.number().finite().positive(),
@@ -72,5 +72,8 @@ export function presetFromScale(
     name,
     ...scaleRatios(scale, userUnit, rotation),
     unit: scale.unit,
+    lengthFormat: scale.lengthFormat,
+    decimalPlaces: scale.decimalPlaces,
+    fractionDenominator: scale.fractionDenominator,
   });
 }

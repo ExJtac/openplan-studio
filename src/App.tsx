@@ -1,3 +1,4 @@
+import { useHandNavigation } from "./viewing/useHandNavigation";
 import AutomaticLinks from "./navigation/AutomaticLinks";
 import { externalURL } from "../electron/external-url.mjs";
 import type { NavigationTarget } from "./navigation/targets";
@@ -67,6 +68,7 @@ import type { PDFDocumentProxy } from "pdfjs-dist";
 import {
   ArrowUpRight,
   MousePointer2,
+  Hand,
   TextSelect,
   Minus,
   Square,
@@ -179,6 +181,7 @@ import { inspectAnnotations, type AnnotationCoverage } from "./annotation-data";
 import { prepareRenderingSource } from "./rendering-source";
 const tools = [
   ["select", "Select", MousePointer2],
+  ["hand", "Hand", Hand],
   ["text-select", "Select PDF text", TextSelect],
   ["line", "Line", Minus],
   ["arrow", "Arrow", ArrowUpRight],
@@ -191,7 +194,7 @@ const tools = [
   ["polygon", "Polygon", Pentagon],
   ["path", "Path", Spline],
   ["length", "Length", Ruler],
-  ["polyline", "Polyline", Spline],
+  ["polyline", "Polylength", Spline],
   ["area", "Area", Pentagon],
   ["perimeter", "Perimeter", ScanLine],
   ["angle", "Angle", Triangle],
@@ -275,6 +278,8 @@ export default function App({
     [zoom, setZoom] = useState(0.9),
     [tool, setTool] = useState<Tool>("select"),
     [selected, setSelected] = useState<string[]>([]);
+  const [hoverPoint, setHoverPoint] = useState<Point | null>(null);
+  useEffect(() => setHoverPoint(null), [zoom, tool, page]);
   const textSelection = useRef<PDFTextSelection>(null);
   const [textState, setTextState] = useState(loadingText);
   const [groupMembers, setGroupMembers] = useState(false),
@@ -425,6 +430,13 @@ export default function App({
     onNotice: setNotice,
     onError: reportError,
   });
+  const handNavigation = useHandNavigation({
+    host: workspace,
+    enabled: active && !blocked && !busy && !!doc,
+    hand: tool === "hand",
+    page,
+    zoomAt: navigation.zoomAt,
+  });
   const followDestination = (target: NavigationTarget) => {
     if (target.kind !== "uri") return void navigation.navigate(target);
     void run("Opening external link…", async () => {
@@ -435,6 +447,7 @@ export default function App({
     });
   };
   const setWorkingDraft = (m: Markup | null) => {
+    setHoverPoint(null);
     draftRef.current = m;
     setDraft(m);
   };
@@ -1319,7 +1332,7 @@ export default function App({
     kind:
       tool === "calibrate"
         ? "length"
-        : tool === "select" || tool === "text-select"
+        : tool === "select" || tool === "text-select" || tool === "hand"
           ? "line"
           : tool === "region"
             ? "rectangle"
@@ -1354,6 +1367,7 @@ export default function App({
     }
     if (multiTools.has(tool)) {
       const current = draftRef.current;
+      if (current && distance(current.points.at(-1)!, p) < 1e-8) return;
       const next = current
         ? { ...current, points: [...current.points, p] }
         : createMarkup(p);
@@ -1603,8 +1617,31 @@ export default function App({
         else undo();
         return;
       }
+      if (
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        e.key.toLowerCase() === "h"
+      ) {
+        e.preventDefault();
+        pickTool("hand");
+        return;
+      }
       if (tool === "text-select") return;
-      if (e.key === "Enter") finish();
+      if (e.key === "Enter") {
+        e.preventDefault();
+        finish();
+      }
+      if (e.key === "Backspace" && draftRef.current && multiTools.has(tool)) {
+        e.preventDefault();
+        const points = draftRef.current.points.slice(0, -1);
+        setWorkingDraft(
+          points.length
+            ? withCalibration({ ...draftRef.current, points })
+            : null,
+        );
+        return;
+      }
       if (e.key === "Delete" || e.key === "Backspace") {
         e.preventDefault();
         remove();
@@ -1681,6 +1718,10 @@ export default function App({
       .toLowerCase()
       .includes(filter.toLowerCase()),
   );
+  const drawingPreview =
+    draft && hoverPoint && multiTools.has(tool)
+      ? withCalibration({ ...draft, points: [...draft.points, hoverPoint] })
+      : draft;
   const fit = () =>
     navigation.navigate({ kind: "page", page, view: { kind: "Fit" } });
   if (!active)
@@ -2260,10 +2301,51 @@ export default function App({
               )}
             </div>
           )}
+          {draft &&
+            ["polyline", "area", "perimeter", "volume", "angle"].includes(
+              tool,
+            ) &&
+            (() => {
+              const preview = drawingPreview!;
+              return (
+                <output
+                  aria-label="Live measurement"
+                  className="live-measurement"
+                >
+                  <strong>
+                    {tool === "polyline" ? "Polylength" : "Measurement"}:{" "}
+                    {label(preview, project.scales[page])}
+                  </strong>
+                  {preview.points.length > 1 && (
+                    <span>
+                      Segment:{" "}
+                      {label(
+                        {
+                          ...preview,
+                          kind: "length",
+                          points: preview.points.slice(-2),
+                        },
+                        project.scales[page],
+                      )}
+                    </span>
+                  )}
+                  <span>{draft.points.length} placed point(s)</span>
+                </output>
+              );
+            })()}
           <div
-            className="viewport"
+            className={`viewport ${handNavigation.className}`}
             ref={workspace}
-            onScroll={navigation.onScroll}
+            onPointerDownCapture={handNavigation.onPointerDownCapture}
+            onPointerMoveCapture={handNavigation.onPointerMoveCapture}
+            onPointerUpCapture={handNavigation.onPointerUpCapture}
+            onPointerCancelCapture={handNavigation.onPointerCancelCapture}
+            onLostPointerCapture={handNavigation.onLostPointerCapture}
+            onAuxClick={handNavigation.onAuxClick}
+            onScroll={() => {
+              navigation.onScroll();
+              setHoverPoint(null);
+            }}
           >
             {doc ? (
               <DocumentView
@@ -2281,7 +2363,9 @@ export default function App({
                 zoom={zoom}
                 project={project}
                 tool={tool}
-                draft={draft}
+                draft={drawingPreview}
+                onHover={setHoverPoint}
+                draftAnchor={draft?.points.at(-1)}
                 selected={selected}
                 groupMembers={groupMembers}
                 textSelectionRef={textSelection}
@@ -2538,6 +2622,7 @@ export default function App({
               <label>
                 Label / comment
                 <textarea
+                  aria-label="Label / comment"
                   value={selectedMarkup?.text ?? comment}
                   onChange={(e) => {
                     setComment(e.target.value);
@@ -2546,6 +2631,45 @@ export default function App({
                   rows={3}
                 />
               </label>
+              {selectedMarkup &&
+                selectedMarkup.kind !== "count" &&
+                measurementKinds.has(selectedMarkup.kind) && (
+                  <fieldset className="measurement-captions">
+                    <legend>Measurement captions</legend>
+                    <label className="checkbox-label">
+                      <input
+                        type="checkbox"
+                        checked={selectedMarkup.showCaption !== false}
+                        onChange={(e) =>
+                          edit({ showCaption: e.target.checked })
+                        }
+                      />
+                      Show caption
+                    </label>
+                    <label className="checkbox-label">
+                      <input
+                        type="checkbox"
+                        checked={selectedMarkup.showLabel ?? false}
+                        onChange={(e) => edit({ showLabel: e.target.checked })}
+                      />
+                      Include label
+                    </label>
+                    {["polyline", "perimeter", "area", "volume"].includes(
+                      selectedMarkup.kind,
+                    ) && (
+                      <label className="checkbox-label">
+                        <input
+                          type="checkbox"
+                          checked={selectedMarkup.showSegments ?? false}
+                          onChange={(e) =>
+                            edit({ showSegments: e.target.checked })
+                          }
+                        />
+                        Show segment lengths
+                      </label>
+                    )}
+                  </fieldset>
+                )}
               <label>
                 Author
                 <input
@@ -2700,13 +2824,30 @@ export default function App({
               {activeSaved?.tool.mode === "drawing"
                 ? `Click to place ${activeSaved.tool.name}. Escape cancels. ${repeatTool ? "Repeat placement is on." : "Place once, then select."}`
                 : multiTools.has(tool)
-                  ? "Click each vertex, then press Enter or Finish. Escape cancels."
-                  : tool === "text"
-                    ? "Enter your text in Label / comment, then click the drawing."
-                    : tool === "select"
-                      ? "Shift-click or drag a box to select multiple markups. Drag a selection to move it; use Delete to remove it."
-                      : "Click and drag on the drawing. Escape returns to Select."}
+                  ? "Click each vertex; double-click, Enter or Finish completes it. Backspace removes the last point. Shift snaps to 45°. Hold Space or the middle mouse button to pan. Escape cancels."
+                  : tool === "hand"
+                    ? "Drag to pan. H selects Hand; Space + drag or middle-button drag pans from other tools. Ctrl/Cmd toggles the mouse wheel mode."
+                    : tool === "text"
+                      ? "Enter your text in Label / comment, then click the drawing."
+                      : tool === "select"
+                        ? "Shift-click or drag a box to select multiple markups. Drag a selection to move it; use Delete to remove it."
+                        : "Click and drag on the drawing. Escape returns to Select."}
             </p>
+            <label>
+              Mouse wheel
+              <select
+                aria-label="Mouse wheel"
+                value={handNavigation.wheelMode}
+                onChange={(e) =>
+                  handNavigation.setWheelMode(
+                    e.target.value as "zoom" | "scroll",
+                  )
+                }
+              >
+                <option value="zoom">Zoom at cursor</option>
+                <option value="scroll">Scroll drawing</option>
+              </select>
+            </label>
             {draft && multiTools.has(tool) && (
               <button className="primary" onClick={finish}>
                 Finish markup <Check size={14} />

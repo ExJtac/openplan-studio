@@ -27,10 +27,26 @@ export const kinds = [
   "path",
 ] as const;
 export type Kind = (typeof kinds)[number];
-export type Tool = Kind | "select" | "text-select" | "calibrate" | "region";
+export type Tool =
+  Kind | "select" | "text-select" | "hand" | "calibrate" | "region";
 export const units = { ft: 0.3048, in: 0.0254, m: 1, mm: 0.001 };
 export type Unit = keyof typeof units;
-export const scaleSchema = z.object({
+export const measurementDisplaySchema = z.object({
+  lengthFormat: z.enum(["decimal", "feet-inches"]).optional(),
+  decimalPlaces: z.number().int().min(0).max(6).optional(),
+  fractionDenominator: z
+    .union([
+      z.literal(1),
+      z.literal(2),
+      z.literal(4),
+      z.literal(8),
+      z.literal(16),
+      z.literal(32),
+      z.literal(64),
+    ])
+    .optional(),
+});
+export const scaleSchema = measurementDisplaySchema.extend({
   metersPerPoint: z.number().positive().finite(),
   metersPerPointY: z.number().positive().finite().optional(),
   unit: z.enum(["ft", "in", "m", "mm"]),
@@ -74,6 +90,9 @@ export const markupSchema = z
         "Dash pattern must include a positive segment.",
       )
       .optional(),
+    showCaption: z.boolean().optional(),
+    showLabel: z.boolean().optional(),
+    showSegments: z.boolean().optional(),
     text: z.string(),
     subject: z.string().optional(),
     author: z.string(),
@@ -672,10 +691,36 @@ export function measurement(
     unit: scale.unit,
   };
 }
+// Display rounding never changes the stored geometry or numeric takeoff quantity.
+export function formatMeasurement(
+  result: { value: number; unit: string },
+  scale?: Scale,
+) {
+  if (
+    scale?.lengthFormat === "feet-inches" &&
+    (result.unit === "ft" || result.unit === "in")
+  ) {
+    const denominator = scale.fractionDenominator ?? 32;
+    const ticks = Math.round(
+      Math.abs(result.value) * (result.unit === "ft" ? 12 : 1) * denominator,
+    );
+    const feet = Math.floor(ticks / (12 * denominator));
+    const inches = Math.floor(ticks / denominator) % 12;
+    let numerator = ticks % denominator,
+      divisor = denominator;
+    while (numerator && numerator % 2 === 0 && divisor > 1) {
+      numerator /= 2;
+      divisor /= 2;
+    }
+    return `${result.value < 0 && ticks ? "−" : ""}${feet}'-${inches}${numerator ? ` ${numerator}/${divisor}` : ""}"`;
+  }
+  return `${result.value.toLocaleString("en-US", { maximumFractionDigits: scale?.decimalPlaces ?? 2 })} ${result.unit}`;
+}
 export function label(m: Markup, scale?: Scale) {
   const result = measurement(m, scale);
+  scale = markupScale(m, scale);
   return result
-    ? `${result.value.toLocaleString("en-US", { maximumFractionDigits: 2 })} ${result.unit}`
+    ? formatMeasurement(result, scale)
     : measurementKinds.has(m.kind)
       ? m.calibration?.kind === "unresolved"
         ? "Choose measurement scale"

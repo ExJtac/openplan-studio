@@ -195,16 +195,13 @@ export function MarkupShape({
     default:
       shape = <polyline points={path} />;
   }
-  const caption = [
-    "length",
-    "polyline",
-    "area",
-    "perimeter",
-    "angle",
-    "volume",
-  ].includes(m.kind)
-    ? label(m, scale)
-    : "";
+  const caption =
+    m.showCaption !== false &&
+    ["length", "polyline", "area", "perimeter", "angle", "volume"].includes(
+      m.kind,
+    )
+      ? [m.showLabel ? m.text : "", label(m, scale)].filter(Boolean).join(" · ")
+      : "";
   return (
     <g
       stroke={m.color}
@@ -270,8 +267,40 @@ export function MarkupShape({
         </g>
       )}
       {shape}
+      {m.showCaption !== false &&
+        m.showSegments &&
+        ["polyline", "perimeter", "area", "volume"].includes(m.kind) &&
+        [
+          ...m.points.slice(1).map((point, i) => [m.points[i], point]),
+          ...(["perimeter", "area", "volume"].includes(m.kind) &&
+          m.points.length > 2
+            ? [[m.points.at(-1)!, m.points[0]]]
+            : []),
+        ].map((points, i) => {
+          const start = projectPoint(points[0]),
+            end = projectPoint(points[1]);
+          const vertical =
+            Math.abs(end.y - start.y) > Math.abs(end.x - start.x);
+          return (
+            <text
+              key={i}
+              data-measurement-caption="segment"
+              x={(start.x + end.x) / 2 + (vertical ? 8 : 0)}
+              y={(start.y + end.y) / 2 + (vertical ? 4 : 15)}
+              fontSize="11"
+              textAnchor={vertical ? "start" : "middle"}
+              stroke="white"
+              strokeWidth="3"
+              paintOrder="stroke"
+              fill={m.color}
+            >
+              {label({ ...m, kind: "length", points }, scale)}
+            </text>
+          );
+        })}
       {caption && (
         <text
+          data-measurement-caption="total"
           x={(a.x + b.x) / 2 + 5}
           y={(a.y + b.y) / 2 - 8}
           fontSize="12"
