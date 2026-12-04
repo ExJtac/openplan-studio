@@ -1,4 +1,8 @@
-import { verifyHandAndPolylength } from "../src/viewing/hand-measurement-check.mjs";
+import {
+  readCaptionLayout,
+  verifyCaptionEditing,
+  verifyHandAndPolylength,
+} from "../src/viewing/hand-measurement-check.mjs";
 import { verifyDesktopNavigationEditing } from "../src/navigation/desktop-check.mjs";
 import { verifyDesktopDocuments } from "../src/documents/desktop-check.mjs";
 import { _electron as electron } from "playwright";
@@ -1193,6 +1197,7 @@ try {
     navigationFile,
   );
   await verifyHandAndPolylength(page);
+  const captionLayout = await verifyCaptionEditing(page);
   const measurementFile = path.join(outputDirectory, "hand-measurement.ops");
   await app.evaluate(({ dialog }, filePath) => {
     dialog.showSaveDialog = async () => ({ canceled: false, filePath });
@@ -1201,12 +1206,7 @@ try {
   await page.getByText("Editable project saved", { exact: true }).waitFor();
   await page.getByLabel("Open PDF or project").setInputFiles(measurementFile);
   await page.getByText("Document opened locally", { exact: true }).waitFor();
-  // The document-open notice precedes the asynchronous canvas/SVG render.
-  await expect(
-    page
-      .getByTestId("drawing-surface")
-      .locator('[data-measurement-caption="segment"]'),
-  ).toHaveCount(2);
+  assert.deepEqual(await readCaptionLayout(page), captionLayout);
   assert.ok((await page.locator("tbody tr").innerText()).includes("3'-0\""));
   const measurementPDF = path.join(outputDirectory, "hand-measurement.pdf");
   await app.evaluate(({ dialog }, filePath) => {
@@ -1219,14 +1219,31 @@ try {
     .waitFor();
   await page.getByLabel("Open PDF or project").setInputFiles(measurementPDF);
   await page.getByText("Document opened locally", { exact: true }).waitFor();
-  // The document-open notice precedes the asynchronous canvas/SVG render.
-  await expect(
-    page
-      .getByTestId("drawing-surface")
-      .locator('[data-measurement-caption="segment"]'),
-  ).toHaveCount(2);
+  assert.deepEqual(await readCaptionLayout(page), captionLayout);
+  const flatMeasurementPDF = path.join(
+    outputDirectory,
+    "hand-measurement-flat.pdf",
+  );
+  await app.evaluate(({ dialog }, filePath) => {
+    dialog.showSaveDialog = async () => ({ canceled: false, filePath });
+  }, flatMeasurementPDF);
+  await page.getByLabel("PDF export mode").selectOption("flattened");
+  await page.getByRole("button", { name: "Export PDF", exact: true }).click();
+  await page
+    .getByText(/^PDF exported with visible markups flattened/)
+    .waitFor();
+  const flatMeasurement = await PDFDocument.load(
+    await fs.readFile(flatMeasurementPDF),
+  );
+  assert.equal(flatMeasurement.getPage(0).node.Annots()?.size() ?? 0, 0);
+  await page
+    .getByLabel("Open PDF or project")
+    .setInputFiles(flatMeasurementPDF);
+  await page.getByText("Document opened locally", { exact: true }).waitFor();
+  await page.getByTestId("drawing-surface").waitFor();
+  await expect(page.locator("tbody tr")).toHaveCount(0);
   console.log(
-    "Hand/polylength desktop workflow passed: pan, cursor zoom, temporary pan during drawing, X/Y scales, fractional precision, caption editing and native project/PDF save-reopen.",
+    "Hand/polylength desktop workflow passed: pan, zoom, X/Y scales, fractional precision, individual caption positioning and rotation, undo/redo, native project and annotated PDF round trips, and flattened PDF export.",
   );
   assert.deepEqual(errors, []);
 } finally {

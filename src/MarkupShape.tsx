@@ -7,18 +7,30 @@ import {
 } from "./text-markup";
 import type { Markup, Point, Scale } from "./model";
 import { label, appearanceStyle } from "./model";
+import {
+  captionGeometry,
+  captionPlacement,
+  captionPoints,
+  visibleCaptionTargets,
+  type CaptionTarget,
+} from "./viewing/measurement-captions";
 export function MarkupShape({
   markup: m,
   projectPoint,
   scale,
   selected = false,
   onSelect,
+  onSelectCaption,
 }: {
   markup: Markup;
   projectPoint: (p: Point) => Point;
   scale?: Scale;
   selected?: boolean;
   onSelect?: (event: React.PointerEvent<SVGGElement>) => void;
+  onSelectCaption?: (
+    event: React.PointerEvent<SVGTextElement>,
+    target: CaptionTarget,
+  ) => void;
 }) {
   const patternId = useId();
   const style = appearanceStyle(m);
@@ -195,15 +207,9 @@ export function MarkupShape({
     default:
       shape = <polyline points={path} />;
   }
-  const caption =
-    m.showCaption !== false &&
-    ["length", "polyline", "area", "perimeter", "angle", "volume"].includes(
-      m.kind,
-    )
-      ? [m.showLabel ? m.text : "", label(m, scale)].filter(Boolean).join(" · ")
-      : "";
   return (
     <g
+      fontFamily="sans-serif"
       stroke={m.color}
       strokeWidth={style.width}
       strokeDasharray={style.dash.length ? style.dash.join(" ") : undefined}
@@ -267,52 +273,52 @@ export function MarkupShape({
         </g>
       )}
       {shape}
-      {m.showCaption !== false &&
-        m.showSegments &&
-        ["polyline", "perimeter", "area", "volume"].includes(m.kind) &&
-        [
-          ...m.points.slice(1).map((point, i) => [m.points[i], point]),
-          ...(["perimeter", "area", "volume"].includes(m.kind) &&
-          m.points.length > 2
-            ? [[m.points.at(-1)!, m.points[0]]]
-            : []),
-        ].map((points, i) => {
-          const start = projectPoint(points[0]),
-            end = projectPoint(points[1]);
-          const vertical =
-            Math.abs(end.y - start.y) > Math.abs(end.x - start.x);
-          return (
+      {visibleCaptionTargets(m).map((target) => {
+        const total = target === "total";
+        const points = captionPoints(m, target);
+        const { anchor, rotation, alignment } = captionGeometry(
+          points,
+          target,
+          captionPlacement(m, target),
+          projectPoint,
+        );
+        const caption = total
+          ? [m.showLabel ? m.text : "", label(m, scale)]
+              .filter(Boolean)
+              .join(" · ")
+          : label({ ...m, kind: "length", points }, scale);
+        return (
+          caption && (
             <text
-              key={i}
-              data-measurement-caption="segment"
-              x={(start.x + end.x) / 2 + (vertical ? 8 : 0)}
-              y={(start.y + end.y) / 2 + (vertical ? 4 : 15)}
-              fontSize="11"
-              textAnchor={vertical ? "start" : "middle"}
+              key={target}
+              data-measurement-caption={total ? "total" : "segment"}
+              x={anchor.x}
+              y={anchor.y}
+              transform={
+                rotation
+                  ? `rotate(${rotation} ${anchor.x} ${anchor.y})`
+                  : undefined
+              }
+              fontSize={total ? 12 : 11}
+              fontWeight={total ? 600 : undefined}
+              textAnchor={alignment}
               stroke="white"
               strokeWidth="3"
               paintOrder="stroke"
               fill={m.color}
+              pointerEvents={onSelectCaption ? "bounding-box" : undefined}
+              style={onSelectCaption ? { cursor: "move" } : undefined}
+              onPointerDown={
+                onSelectCaption
+                  ? (event) => onSelectCaption(event, target)
+                  : undefined
+              }
             >
-              {label({ ...m, kind: "length", points }, scale)}
+              {caption}
             </text>
-          );
-        })}
-      {caption && (
-        <text
-          data-measurement-caption="total"
-          x={(a.x + b.x) / 2 + 5}
-          y={(a.y + b.y) / 2 - 8}
-          fontSize="12"
-          fontWeight="600"
-          stroke="white"
-          strokeWidth="3"
-          paintOrder="stroke"
-          fill={m.color}
-        >
-          {caption}
-        </text>
-      )}
+          )
+        );
+      })}
     </g>
   );
 }

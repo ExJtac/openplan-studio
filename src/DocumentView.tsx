@@ -17,9 +17,14 @@ import {
   type Ref,
 } from "react";
 import type { PageViewport, PDFDocumentProxy } from "pdfjs-dist";
-import type { Markup, Point, Project, Tool } from "./model";
+import type { CaptionPlacement, Markup, Point, Project, Tool } from "./model";
 import { pointBounds, sheetMarkups } from "./markup-editing";
 import { MarkupShape } from "./MarkupShape";
+import {
+  captureCaptionPlacement,
+  withCaptionPlacement,
+  type CaptionTarget,
+} from "./viewing/measurement-captions";
 export default function DocumentView({
   doc,
   page,
@@ -40,6 +45,7 @@ export default function DocumentView({
   onDrag,
   onFinish,
   onSelect,
+  onSelectCaption,
   showRegions,
   onError,
   onEdit,
@@ -68,9 +74,10 @@ export default function DocumentView({
   onDrag: (p: Point) => void;
   onFinish: () => void;
   onSelect: (ids: string[]) => void;
+  onSelectCaption: (id: string, target: CaptionTarget) => void;
   showRegions: boolean;
   onError: (error: unknown) => void;
-  onEdit: (updates: { id: string; points: Point[] }[]) => void;
+  onEdit: (updates: Map<string, Partial<Markup>>) => void;
   onCancel: () => void;
   onViewReady: (view: PageViewport, page: number, zoom: number) => void;
   links: PageLink[];
@@ -90,6 +97,7 @@ export default function DocumentView({
     markups: Markup[];
     start: Point;
     vertex?: number;
+    caption?: { target: CaptionTarget; placement: CaptionPlacement };
   } | null>(null);
   const previewRef = useRef<Markup[]>([]);
   const [preview, setPreview] = useState<Markup[]>([]);
@@ -167,7 +175,7 @@ export default function DocumentView({
   const startEdit = (
     e: React.PointerEvent<SVGElement>,
     m: Markup,
-    vertex?: number,
+    handle?: { vertex: number } | { caption: CaptionTarget },
   ) => {
     if (e.button !== 0) return;
     e.preventDefault();
@@ -175,7 +183,10 @@ export default function DocumentView({
     let ids: string[];
     try {
       ids = selectMarkup(project, m, selected, false, groupMembers);
-      if (vertex === undefined && (e.shiftKey || e.ctrlKey || e.metaKey)) {
+      if (
+        (!handle || "caption" in handle) &&
+        (e.shiftKey || e.ctrlKey || e.metaKey)
+      ) {
         onSelect(selectMarkup(project, m, selected, true, groupMembers));
         return;
       }
@@ -183,12 +194,23 @@ export default function DocumentView({
       onError(error);
       return;
     }
-    if (vertex === undefined && selected.includes(m.id)) ids = selected;
-    if (!selected.includes(m.id)) onSelect(ids);
+    let caption: NonNullable<typeof edit.current>["caption"];
+    if (handle && "caption" in handle && ids.length === 1) {
+      caption = {
+        target: handle.caption,
+        placement: captureCaptionPlacement(m, handle.caption, view!),
+      };
+      onSelectCaption(m.id, handle.caption);
+    }
+    if (!caption && (!handle || "caption" in handle) && selected.includes(m.id))
+      ids = selected;
+    if (!selected.includes(m.id) || (caption && selected.length !== 1))
+      onSelect(ids);
     edit.current = {
       markups: sheetMarkups(project, page).filter((v) => ids.includes(v.id)),
       start: point(e),
-      vertex,
+      vertex: handle && "vertex" in handle ? handle.vertex : undefined,
+      caption,
     };
     surface.current!.setPointerCapture(e.pointerId);
   };
@@ -254,18 +276,40 @@ export default function DocumentView({
           }}
           onPointerMove={(e) => {
             if (edit.current) {
-              const { markups, start, vertex } = edit.current;
+              const { markups, start, vertex, caption } = edit.current;
               const p = point(e);
-              previewRef.current = markups.map((markup) => ({
-                ...markup,
-                points: markup.points.map((v, i) =>
-                  vertex === undefined
-                    ? { x: v.x + p.x - start.x, y: v.y + p.y - start.y }
-                    : i === vertex
-                      ? p
-                      : v,
-                ),
-              }));
+              const dx = p.x - start.x,
+                dy = p.y - start.y;
+              previewRef.current =
+                dx === 0 && dy === 0
+                  ? []
+                  : markups.map((markup) =>
+                      caption
+                        ? {
+                            ...markup,
+                            captionPlacements: withCaptionPlacement(
+                              markup,
+                              caption.target,
+                              {
+                                ...caption.placement,
+                                offset: {
+                                  x: caption.placement.offset.x + dx,
+                                  y: caption.placement.offset.y + dy,
+                                },
+                              },
+                            ),
+                          }
+                        : {
+                            ...markup,
+                            points: markup.points.map((v, i) =>
+                              vertex === undefined
+                                ? { x: v.x + dx, y: v.y + dy }
+                                : i === vertex
+                                  ? p
+                                  : v,
+                            ),
+                          },
+                    );
               setPreview(previewRef.current);
             } else if (marquee.current) {
               marquee.current.end = point(e);
@@ -291,12 +335,17 @@ export default function DocumentView({
           }}
           onPointerUp={() => {
             if (edit.current) {
+              const { caption } = edit.current;
               if (previewRef.current.length)
                 onEdit(
-                  previewRef.current.map((m) => ({
-                    id: m.id,
-                    points: m.points,
-                  })),
+                  new Map(
+                    previewRef.current.map((m) => [
+                      m.id,
+                      caption
+                        ? { captionPlacements: m.captionPlacements }
+                        : { points: m.points },
+                    ]),
+                  ),
                 );
               resetEdit();
             }
@@ -394,6 +443,11 @@ export default function DocumentView({
                     ? (e) => startEdit(e, m)
                     : undefined
                 }
+                onSelectCaption={
+                  tool === "select" && !onPlace
+                    ? (e, caption) => startEdit(e, m, { caption })
+                    : undefined
+                }
               />
             ))}
           {tool === "select" &&
@@ -418,7 +472,9 @@ export default function DocumentView({
                   stroke="#2563eb"
                   strokeWidth={1 / zoom}
                   style={{ cursor: "crosshair" }}
-                  onPointerDown={(e) => startEdit(e, selectedShape, i)}
+                  onPointerDown={(e) =>
+                    startEdit(e, selectedShape, { vertex: i })
+                  }
                 />
               );
             })}

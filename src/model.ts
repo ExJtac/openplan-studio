@@ -1,6 +1,11 @@
 import { textMarkupKinds, textQuads, isTextMarkupKind } from "./text-markup";
 import { z } from "zod";
 import { groupIssues, normalizeGroups } from "./markup-groups";
+import {
+  hasMeasurementCaptions,
+  segmentCaptionCount,
+  transformCaptionPlacements,
+} from "./viewing/measurement-captions";
 export const pointSchema = z.object({
   x: z.number().finite(),
   y: z.number().finite(),
@@ -69,6 +74,14 @@ export const calibrationSchema = z.discriminatedUnion("kind", [
   }),
 ]);
 export type Calibration = z.infer<typeof calibrationSchema>;
+const captionPlacementSchema = z.object({
+  // PDF-space displacement from the caption's geometry midpoint.
+  offset: pointSchema,
+  // PDF-space baseline direction counterclockwise from positive X.
+  rotation: z.number().min(-180).lt(180),
+  alignment: z.enum(["start", "middle"]),
+});
+export type CaptionPlacement = z.infer<typeof captionPlacementSchema>;
 export const markupSchema = z
   .object({
     id: z.string().min(1),
@@ -93,6 +106,14 @@ export const markupSchema = z
     showCaption: z.boolean().optional(),
     showLabel: z.boolean().optional(),
     showSegments: z.boolean().optional(),
+    captionPlacements: z
+      .object({
+        total: captionPlacementSchema.optional(),
+        segments: z
+          .record(z.string().regex(/^(0|[1-9]\d*)$/), captionPlacementSchema)
+          .optional(),
+      })
+      .optional(),
     text: z.string(),
     subject: z.string().optional(),
     author: z.string(),
@@ -109,6 +130,19 @@ export const markupSchema = z
       .optional(),
   })
   .superRefine((m, ctx) => {
+    if (
+      m.captionPlacements &&
+      (!hasMeasurementCaptions(m.kind) ||
+        Object.keys(m.captionPlacements.segments ?? {}).some(
+          (index) => Number(index) >= segmentCaptionCount(m),
+        ))
+    )
+      ctx.addIssue({
+        code: "custom",
+        path: ["captionPlacements"],
+        message:
+          "Caption placement must refer to an existing measurement caption.",
+      });
     if (isTextMarkupKind(m.kind)) {
       try {
         textQuads(m.points);
@@ -1233,6 +1267,12 @@ export function transformMarkupCoordinates(
   return markupSchema.parse({
     ...markup,
     calibration,
+    ...(markup.captionPlacements && {
+      captionPlacements: transformCaptionPlacements(
+        markup.captionPlacements,
+        matrix,
+      ),
+    }),
     points: markup.points.map((p) => ({
       x: a * p.x + c * p.y + e,
       y: b * p.x + d * p.y + f,

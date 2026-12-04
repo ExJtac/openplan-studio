@@ -8,6 +8,10 @@ import {
 import { groupMarkups } from "../src/markup-groups";
 import { type Frame } from "../src/markup-editing";
 import {
+  captionGeometry,
+  captionPoints,
+} from "../src/viewing/measurement-captions";
+import {
   saveTool,
   placeTool,
   toolProperties,
@@ -110,6 +114,9 @@ test("saved drawings retain independent groups, text, paper geometry and quantit
 });
 test("tool-set scaling converts physical drawing dimensions across independent axes without changing recorded measurement quantities", () => {
   const source = fixture();
+  source.markups[0].captionPlacements = {
+    total: { offset: { x: 15, y: -9 }, rotation: 32, alignment: "start" },
+  };
   for (const from of frames)
     for (const to of frames) {
       const tool = saveTool("Scaled assembly", source, source.markups, from);
@@ -149,6 +156,33 @@ test("tool-set scaling converts physical drawing dimensions across independent a
       expect((b * dx + d * dy) * dest.metersPerPointY!).toBeCloseTo(
         (tool.markups[0].points[1].y - tool.markups[0].points[0].y) *
           baseline.metersPerPointY!,
+        10,
+      );
+      const before = tool.markups[0].captionPlacements!.total!;
+      const after = m.captionPlacements!.total!;
+      const sx = baseline.metersPerPoint / dest.metersPerPoint;
+      const sy = baseline.metersPerPointY! / dest.metersPerPointY!;
+      expect(a * after.offset.x + c * after.offset.y).toBeCloseTo(
+        before.offset.x * sx,
+        10,
+      );
+      expect(b * after.offset.x + d * after.offset.y).toBeCloseTo(
+        before.offset.y * sy,
+        10,
+      );
+      const angle = (before.rotation * Math.PI) / 180;
+      const paper = captionGeometry(
+        captionPoints(m, "total"),
+        "total",
+        after,
+        ({ x, y }) => ({
+          x: a * x + c * y,
+          y: b * x + d * y,
+        }),
+      );
+      expect(paper.rotation).toBeCloseTo(
+        (Math.atan2(sy * Math.sin(angle), sx * Math.cos(angle)) * 180) /
+          Math.PI,
         10,
       );
       placed.forEach((m, i) =>

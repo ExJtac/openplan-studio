@@ -1,4 +1,9 @@
 import { useHandNavigation } from "./viewing/useHandNavigation";
+import MeasurementCaptionProperties from "./viewing/MeasurementCaptionProperties";
+import {
+  hasMeasurementCaptions,
+  type CaptionTarget,
+} from "./viewing/measurement-captions";
 import AutomaticLinks from "./navigation/AutomaticLinks";
 import { externalURL } from "../electron/external-url.mjs";
 import type { NavigationTarget } from "./navigation/targets";
@@ -64,7 +69,7 @@ import {
   useRef,
   useState,
 } from "react";
-import type { PDFDocumentProxy } from "pdfjs-dist";
+import type { PageViewport, PDFDocumentProxy } from "pdfjs-dist";
 import {
   ArrowUpRight,
   MousePointer2,
@@ -430,6 +435,31 @@ export default function App({
     onNotice: setNotice,
     onError: reportError,
   });
+  const [captionSelection, setCaptionSelection] = useState<{
+    id: string;
+    target: CaptionTarget;
+  } | null>(null);
+  const [captionViewport, setCaptionViewport] = useState<{
+    doc: PDFDocumentProxy;
+    page: number;
+    rotation: number;
+    view: PageViewport;
+  } | null>(null);
+  const pageRotation = project.rotations[page] ?? 0;
+  // usePageCanvas supplies a scale-1 paper view at every zoom. Crop and
+  // source edits replace the PDF proxy, which invalidates this binding.
+  const onViewReady = useCallback(
+    (view: PageViewport, shownPage: number, shownZoom: number) => {
+      navigation.onViewReady(view, shownPage, shownZoom);
+      if (doc)
+        setCaptionViewport((current) =>
+          current?.view === view
+            ? current
+            : { doc, page: shownPage, rotation: pageRotation, view },
+        );
+    },
+    [doc, pageRotation, navigation.onViewReady],
+  );
   const handNavigation = useHandNavigation({
     host: workspace,
     enabled: active && !blocked && !busy && !!doc,
@@ -2349,7 +2379,7 @@ export default function App({
           >
             {doc ? (
               <DocumentView
-                onViewReady={navigation.onViewReady}
+                onViewReady={onViewReady}
                 links={followLinks ? navigationSource.links : []}
                 onNavigate={followDestination}
                 onLinkRectangle={
@@ -2359,7 +2389,7 @@ export default function App({
                 }
                 doc={doc}
                 page={page}
-                rotation={project.rotations[page] ?? 0}
+                rotation={pageRotation}
                 zoom={zoom}
                 project={project}
                 tool={tool}
@@ -2380,19 +2410,15 @@ export default function App({
                 onDrag={drag}
                 onFinish={finish}
                 onSelect={setSelected}
+                onSelectCaption={(id, target) =>
+                  setCaptionSelection({ id, target })
+                }
                 showRegions={highlightRegions}
                 onError={navigation.onViewError}
                 onCancel={() => setWorkingDraft(null)}
                 onEdit={(updates) => {
                   try {
-                    change(
-                      applyMarkupEdits(
-                        project,
-                        new Map(
-                          updates.map(({ id, points }) => [id, { points }]),
-                        ),
-                      ),
-                    );
+                    change(applyMarkupEdits(project, updates));
                   } catch (error) {
                     reportError(error);
                   }
@@ -2632,43 +2658,26 @@ export default function App({
                 />
               </label>
               {selectedMarkup &&
-                selectedMarkup.kind !== "count" &&
-                measurementKinds.has(selectedMarkup.kind) && (
-                  <fieldset className="measurement-captions">
-                    <legend>Measurement captions</legend>
-                    <label className="checkbox-label">
-                      <input
-                        type="checkbox"
-                        checked={selectedMarkup.showCaption !== false}
-                        onChange={(e) =>
-                          edit({ showCaption: e.target.checked })
-                        }
-                      />
-                      Show caption
-                    </label>
-                    <label className="checkbox-label">
-                      <input
-                        type="checkbox"
-                        checked={selectedMarkup.showLabel ?? false}
-                        onChange={(e) => edit({ showLabel: e.target.checked })}
-                      />
-                      Include label
-                    </label>
-                    {["polyline", "perimeter", "area", "volume"].includes(
-                      selectedMarkup.kind,
-                    ) && (
-                      <label className="checkbox-label">
-                        <input
-                          type="checkbox"
-                          checked={selectedMarkup.showSegments ?? false}
-                          onChange={(e) =>
-                            edit({ showSegments: e.target.checked })
-                          }
-                        />
-                        Show segment lengths
-                      </label>
-                    )}
-                  </fieldset>
+                hasMeasurementCaptions(selectedMarkup.kind) && (
+                  <MeasurementCaptionProperties
+                    markup={selectedMarkup}
+                    view={
+                      captionViewport?.doc === doc &&
+                      captionViewport.page === page &&
+                      captionViewport.rotation === pageRotation
+                        ? captionViewport.view
+                        : undefined
+                    }
+                    selection={
+                      captionSelection?.id === selectedMarkup.id
+                        ? captionSelection.target
+                        : "total"
+                    }
+                    onSelect={(target) =>
+                      setCaptionSelection({ id: selectedMarkup.id, target })
+                    }
+                    onEdit={edit}
+                  />
                 )}
               <label>
                 Author

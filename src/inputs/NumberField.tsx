@@ -16,6 +16,7 @@ type Props = Omit<
   onValue: (value: number) => void;
   min?: number;
   max?: number;
+  commitOnBlur?: boolean;
 };
 /** Keep the user's text/selection stable while rendering or calibration updates
  * change the displayed value. Empty and intermediate input is not a new value. */
@@ -24,6 +25,7 @@ export default function NumberField({
   onValue,
   min = -Infinity,
   max = Infinity,
+  commitOnBlur = false,
   ...props
 }: Props) {
   const [draft, setDraft] = useState<string | null>(null);
@@ -44,7 +46,13 @@ export default function NumberField({
           next = event.currentTarget.valueAsNumber;
         changed.current = true;
         setDraft(text);
-        if (text.trim() && Number.isFinite(next) && next >= min && next <= max)
+        if (
+          !commitOnBlur &&
+          text.trim() &&
+          Number.isFinite(next) &&
+          next >= min &&
+          next <= max
+        )
           onValue(next);
       }}
       onBlur={(event) => {

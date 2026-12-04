@@ -1946,4 +1946,9 @@ td:first-child {
   border: 1px solid #ccd3dc;
   border-radius: 6px;
   padding: 8px;
+  display: grid;
+  gap: 6px;
+}
+.measurement-captions > button {
+  justify-self: start;
 }

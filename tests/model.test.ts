@@ -126,6 +126,58 @@ describe("editable project boundary", () => {
     expect(csv).toContain('"\'=SUM(1,2)"');
     expect(csv).toContain('"a""b"');
   });
+  it("rejects malformed or nonexistent caption placements without discarding them", () => {
+    const project = emptyProject("captions.pdf");
+    const markup = m("polyline", [
+      { x: 0, y: 0 },
+      { x: 30, y: 0 },
+      { x: 30, y: 40 },
+    ]);
+    const placement = {
+      offset: { x: 12, y: -8 },
+      rotation: -180,
+      alignment: "middle" as const,
+    };
+    const accepts = (mark: unknown) =>
+      projectSchema.safeParse({ ...project, markups: [mark] }).success;
+    expect(
+      accepts({ ...markup, captionPlacements: { segments: { 1: placement } } }),
+    ).toBe(true);
+    // A closed boundary has a final-to-first segment; an open path does not.
+    expect(
+      accepts({ ...markup, captionPlacements: { segments: { 2: placement } } }),
+    ).toBe(false);
+    expect(
+      accepts({
+        ...markup,
+        kind: "area",
+        captionPlacements: { segments: { 2: placement } },
+      }),
+    ).toBe(true);
+    expect(
+      accepts({
+        ...markup,
+        kind: "path",
+        captionPlacements: { total: placement },
+      }),
+    ).toBe(false);
+    for (const index of ["-1", "01", "1.5", "9007199254740993"])
+      expect(
+        accepts({
+          ...markup,
+          captionPlacements: { segments: { [index]: placement } },
+        }),
+      ).toBe(false);
+    for (const invalid of [
+      { ...placement, offset: { x: Infinity, y: 0 } },
+      { ...placement, rotation: NaN },
+      { ...placement, rotation: 180 },
+      { ...placement, alignment: "unknown" },
+    ])
+      expect(
+        accepts({ ...markup, captionPlacements: { total: invalid } }),
+      ).toBe(false);
+  });
 });
 
 it("rejects duplicate identities and geometry that would be silently ignored", () => {

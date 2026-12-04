@@ -2,6 +2,7 @@ import { isTextMarkupKind } from "./text-markup";
 import { useState } from "react";
 import { MarkupShape } from "./MarkupShape";
 import { pointBounds } from "./markup-editing";
+import { visibleCustomCaptionAnchors } from "./viewing/measurement-captions";
 import {
   cloneTool,
   type SavedTool,
@@ -9,7 +10,12 @@ import {
   type ToolSet,
 } from "./tool-library";
 function Preview({ tool }: { tool: SavedTool }) {
-  const b = pointBounds(tool.markups.flatMap((m) => m.points));
+  const b = pointBounds(
+    tool.markups.flatMap((m) => [
+      ...m.points,
+      ...visibleCustomCaptionAnchors(m),
+    ]),
+  );
   return (
     <svg
       aria-hidden="true"

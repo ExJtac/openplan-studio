@@ -25,7 +25,6 @@ export function overlaySVG(
       width={bounds.width}
       height={bounds.height}
       viewBox={`${bounds.x} ${bounds.y} ${bounds.width} ${bounds.height}`}
-      fontFamily="sans-serif"
     >
       {marks.map((m) => (
         <MarkupShape

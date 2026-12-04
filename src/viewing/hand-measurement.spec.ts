@@ -2,6 +2,8 @@ import { test, expect } from "@playwright/test";
 import fs from "node:fs/promises";
 import {
   verifyHandAndPolylength,
+  verifyCaptionEditing,
+  readCaptionLayout,
   expectCursorAnchor,
 } from "./hand-measurement-check.mjs";
 import { loadProject } from "../project";
@@ -17,6 +19,7 @@ test("hand and wheel navigation preserve drafts; fractional polylength captions 
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   const original = await verifyHandAndPolylength(page);
+  const expectedLayout = await verifyCaptionEditing(page);
   await page.getByRole("button", { name: "Polylength", exact: true }).click();
   const frame = (await page.locator(".viewport").boundingBox())!;
   await page.mouse.click(frame.x + 100, frame.y + 100);
@@ -38,6 +41,8 @@ test("hand and wheel navigation preserve drafts; fractional polylength captions 
   const markup = snapshot.project.markups[0];
   expect(markup.points).toHaveLength(3);
   expect(markup.showSegments).toBe(true);
+  expect(Object.keys(markup.captionPlacements?.segments ?? {})).toEqual(["0"]);
+  expect(markup.captionPlacements?.total?.rotation).toBeCloseTo(-36);
   expect(
     markup.calibration?.kind === "page" &&
       markup.calibration.scale?.fractionDenominator,
@@ -45,6 +50,7 @@ test("hand and wheel navigation preserve drafts; fractional polylength captions 
   expect(measurement(markup)?.value).toBeCloseTo(3);
   await page.getByLabel("Open PDF or project").setInputFiles(projectFile);
   await expect(page.locator("tbody tr")).toContainText("3'-0\"");
+  expect(await readCaptionLayout(page)).toEqual(expectedLayout);
   for (const mode of ["annotations", "flattened"]) {
     await page.getByLabel("PDF export mode").selectOption(mode);
     const exported = page.waitForEvent("download");
@@ -61,6 +67,7 @@ test("hand and wheel navigation preserve drafts; fractional polylength captions 
       .getByTestId("drawing-surface")
       .locator('[data-measurement-caption="segment"]'),
   ).toHaveCount(2);
+  expect(await readCaptionLayout(page)).toEqual(expectedLayout);
   await page.screenshot({
     path: info.outputPath("polylength.png"),
     fullPage: true,

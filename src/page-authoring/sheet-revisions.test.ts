@@ -23,6 +23,10 @@ import {
   matchRevisionPages,
 } from "./sheet-revisions";
 import { revisionFrame } from "./revision-geometry";
+import {
+  captionGeometry,
+  captionPoints,
+} from "../viewing/measurement-captions";
 
 async function fixture() {
   const { source, project } = await cropFixture();
@@ -188,6 +192,59 @@ test("revision options distinguish raw coordinates, copied markups and transferr
         alignment: "paper",
       }),
     ).rejects.toThrow();
+});
+
+test("paper-aligned revisions preserve custom caption geometry and report anchors outside the revised sheet", async () => {
+  const { base, input } = await fixture();
+  base.project.markups = base.project.markups.filter(
+    (mark) => mark.kind === "length",
+  );
+  const original = base.project.markups.find((mark) => mark.page === 0)!;
+  original.captionPlacements = {
+    total: { offset: { x: -250, y: 14 }, rotation: 25, alignment: "start" },
+  };
+  const prepared = await prepareSheetRevisions(base, [input], [0, 1]);
+  const result = await applySheetRevisions(prepared, {
+    pairs: [{ previous: 0, revised: 4 }],
+    copyMarkups: true,
+    scales: "revised",
+    alignment: "paper",
+  });
+  const pdf = await PDFDocument.load(result.snapshot.pdf);
+  const revised = result.snapshot.project.markups.find(
+    (mark) => mark.page === 4,
+  )!;
+  const [from, to] = [
+    revisionFrame(pdf.getPage(0), base.project, 0),
+    revisionFrame(pdf.getPage(4), result.snapshot.project, 4),
+  ];
+  const paper =
+    (frame: typeof from) =>
+    ({ x, y }: { x: number; y: number }) => {
+      const [a, b, c, d, e, f] = frame.transform;
+      return { x: a * x + c * y + e, y: b * x + d * y + f };
+    };
+  const appearance = (mark: typeof original, frame: typeof from) =>
+    captionGeometry(
+      captionPoints(mark, "total"),
+      "total",
+      mark.captionPlacements?.total,
+      paper(frame),
+    );
+  const previous = appearance(original, from);
+  const next = appearance(revised, to);
+  expect(next.anchor.x).toBeCloseTo(previous.anchor.x, 10);
+  expect(next.anchor.y).toBeCloseTo(previous.anchor.y, 10);
+  expect(next.rotation).toBeCloseTo(previous.rotation, 10);
+  expect(
+    revised.points
+      .map(paper(to))
+      .every(({ x, y }) => x >= 0 && x <= to.width && y >= 0 && y <= to.height),
+  ).toBe(true);
+  expect(result.outside).toEqual([4]);
+  expect(result.warnings.join(" ")).toContain(
+    "caption anchors outside the visible paper",
+  );
 });
 
 test("label matching leaves ambiguous or missing labels unassigned and revision metadata rejects forward/cyclic identities", () => {

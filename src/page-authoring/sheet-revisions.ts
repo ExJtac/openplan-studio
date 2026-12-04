@@ -18,6 +18,7 @@ import {
 import { validateSourceFiles, type DocumentSnapshot } from "../project";
 import { revisionFrame, revisionTransform } from "./revision-geometry";
 import { transformBox } from "./paper-geometry";
+import { visibleCustomCaptionAnchors } from "../viewing/measurement-captions";
 
 export type RevisionPreparation = {
   base: DocumentSnapshot;
@@ -147,16 +148,18 @@ export async function applySheetRevisions(
       const frame = to.transform;
       if (
         copies.some((mark) =>
-          mark.points.some(({ x, y }) => {
-            const px = frame[0] * x + frame[2] * y + frame[4],
-              py = frame[1] * x + frame[3] * y + frame[5];
-            return (
-              px < -1e-7 ||
-              py < -1e-7 ||
-              px > to.width + 1e-7 ||
-              py > to.height + 1e-7
-            );
-          }),
+          [...mark.points, ...visibleCustomCaptionAnchors(mark)].some(
+            ({ x, y }) => {
+              const px = frame[0] * x + frame[2] * y + frame[4],
+                py = frame[1] * x + frame[3] * y + frame[5];
+              return (
+                px < -1e-7 ||
+                py < -1e-7 ||
+                px > to.width + 1e-7 ||
+                py > to.height + 1e-7
+              );
+            },
+          ),
         )
       )
         outside.push(pair.revised);
@@ -223,7 +226,7 @@ export async function applySheetRevisions(
   ).map((page) => replacements.get(page) ?? page);
   if (outside.length)
     warnings.add(
-      `${outside.length} revised ${outside.length === 1 ? "sheet has" : "sheets have"} copied markup points outside the visible paper. They remain in the project and quantities.`,
+      `${outside.length} revised ${outside.length === 1 ? "sheet has" : "sheets have"} copied markup points or caption anchors outside the visible paper. The markups remain in the project and quantities.`,
     );
   if (inventory.issues.length)
     warnings.add(
