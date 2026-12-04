@@ -149,7 +149,7 @@ test("selected text annotations retain lettering baselines through all page rota
     expect(
       JSON.parse(dict.lookup(PDFName.of("OpenPlan"), PDFHexString).decodeText())
         .version,
-    ).toBe(4);
+    ).toBe(5);
     for (let j = 0; j < 4; j++) {
       const x = qp.lookup(j * 2, PDFNumber).asNumber(),
         y = qp.lookup(j * 2 + 1, PDFNumber).asNumber();
