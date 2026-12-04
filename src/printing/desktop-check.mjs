@@ -197,7 +197,9 @@ async function assertPrintedSheets(data, expected, pixels = []) {
 // Exercise the real workspace, preload, native IPC and isolated print layout.
 // Bypass the operating system dialog and never call the underlying printer API.
 export async function verifyDesktopPrinting(app, page) {
-  await app.evaluate(({ app }) => {
+  const previousBounds = await app.evaluate(({ app, BrowserWindow }) => {
+    const window = BrowserWindow.getAllWindows()[0];
+    const previous = window.getBounds();
     const state = { mode: "capture", calls: [] };
     state.listener = (_event, contents) => {
       contents.print = function (options, callback) {
@@ -235,6 +237,8 @@ export async function verifyDesktopPrinting(app, page) {
     };
     globalThis.__sheetPrintingVerifier = state;
     app.on("web-contents-created", state.listener);
+    window.setSize(980, 700);
+    return previous;
   });
   const mode = (value) =>
     app.evaluate((_, value) => {
@@ -254,6 +258,12 @@ export async function verifyDesktopPrinting(app, page) {
     await dialog.getByRole("button", { name: "Open print dialog" }).click();
   };
   try {
+    assert.deepEqual(
+      await app.evaluate(({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows()[0].getSize(),
+      ),
+      [980, 700],
+    );
     await page.getByLabel("Open PDF or project").setInputFiles({
       name: "Print sheets fixture.ops",
       mimeType: "application/zip",
@@ -261,6 +271,25 @@ export async function verifyDesktopPrinting(app, page) {
     });
     await page.getByText("Document opened locally", { exact: true }).waitFor();
     await expect(page.getByTestId("drawing-surface")).toBeVisible();
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () =>
+            document.documentElement.scrollWidth -
+            document.documentElement.clientWidth,
+        ),
+      )
+      .toBe(0);
+    const drawingTools = page.locator(".drawing-toolbar");
+    const selectTool = drawingTools.getByRole("button", {
+      name: "Select",
+      exact: true,
+    });
+    await drawingTools
+      .getByRole("button", { name: "Hand", exact: true })
+      .click();
+    await selectTool.click();
+    await expect(selectTool).toHaveAttribute("aria-pressed", "true");
     await page.getByRole("button", { name: "Area", exact: true }).click();
     await page
       .getByTestId("drawing-surface")
@@ -291,6 +320,38 @@ export async function verifyDesktopPrinting(app, page) {
 
     await open();
     await dialog.getByLabel("Selected sheets", { exact: true }).check();
+    const choiceGeometry = await dialog.evaluate((form) =>
+      [...form.querySelectorAll(".print-sheet-range input")].map((input) => {
+        const bounds = input.getBoundingClientRect();
+        const label = input.labels[0];
+        const text = [...label.childNodes]
+          .filter(
+            (node) =>
+              node.nodeType === Node.TEXT_NODE && node.textContent.trim(),
+          )
+          .flatMap((node) => {
+            const range = document.createRange();
+            range.selectNodeContents(node);
+            return [...range.getClientRects()];
+          });
+        const { x, y, width, height, right } = bounds;
+        return {
+          name: label.textContent.trim(),
+          width,
+          gap: Math.min(...text.map((rect) => rect.left)) - right,
+          textLines: new Set(text.map((rect) => rect.top)).size,
+          centerHit:
+            document.elementFromPoint(x + width / 2, y + height / 2) === input,
+        };
+      }),
+    );
+    assert.equal(choiceGeometry.length, 5);
+    for (const { name, width, gap, textLines, centerHit } of choiceGeometry) {
+      assert.ok(width <= 20, `${name} control spans ${width}px`);
+      assert.ok(gap >= 4 && gap <= 8, `${name} has a ${gap}px label gap`);
+      assert.equal(textLines, 1, `${name} wraps at minimum window size`);
+      assert.equal(centerHit, true, `${name} control is clipped`);
+    }
     await dialog.getByLabel("Sheet 1", { exact: true }).uncheck();
     await dialog.getByLabel("Sheet 2", { exact: true }).check();
     await expect(dialog.getByRole("checkbox")).toHaveCount(2);
@@ -442,12 +503,13 @@ export async function verifyDesktopPrinting(app, page) {
     );
     assert.equal(remaining, 0);
   } finally {
-    await app.evaluate(({ app }) => {
+    await app.evaluate(({ app, BrowserWindow }, previous) => {
       app.off(
         "web-contents-created",
         globalThis.__sheetPrintingVerifier.listener,
       );
       delete globalThis.__sheetPrintingVerifier;
-    });
+      BrowserWindow.getAllWindows()[0].setBounds(previous);
+    }, previousBounds);
   }
 }

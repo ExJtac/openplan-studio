@@ -19,6 +19,33 @@ async function drag(
   await page.mouse.move(b.x + x2 * b.width, b.y + y2 * b.height, { steps: 5 });
   await page.mouse.up();
 }
+test("every drawing tool remains pointer reachable at the minimum window width", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 980, height: 700 });
+  await sample(page);
+  const tools = page.locator(".drawing-toolbar .tools button");
+  await expect(tools.first()).toBeVisible();
+  for (const tool of await tools.all()) {
+    await tool.scrollIntoViewIfNeeded();
+    const centerHitsTool = await tool.evaluate((element) => {
+      const box = element.getBoundingClientRect();
+      const hit = document.elementFromPoint(
+        box.x + box.width / 2,
+        box.y + box.height / 2,
+      );
+      return hit !== null && element.contains(hit);
+    });
+    expect(
+      centerHitsTool,
+      (await tool.getAttribute("aria-label")) ?? "Drawing tool",
+    ).toBe(true);
+    await tool.click();
+    await expect(tool).toHaveAttribute("aria-pressed", "true");
+  }
+  await page.getByRole("button", { name: "Select", exact: true }).click();
+  await expect(page.locator("tbody tr")).toHaveCount(0);
+});
 test("review, measure, undo, save, reopen and export", async ({
   page,
 }, info) => {

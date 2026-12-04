@@ -13,8 +13,14 @@
 }
 .print-sheet-range label {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   gap: 6px;
+}
+.print-sheet-range input {
+  flex: none;
+  width: auto;
+  padding: 0;
+  margin: 0;
 }
 .print-selected-sheets {
   list-style: none;
@@ -29,4 +35,8 @@
   display: flex;
   align-items: center;
   gap: 10px;
+}
+.print-resolution select {
+  flex: 1;
+  width: auto;
 }
