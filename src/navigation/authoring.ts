@@ -10,7 +10,12 @@ import {
   PDFNumber,
   PDFString,
 } from "pdf-lib";
-import { readOutline } from "../bookmarks";
+import {
+  bookmarkBranch,
+  readOutline,
+  setBookmarkStyle,
+  type BookmarkStyle,
+} from "../bookmarks";
 import { validateImportedAnnotations } from "../annotation-data";
 import { orderedPages, projectSchema } from "../model";
 import { validateSourceFiles, type DocumentSnapshot } from "../project";
@@ -21,15 +26,23 @@ import {
 import {
   createTargetReader,
   readPageLinks,
-  type DestinationView,
+  type PageDestination,
   type PageLink,
 } from "./targets";
 
+import {
+  editNamedDestination,
+  namedReference,
+  type NamedDestinationEdit,
+} from "./named-destinations";
+
 export type EditedTarget =
-  | { kind: "page"; page: number; view: DestinationView }
+  | PageDestination
+  | { kind: "named"; id: string }
   | { kind: "uri"; url: string }
   | { kind: "group" };
 export type NavigationEdit =
+  | NamedDestinationEdit
   | {
       kind: "bookmark";
       id: number | null;
@@ -37,6 +50,13 @@ export type NavigationEdit =
       parent: number | null;
       position: number;
       target?: EditedTarget;
+      style?: Partial<BookmarkStyle>;
+    }
+  | {
+      kind: "move-bookmark";
+      id: number;
+      parent: number | null;
+      position: number;
     }
   | { kind: "delete-bookmark"; id: number }
   | {
@@ -66,6 +86,24 @@ function setTarget(
     );
     return;
   }
+  if (target.kind === "named") {
+    const reference = namedReference(
+      createTargetReader(pdf, new Set()),
+      target.id,
+    );
+    if (!included.includes(reference.page))
+      throw new Error("Choose a named destination on an included sheet.");
+    dict.set(PDFName.of("Dest"), reference.key);
+    return;
+  }
+  dict.set(PDFName.of("Dest"), explicitDestination(pdf, target, included));
+}
+
+function explicitDestination(
+  pdf: PDFDocument,
+  target: PageDestination,
+  included: number[],
+) {
   if (!included.includes(target.page))
     throw new Error("Choose an included destination sheet.");
   const v = target.view;
@@ -81,20 +119,27 @@ function setTarget(
             : [];
   if (operands.some((x) => x !== null && !Number.isFinite(x)))
     throw new Error("Destination coordinates must be finite numbers.");
-  dict.set(
-    PDFName.of("Dest"),
-    pdf.context.obj([pdf.getPage(target.page).ref, v.kind, ...operands]),
+  const destination = pdf.context.obj([
+    pdf.getPage(target.page).ref,
+    v.kind,
+    ...operands,
+  ]);
+  const parsed = createTargetReader(pdf, new Set(), null).destination(
+    destination,
   );
-  const parsed = createTargetReader(pdf, new Set())(dict);
   if (parsed.kind !== "page" || parsed.warning)
     throw new Error(
       "Enter a valid destination view; rectangle edges must be ordered and zoom cannot be negative.",
     );
+  return destination;
 }
 
 function editOutline(
   pdf: PDFDocument,
-  edit: Extract<NavigationEdit, { kind: "bookmark" | "delete-bookmark" }>,
+  edit: Extract<
+    NavigationEdit,
+    { kind: "bookmark" | "move-bookmark" | "delete-bookmark" }
+  >,
   included: number[],
 ) {
   const tree = readOutline(pdf);
@@ -111,21 +156,17 @@ function editOutline(
     const count = node.dict.lookup(PDFName.of("Count"));
     node.open = !(count instanceof PDFNumber && count.asNumber() < 0);
   }
-  const descendants = new Set<number>();
-  if (edit.id !== null) {
-    if (!nodes.some((n) => n.id === edit.id))
-      throw new Error("The selected bookmark no longer exists.");
-    descendants.add(edit.id);
-    for (const node of nodes)
-      if (node.parent !== null && descendants.has(node.parent))
-        descendants.add(node.id);
-  }
+  if (edit.id !== null && !tree.nodes.has(edit.id))
+    throw new Error("The selected bookmark no longer exists.");
+  const descendants =
+    edit.id === null
+      ? new Set<number>()
+      : bookmarkBranch(tree.entries, edit.id);
   let remaining =
     edit.kind === "delete-bookmark"
       ? nodes.filter((n) => !descendants.has(n.id))
       : nodes;
-  if (edit.kind === "bookmark") {
-    if (!edit.title.trim()) throw new Error("Enter a bookmark title.");
+  if (edit.kind !== "delete-bookmark") {
     if (
       edit.parent !== null &&
       (!nodes.some((n) => n.id === edit.parent) || descendants.has(edit.parent))
@@ -134,7 +175,7 @@ function editOutline(
         "A bookmark cannot be placed inside itself or its descendants.",
       );
     let node = nodes.find((n) => n.id === edit.id);
-    if (!node) {
+    if (!node && edit.kind === "bookmark") {
       const dict = pdf.context.obj({});
       node = {
         id: nodes.length,
@@ -147,6 +188,7 @@ function editOutline(
         open: true,
       };
     }
+    if (!node) throw new Error("The selected bookmark no longer exists.");
     remaining = nodes.filter((n) => n.id !== node.id);
     const siblings = remaining.filter((n) => n.parent === edit.parent);
     if (
@@ -156,11 +198,15 @@ function editOutline(
     )
       throw new Error("Choose a valid bookmark position.");
     node.parent = edit.parent;
-    node.dict.set(
-      PDFName.of("Title"),
-      PDFHexString.fromText(edit.title.trim()),
-    );
-    if (edit.target) setTarget(pdf, node.dict, edit.target, included);
+    if (edit.kind === "bookmark") {
+      if (edit.title !== node.title || edit.id === null) {
+        const title = edit.title.trim();
+        if (!title) throw new Error("Enter a bookmark title.");
+        node.dict.set(PDFName.of("Title"), PDFHexString.fromText(title));
+      }
+      if (edit.style) setBookmarkStyle(node.dict, edit.style);
+      if (edit.target) setTarget(pdf, node.dict, edit.target, included);
+    }
     const next = siblings[edit.position];
     remaining.splice(
       next ? remaining.indexOf(next) : remaining.length,
@@ -321,8 +367,22 @@ export async function editNavigation(
     current.pdf,
   );
   const included = orderedPages(current.project, pdf.getPageCount());
-  if (edit.kind === "bookmark" || edit.kind === "delete-bookmark")
+  if (
+    edit.kind === "bookmark" ||
+    edit.kind === "move-bookmark" ||
+    edit.kind === "delete-bookmark"
+  )
     editOutline(pdf, edit, included);
+  else if (
+    edit.kind === "named-destination" ||
+    edit.kind === "delete-named-destination"
+  )
+    editNamedDestination(
+      pdf,
+      createTargetReader(pdf, new Set()),
+      edit,
+      (target) => explicitDestination(pdf, target, included),
+    );
   else if (edit.kind === "links") {
     if (!edit.links.length || edit.links.some((link) => link.id !== null))
       throw new Error(

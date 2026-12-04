@@ -200,6 +200,7 @@ test("paper-aligned revisions preserve custom caption geometry and report anchor
     (mark) => mark.kind === "length",
   );
   const original = base.project.markups.find((mark) => mark.page === 0)!;
+  original.kind = "radius";
   original.captionPlacements = {
     total: { offset: { x: -250, y: 14 }, rotation: 25, alignment: "start" },
   };
@@ -214,6 +215,8 @@ test("paper-aligned revisions preserve custom caption geometry and report anchor
   const revised = result.snapshot.project.markups.find(
     (mark) => mark.page === 4,
   )!;
+  expect(revised.kind).toBe("radius");
+  expect(measurement(revised)!.value).toBeCloseTo(measurement(original)!.value);
   const [from, to] = [
     revisionFrame(pdf.getPage(0), base.project, 0),
     revisionFrame(pdf.getPage(4), result.snapshot.project, 4),
@@ -270,7 +273,7 @@ test("label matching leaves ambiguous or missing labels unassigned and revision 
     { previous: 1, revised: 3 },
   ]);
   const old = { ...emptyProject("v10"), version: 10 };
-  expect(projectSchema.parse(old).version).toBe(11);
+  expect(projectSchema.parse(old).version).toBe(12);
   const revision = {
     previous: 1,
     revised: 0,

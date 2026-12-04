@@ -13,7 +13,7 @@ import {
 // https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/pdfreference1.7old.pdf
 export const isNamedDestination = (v: PDFObject | undefined) =>
   v instanceof PDFName || v instanceof PDFString || v instanceof PDFHexString;
-const byteKey = (v: PDFString | PDFHexString) =>
+export const destinationByteKey = (v: PDFString | PDFHexString) =>
   [...v.asBytes()].map((b) => b.toString(16).padStart(2, "0")).join("");
 export function readNamedDestinations(pdf: PDFDocument) {
   const named = new Map<
@@ -28,16 +28,15 @@ export function readNamedDestinations(pdf: PDFDocument) {
     names instanceof PDFDict
       ? resolve(names.get(PDFName.of("Dests")))
       : undefined;
-  const seenTrees = new Set<PDFObject>();
+  const seenTrees = new Set<PDFDict>();
   const readNames = (raw: PDFObject | undefined) => {
     const node = resolve(raw);
     if (!(node instanceof PDFDict) || seenTrees.has(node))
-      throw new Error(
-        "The PDF destination name tree is malformed; page organization cannot preserve it.",
-      );
+      throw new Error("The PDF destination name tree is malformed or cyclic.");
     seenTrees.add(node);
-    const entries = resolve(node.get(PDFName.of("Names")));
-    if (entries !== undefined) {
+    const rawEntries = node.get(PDFName.of("Names"));
+    const entries = resolve(rawEntries);
+    if (rawEntries !== undefined) {
       if (!(entries instanceof PDFArray) || entries.size() % 2)
         throw new Error("The PDF destination names are malformed.");
       for (let i = 0; i < entries.size(); i += 2) {
@@ -46,30 +45,43 @@ export function readNamedDestinations(pdf: PDFDocument) {
           throw new Error(
             "The PDF destination name-tree keys must be byte strings.",
           );
-        const key = byteKey(rawKey);
+        const key = destinationByteKey(rawKey);
         if (named.has(key))
           throw new Error("The PDF has duplicate destination byte strings.");
         named.set(key, { key: rawKey, value: entries.get(i + 1) });
       }
     }
-    const kids = resolve(node.get(PDFName.of("Kids")));
-    if (kids !== undefined) {
+    const rawKids = node.get(PDFName.of("Kids"));
+    const kids = resolve(rawKids);
+    if (rawKids !== undefined) {
       if (!(kids instanceof PDFArray))
         throw new Error("The PDF destination tree children are malformed.");
       for (let i = 0; i < kids.size(); i++) readNames(kids.get(i));
     }
   };
+  if (
+    (pdf.catalog.has(PDFName.of("Names")) && !(names instanceof PDFDict)) ||
+    (names instanceof PDFDict &&
+      names.has(PDFName.of("Dests")) &&
+      destTree === undefined)
+  )
+    throw new Error("The PDF destination name tree cannot be read.");
   if (destTree !== undefined) readNames(destTree);
   const oldDests = resolve(pdf.catalog.get(PDFName.of("Dests")));
+  if (pdf.catalog.has(PDFName.of("Dests")) && !(oldDests instanceof PDFDict))
+    throw new Error("The PDF legacy destination dictionary is malformed.");
   if (oldDests instanceof PDFDict)
     for (const [key, value] of oldDests.entries())
       legacy.set(key.asString(), value);
-  return { named, legacy, names, destTree, oldDests };
+  return { named, legacy, names, destTree, oldDests, seenTrees };
 }
 export function resolveDestinationArray(
   pdf: PDFDocument,
   raw: PDFObject | undefined,
-  destinations: ReturnType<typeof readNamedDestinations>,
+  destinations: Pick<
+    ReturnType<typeof readNamedDestinations>,
+    "legacy" | "named"
+  >,
   stack = new Set<PDFObject>(),
 ): PDFArray | undefined {
   const value = raw instanceof PDFRef ? pdf.context.lookup(raw) : raw;
@@ -80,7 +92,7 @@ export function resolveDestinationArray(
     value instanceof PDFName
       ? destinations.legacy.get(value.asString())
       : value instanceof PDFString || value instanceof PDFHexString
-        ? destinations.named.get(byteKey(value))?.value
+        ? destinations.named.get(destinationByteKey(value))?.value
         : value instanceof PDFDict
           ? value.get(PDFName.of("D"))
           : undefined;

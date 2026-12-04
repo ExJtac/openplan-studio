@@ -13,7 +13,13 @@ import {
 } from "pdf-lib";
 import fs from "node:fs/promises";
 import { PNG } from "pngjs";
-import { emptyProject, kinds, ratioScale, type Markup } from "../../src/model";
+import {
+  emptyProject,
+  isRadialMeasurementKind,
+  kinds,
+  ratioScale,
+  type Markup,
+} from "../../src/model";
 import { saveProject } from "../../src/project";
 async function exportFile(page: Page, path: string, mode = "annotations") {
   await page.getByLabel("PDF export mode").selectOption(mode);
@@ -134,6 +140,8 @@ test("exports every markup kind as native annotations and reopens editable witho
     "Polygon",
     "Polygon",
     "PolyLine",
+    "Line",
+    "Line",
   ];
   for (let i = 0; i < kinds.length; i++) {
     const dict = exported.context.lookup(annots.get(i + 1), PDFDict);
@@ -145,7 +153,9 @@ test("exports every markup kind as native annotations and reopens editable witho
       .lookup(PDFName.of("N"), PDFStream);
     expect(ap.getContentsSize()).toBeGreaterThan(0);
     expect(dict.lookup(PDFName.of("Rect"), PDFArray).size()).toBe(4);
-    if (["length", "polyline", "perimeter", "area"].includes(kinds[i])) {
+    const lineDimension =
+      kinds[i] === "length" || isRadialMeasurementKind(kinds[i]);
+    if (lineDimension || ["polyline", "perimeter", "area"].includes(kinds[i])) {
       // Evaluate the public PDF dictionary using ISO 32000-1 Table 262:
       // convert coordinate differences through X, then format distance/area
       // in X's units (or their square). Do not read private OpenPlan metadata.
@@ -157,7 +167,7 @@ test("exports every markup kind as native annotations and reopens editable witho
           .lookup(PDFName.of("C"), PDFNumber)
           .asNumber();
       const raw = dict.lookup(
-        PDFName.of(kinds[i] === "length" ? "L" : "Vertices"),
+        PDFName.of(lineDimension ? "L" : "Vertices"),
         PDFArray,
       );
       const points = Array.from({ length: raw.size() / 2 }, (_, j) => ({
@@ -190,6 +200,8 @@ test("exports every markup kind as native annotations and reopens editable witho
       }
       const expectedValues: Record<string, number> = {
         length: Math.hypot(90, 45) / 18,
+        radius: Math.hypot(90, 45) / 18,
+        diameter: Math.hypot(90, 45) / 18,
         polyline: 7.5,
         perimeter: 15,
         area: 12.5,

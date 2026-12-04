@@ -2,6 +2,8 @@ import { isTextMarkupKind } from "./text-markup";
 import { z } from "zod";
 import {
   markupSchema,
+  isRadialMeasurementKind,
+  requiresCalibrationSnapshot,
   scaleSchema,
   transformScale,
   transformMarkupCoordinates,
@@ -47,15 +49,7 @@ export const savedToolSchema = z
       });
     if (
       tool.markups.some(
-        (m) =>
-          [
-            "length",
-            "polyline",
-            "area",
-            "perimeter",
-            "angle",
-            "volume",
-          ].includes(m.kind) && !m.calibration,
+        (m) => requiresCalibrationSnapshot(m.kind) && !m.calibration,
       )
     )
       ctx.addIssue({
@@ -82,15 +76,24 @@ export type ToolSet = z.infer<typeof toolSetSchema>;
 export const toolLibrarySchema = z
   .object({
     format: z.literal("openplan-tools"),
-    version: z.union([z.literal(1), z.literal(2)]),
+    version: z.union([z.literal(1), z.literal(2), z.literal(3)]),
     sets: z.array(toolSetSchema).min(1),
   })
   .superRefine((library, ctx) => {
+    const tools = library.sets.flatMap((s) => s.tools);
+    if (
+      library.version < 3 &&
+      tools.some((tool) =>
+        tool.markups.some((m) => isRadialMeasurementKind(m.kind)),
+      )
+    )
+      ctx.addIssue({
+        code: "custom",
+        message: "Radius and diameter measurements require library version 3.",
+      });
     if (
       library.version === 1 &&
-      library.sets.some((s) =>
-        s.tools.some((t) => t.markups.some((m) => isTextMarkupKind(m.kind))),
-      )
+      tools.some((t) => t.markups.some((m) => isTextMarkupKind(m.kind)))
     )
       ctx.addIssue({
         code: "custom",
@@ -98,17 +101,16 @@ export const toolLibrarySchema = z
       });
     if (new Set(library.sets.map((s) => s.id)).size !== library.sets.length)
       ctx.addIssue({ code: "custom", message: "Tool set IDs must be unique." });
-    const tools = library.sets.flatMap((s) => s.tools);
     if (new Set(tools.map((t) => t.id)).size !== tools.length)
       ctx.addIssue({ code: "custom", message: "Tool IDs must be unique." });
   })
-  .transform((library) => ({ ...library, version: 2 as const }));
+  .transform((library) => ({ ...library, version: 3 as const }));
 export type ToolLibrary = z.infer<typeof toolLibrarySchema>;
 export const toolLibraryKey = "openplan.tool-library.v1";
 export function emptyToolLibrary(): ToolLibrary {
   return {
     format: "openplan-tools",
-    version: 2,
+    version: 3,
     sets: [
       {
         id: crypto.randomUUID(),

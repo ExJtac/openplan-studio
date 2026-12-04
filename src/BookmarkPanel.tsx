@@ -1,6 +1,10 @@
 import { useEffect, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
-import { type BookmarkTarget, type BookmarkInventory } from "./bookmarks";
+import {
+  bookmarkTextCSS,
+  type BookmarkTarget,
+  type BookmarkInventory,
+} from "./bookmarks";
 import { createRevisionPageResolver, pageNumber, type Project } from "./model";
 
 export default function BookmarkPanel({
@@ -119,7 +123,9 @@ export default function BookmarkPanel({
                   if (included) onNavigate(target);
                 }}
               >
-                <span>{e.title || "Untitled bookmark"}</span>
+                <span style={bookmarkTextCSS(e.style)}>
+                  {e.title || "Untitled bookmark"}
+                </span>
                 <small>{description}</small>
                 {target.kind === "page" && target.warning && (
                   <small>{target.warning}</small>

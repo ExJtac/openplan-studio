@@ -30,10 +30,17 @@ export const kinds = [
   "volume",
   "polygon",
   "path",
+  "radius",
+  "diameter",
 ] as const;
 export type Kind = (typeof kinds)[number];
 export type Tool =
   Kind | "select" | "text-select" | "hand" | "calibrate" | "region";
+export function isRadialMeasurementKind(
+  kind: unknown,
+): kind is "radius" | "diameter" {
+  return kind === "radius" || kind === "diameter";
+}
 export const units = { ft: 0.3048, in: 0.0254, m: 1, mm: 0.001 };
 export type Unit = keyof typeof units;
 export const measurementDisplaySchema = z.object({
@@ -175,6 +182,17 @@ export const markupSchema = z
         code: "custom",
         message: `${m.kind} requires ${variable ? "at least " : "exactly "}${min} points`,
       });
+    if (
+      isRadialMeasurementKind(m.kind) &&
+      m.points.length === 2 &&
+      m.points[0].x === m.points[1].x &&
+      m.points[0].y === m.points[1].y
+    )
+      ctx.addIssue({
+        code: "custom",
+        path: ["points"],
+        message: "Choose two distinct points for this dimension.",
+      });
   });
 export type Markup = z.infer<typeof markupSchema>;
 export const annotationSourceSchema = z.object({
@@ -233,7 +251,7 @@ const sourceDocumentSchema = z.object({
 const currentProjectSchema = z
   .object({
     format: z.literal("openplan-studio"),
-    version: z.literal(11),
+    version: z.literal(12),
     viewportSources: z
       .record(z.string().regex(/^(0|[1-9]\d*)$/), viewportSourceSchema)
       .default({}),
@@ -491,13 +509,25 @@ const legacySourcesSchema = z
   }, "Legacy source ranges must be contiguous.");
 export const projectSchema = z
   .preprocess((value, ctx) => {
-    if (
-      value &&
-      typeof value === "object" &&
-      "version" in value &&
-      value.version === 11
-    )
-      return value;
+    if (value && typeof value === "object" && "version" in value) {
+      if (value.version === 12) return value;
+      if (
+        "markups" in value &&
+        Array.isArray(value.markups) &&
+        value.markups.some(
+          (m) => m && typeof m === "object" && isRadialMeasurementKind(m.kind),
+        )
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["markups"],
+          message:
+            "Radius and diameter measurements require project format 12.",
+        });
+        return z.NEVER;
+      }
+      if (value.version === 11) return { ...value, version: 12 };
+    }
     if (
       value &&
       typeof value === "object" &&
@@ -511,7 +541,7 @@ export const projectSchema = z
       "version" in value &&
       value.version === 10
     )
-      return { ...value, version: 11 };
+      return { ...value, version: 12 };
     const upgraded = upgradeLegacyProject(value);
     if (
       !upgraded ||
@@ -522,7 +552,7 @@ export const projectSchema = z
       return value;
     const legacy = upgraded as Record<string, unknown>;
     if (legacy.pageSources !== undefined) return value;
-    if (legacy.sourceDocuments === undefined) return { ...legacy, version: 11 };
+    if (legacy.sourceDocuments === undefined) return { ...legacy, version: 12 };
     const parsed = legacySourcesSchema.safeParse(legacy.sourceDocuments);
     if (!parsed.success) {
       ctx.addIssue({
@@ -535,7 +565,7 @@ export const projectSchema = z
     }
     return {
       ...legacy,
-      version: 11,
+      version: 12,
       sourceDocuments: parsed.data.map(
         ({ pageStart: _start, ...source }) => source,
       ),
@@ -554,7 +584,7 @@ export const projectSchema = z
 export type Project = z.infer<typeof projectSchema>;
 export const emptyProject = (name: string): Project => ({
   format: "openplan-studio",
-  version: 11,
+  version: 12,
   sheetRevisions: [],
   scaleRegions: [],
   viewportSources: {},
@@ -694,7 +724,12 @@ export const measurementKinds = new Set<Kind>([
   "angle",
   "count",
   "volume",
+  "radius",
+  "diameter",
 ]);
+export function requiresCalibrationSnapshot(kind: Kind) {
+  return kind !== "count" && measurementKinds.has(kind);
+}
 export function measurement(
   m: Markup,
   scale?: Scale,
@@ -762,6 +797,11 @@ export function label(m: Markup, scale?: Scale) {
           ? "Assign measurement scale"
           : "Set page scale"
       : m.text;
+}
+export function dimensionLabel(m: Markup, scale?: Scale) {
+  const value = label(m, scale);
+  if (!isRadialMeasurementKind(m.kind)) return value;
+  return `${m.kind === "radius" ? "R" : "⌀"} ${value}`;
 }
 export function calibrate(a: Point, b: Point, real: number, unit: Unit): Scale {
   const d = distance(a, b);

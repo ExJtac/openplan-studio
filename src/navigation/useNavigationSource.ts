@@ -1,15 +1,18 @@
 import { useEffect, useMemo, useState } from "react";
 import { PDFDocument } from "pdf-lib";
-import { readBookmarks } from "../bookmarks";
+import { readOutline } from "../bookmarks";
+import { readNamedDestinationInventory } from "./named-destinations";
 import { createTargetReader, readPageLinks } from "./targets";
 function inventory(pdf: PDFDocument) {
   const warnings = new Set<string>(),
     readTarget = createTargetReader(pdf, warnings);
-  const bookmarks = readBookmarks(pdf, readTarget);
+  const bookmarks = readOutline(pdf, readTarget);
   const pages = new Map<number, ReturnType<typeof readPageLinks>>();
   return {
     bookmarks: {
-      ...bookmarks,
+      entries: bookmarks.entries,
+      complete: bookmarks.complete,
+      destinations: readNamedDestinationInventory(readTarget),
       warnings: [...new Set([...warnings, ...bookmarks.warnings])],
     },
     page: (page: number) => {

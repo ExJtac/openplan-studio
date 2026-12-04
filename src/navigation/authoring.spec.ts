@@ -1,5 +1,6 @@
 import { test, expect, type Page, type TestInfo } from "@playwright/test";
 import { PDFDocument } from "pdf-lib";
+import { getDocument } from "pdfjs-dist/legacy/build/pdf.mjs";
 import fs from "node:fs/promises";
 import { navigationFixture } from "./navigation-fixture";
 import { readBookmarks } from "../bookmarks";
@@ -25,7 +26,10 @@ async function bookmarks(page: Page) {
     .click();
   await expect(dialog(page)).toBeVisible();
 }
-async function apply(page: Page, kind: "bookmark" | "link") {
+async function apply(
+  page: Page,
+  kind: "bookmark" | "link" | "named destination",
+) {
   await dialog(page)
     .getByRole("button", { name: `Apply ${kind}`, exact: true })
     .click();
@@ -54,8 +58,16 @@ test("bookmark creation, hierarchy editing, retargeting, delete/undo, project re
   await dialog(page)
     .getByLabel("Bookmark title", { exact: true })
     .fill("Detail Ω");
+  await dialog(page).getByLabel("Bold", { exact: true }).check();
+  await dialog(page).getByLabel("Italic", { exact: true }).check();
+  await dialog(page).getByLabel("Custom bookmark color").check();
+  await dialog(page)
+    .getByLabel("Bookmark color", { exact: true })
+    .fill("#1e6699");
   await dialog(page).getByLabel("Destination action").selectOption("page");
-  await dialog(page).getByLabel("Destination view").selectOption("FitR");
+  await dialog(page)
+    .getByRole("combobox", { name: "Destination view", exact: true })
+    .selectOption("FitR");
   for (const [edge, value] of Object.entries({
     left: 300,
     bottom: 300,
@@ -69,6 +81,12 @@ test("bookmark creation, hierarchy editing, retargeting, delete/undo, project re
   await expect(
     page.getByRole("button", { name: "Bookmark: Detail Ω", exact: true }),
   ).toBeVisible();
+  const styledBookmark = page
+    .getByRole("button", { name: "Bookmark: Detail Ω", exact: true })
+    .locator("span");
+  await expect(styledBookmark).toHaveCSS("font-weight", "700");
+  await expect(styledBookmark).toHaveCSS("font-style", "italic");
+  await expect(styledBookmark).toHaveCSS("color", "rgb(30, 102, 153)");
   await page.getByRole("button", { name: "Undo", exact: true }).click();
   await expect(
     page.getByRole("button", {
@@ -127,6 +145,11 @@ test("bookmark creation, hierarchy editing, retargeting, delete/undo, project re
     {
       title: "Detail Ω",
       parent: 0,
+      style: {
+        bold: true,
+        italic: true,
+        color: [30 / 255, 102 / 255, 153 / 255],
+      },
       target: {
         page: 1,
         view: { kind: "FitR", left: 300, bottom: 300, right: 600, top: 550 },
@@ -139,9 +162,23 @@ test("bookmark creation, hierarchy editing, retargeting, delete/undo, project re
     await page.getByRole("button", { name: "Export PDF", exact: true }).click();
     const path = info.outputPath(`bookmarks-${mode}.pdf`);
     await (await downloading).saveAs(path);
-    expect(
-      readBookmarks(await PDFDocument.load(await fs.readFile(path))).entries,
-    ).toEqual(entries);
+    const bytes = Uint8Array.from(await fs.readFile(path));
+    expect(readBookmarks(await PDFDocument.load(bytes)).entries).toEqual(
+      entries,
+    );
+    const reader = getDocument({ data: bytes });
+    try {
+      const outline = await (await reader.promise).getOutline();
+      const item = outline![0].items[0];
+      expect(item).toMatchObject({
+        title: "Detail Ω",
+        bold: true,
+        italic: true,
+      });
+      expect([...item.color]).toEqual([30, 102, 153]);
+    } finally {
+      await reader.destroy();
+    }
   }
   await page.getByLabel("Open PDF or project").setInputFiles(saved.path);
   await page.getByRole("button", { name: "Bookmarks", exact: true }).click();
@@ -190,7 +227,9 @@ test("drawn link hotspots follow crop/rotation/UserUnit, can be retargeted/resiz
   await expect(dialog(page)).toBeVisible();
   await dialog(page).getByLabel("Link label").fill("Index return Ω");
   await dialog(page).getByLabel("Destination sheet").selectOption("0");
-  await dialog(page).getByLabel("Destination view").selectOption("Fit");
+  await dialog(page)
+    .getByRole("combobox", { name: "Destination view", exact: true })
+    .selectOption("Fit");
   await apply(page, "link");
   const saved = await save(page, info, "drawn-link.ops");
   const link = readPageLinks(
@@ -288,7 +327,9 @@ test("canceled drafts and invalid destinations preserve source, while text editi
     .getByRole("button", { name: "Edit PDF links", exact: true })
     .click();
   await dialog(page).getByLabel("Destination action").selectOption("page");
-  await dialog(page).getByLabel("Destination view").selectOption("FitR");
+  await dialog(page)
+    .getByRole("combobox", { name: "Destination view", exact: true })
+    .selectOption("FitR");
   for (const [edge, value] of Object.entries({
     left: 100,
     bottom: 0,
@@ -311,4 +352,159 @@ test("canceled drafts and invalid destinations preserve source, while text editi
   expect(saved.snapshot.pdf).toEqual(original);
   expect(saved.snapshot.project.sourceDocuments).toBeUndefined();
   expect(saved.snapshot.project.markups).toEqual([]);
+});
+
+test("drag stages sibling and hierarchy changes with cancellation and cycle protection", async ({
+  page,
+}, info) => {
+  await open(page);
+  await bookmarks(page);
+  const editor = dialog(page);
+  const positionAndZoom = editor.getByRole("button", {
+    name: "Position and zoom",
+    exact: true,
+  });
+  const index = editor.getByRole("button", { name: "Index", exact: true });
+  await index.dragTo(positionAndZoom, { targetPosition: { x: 60, y: 2 } });
+  await expect(editor.getByLabel("Sibling position")).toHaveValue("1");
+  await expect(editor.getByRole("status")).toContainText(
+    "Bookmark move staged",
+  );
+  await page.keyboard.press("Escape");
+  await expect(editor).toBeHidden();
+  await expect(page.locator(".statusbar")).toContainText("Project up to date");
+
+  await bookmarks(page);
+  await index.dragTo(positionAndZoom);
+  await expect(
+    editor.getByLabel("Parent bookmark").locator("option:checked"),
+  ).toHaveText("Position and zoom");
+  await apply(page, "bookmark");
+  await expect(
+    page.getByRole("button", { name: "Collapse Position and zoom" }),
+  ).toBeVisible();
+
+  await bookmarks(page);
+  await positionAndZoom.dragTo(index);
+  await expect(editor.getByRole("status")).toHaveCount(0);
+  await expect(editor.getByLabel("Parent bookmark")).toHaveValue("root");
+  await index.dragTo(positionAndZoom, { targetPosition: { x: 60, y: 2 } });
+  await apply(page, "bookmark");
+  const saved = await save(page, info, "dragged-bookmarks.ops");
+  expect(
+    readBookmarks(await PDFDocument.load(saved.snapshot.pdf)).entries.slice(
+      0,
+      2,
+    ),
+  ).toMatchObject([
+    { title: "Index", parent: null },
+    { title: "Position and zoom", parent: null },
+  ]);
+});
+
+test("create, bind, rename and retarget a native named destination, then delete and undo", async ({
+  page,
+}, info) => {
+  const original = await open(page);
+  const editor = dialog(page);
+  const namedTab = editor.getByRole("button", {
+    name: "Named destinations",
+    exact: true,
+  });
+  const openNamed = async () => {
+    await page
+      .getByRole("button", { name: "Edit PDF links", exact: true })
+      .click();
+    await namedTab.click();
+  };
+  const link = page.getByRole("link", {
+    name: "PDF link: Detail callout",
+    exact: true,
+  });
+  await openNamed();
+  await editor
+    .getByRole("button", { name: "New named destination", exact: true })
+    .click();
+  await editor.getByLabel("Destination name", { exact: true }).fill("Review Ω");
+  await editor.getByLabel("Destination sheet").selectOption("0");
+  await editor
+    .getByRole("combobox", { name: "Destination view", exact: true })
+    .selectOption("Fit");
+  await apply(page, "named destination");
+
+  await page
+    .getByRole("button", { name: "Edit PDF links", exact: true })
+    .click();
+  await editor
+    .getByRole("button", { name: "Detail callout", exact: true })
+    .click();
+  await editor.getByLabel("Destination action").selectOption("named");
+  await editor
+    .getByRole("combobox", { name: "Named destination", exact: true })
+    .selectOption({ label: "Review Ω · Name tree" });
+  await apply(page, "link");
+
+  await openNamed();
+  await editor.getByRole("button", { name: /^Review Ω/ }).click();
+  await editor
+    .getByLabel("Destination name", { exact: true })
+    .fill("Exhibit Ω");
+  await apply(page, "named destination");
+
+  await openNamed();
+  await editor.getByRole("button", { name: /^Exhibit Ω/ }).click();
+  await editor.getByLabel("Replace destination view").check();
+  await editor.getByLabel("Destination sheet").selectOption("1");
+  await editor
+    .getByRole("combobox", { name: "Destination view", exact: true })
+    .selectOption("Fit");
+  await apply(page, "named destination");
+
+  await openNamed();
+  await editor.getByRole("button", { name: /^Exhibit Ω/ }).click();
+  await editor
+    .getByRole("button", { name: "Delete named destination…", exact: true })
+    .click();
+  await expect(editor.getByText("unresolved", { exact: false })).toBeVisible();
+  await editor
+    .getByRole("button", { name: "Confirm delete", exact: true })
+    .click();
+  await expect(editor).toBeHidden();
+  await expect(link).toHaveAttribute("data-available", "false");
+  await expect(link.locator("title")).toContainText(
+    "Unresolved local destination",
+  );
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(link).toHaveAttribute("data-available", "true");
+
+  const saved = await save(page, info, "named-destination.ops");
+  expect(Object.values(saved.snapshot.originals)).toEqual([original]);
+  const exportDownload = page.waitForEvent("download");
+  await page.getByRole("button", { name: "Export PDF", exact: true }).click();
+  const exported = info.outputPath("named-destination.pdf");
+  await (await exportDownload).saveAs(exported);
+  const reader = getDocument({
+    data: Uint8Array.from(await fs.readFile(exported)),
+  });
+  try {
+    const pdf = await reader.promise;
+    expect(await pdf.getDestination("Review Ω")).toBeNull();
+    expect(await pdf.getDestination("Exhibit Ω")).toEqual([
+      (await pdf.getPage(2)).ref,
+      { name: "Fit" },
+    ]);
+    const hotspots = await (await pdf.getPage(1)).getAnnotations();
+    expect(hotspots.some((annotation) => annotation.dest === "Exhibit Ω")).toBe(
+      true,
+    );
+  } finally {
+    await reader.destroy();
+  }
+  await page.getByLabel("Open PDF or project").setInputFiles(saved.path);
+  await expect(link).toHaveAttribute("data-available", "true");
+  await link.click();
+  await expect(page.getByTestId("drawing-surface")).toHaveAttribute(
+    "data-source-page",
+    "2",
+  );
 });

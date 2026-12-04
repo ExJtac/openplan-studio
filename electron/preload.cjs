@@ -19,4 +19,5 @@ contextBridge.exposeInMainWorld("desktop", {
     ipcRenderer.invoke("write-markup-clipboard", text),
   readMarkupClipboard: () => ipcRenderer.invoke("read-markup-clipboard"),
   saveFile: (input) => ipcRenderer.invoke("save-file", input),
+  printSheets: (input) => ipcRenderer.invoke("print-sheets", input),
 });

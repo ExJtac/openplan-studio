@@ -18,6 +18,7 @@ import { annotationInventory } from "./annotation-inventory";
 import {
   emptyProject,
   markupSchema,
+  isRadialMeasurementKind,
   scaleSchema,
   type AnnotationSource,
   type Project,
@@ -26,7 +27,11 @@ import {
   markupScale,
 } from "./model";
 const metadataKey = PDFName.of("OpenPlan");
-const legacyMarkupSchema = markupSchema.refine(
+const metadataV4Markup = markupSchema.refine(
+  (m) => !isRadialMeasurementKind(m.kind),
+  "Radius and diameter measurements require metadata version 5.",
+);
+const legacyMarkupSchema = metadataV4Markup.refine(
   (m) => !isTextMarkupKind(m.kind),
   "Text annotations require metadata version 4.",
 );
@@ -43,14 +48,21 @@ const metadataV1 = z
       v.markup.calibration === undefined && v.markup.groupPath === undefined,
     "Version 1 annotations cannot contain calibration snapshots or groups.",
   );
-const metadataV4 = z.object({
+const metadataV5 = z.object({
   format: z.literal("openplan-annotation"),
-  version: z.literal(4),
+  version: z.literal(5),
   markup: markupSchema.refine(
     (m) => m.calibration !== undefined,
     "Annotation calibration snapshot is required.",
   ),
   fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+});
+const metadataV4 = metadataV5.extend({
+  version: z.literal(4),
+  markup: metadataV4Markup.refine(
+    (m) => m.calibration !== undefined,
+    "Annotation calibration snapshot is required.",
+  ),
 });
 const metadataV3 = metadataV4.extend({
   version: z.literal(3),
@@ -70,6 +82,7 @@ const metadataSchema = z.union([
   metadataV2,
   metadataV3,
   metadataV4,
+  metadataV5,
 ]);
 // Bind private editable data to the actual PDF fields and appearance. Reference numbers
 // are dereferenced, so ordinary object renumbering does not invalidate a document.
@@ -92,7 +105,7 @@ export async function setAnnotationMetadata(
     PDFHexString.fromText(
       JSON.stringify({
         format: "openplan-annotation",
-        version: 4,
+        version: 5,
         markup: {
           ...markup,
           calibration: markup.calibration ?? {

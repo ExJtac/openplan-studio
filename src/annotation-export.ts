@@ -11,8 +11,9 @@ import {
 } from "pdf-lib";
 import type { PageViewport } from "pdfjs-dist";
 import {
-  label,
+  dimensionLabel,
   appearanceStyle,
+  isRadialMeasurementKind,
   measurementKinds,
   markupScale,
   type Markup,
@@ -30,6 +31,8 @@ const subtypes: Record<Markup["kind"], string> = {
   line: "Line",
   arrow: "Line",
   length: "Line",
+  radius: "Line",
+  diameter: "Line",
   rectangle: "Square",
   cloud: "Square",
   highlight: "Square",
@@ -120,7 +123,7 @@ export async function appendAnnotations(
       (i) => parseInt(m.color.slice(i, i + 2), 16) / 255,
     );
     const contents = measurementKinds.has(m.kind)
-      ? [label(m, scale), m.text].filter(Boolean).join("\n")
+      ? [dimensionLabel(m, scale), m.text].filter(Boolean).join("\n")
       : m.text;
     const values = {
       Type: "Annot",
@@ -199,16 +202,20 @@ export async function appendAnnotations(
         ]),
       );
     }
-    const intent =
-      m.kind === "length"
-        ? "LineDimension"
-        : ["polyline", "perimeter"].includes(m.kind)
-          ? "PolyLineDimension"
-          : m.kind === "area"
-            ? "PolygonDimension"
-            : undefined;
+    const lineDimension =
+      m.kind === "length" || isRadialMeasurementKind(m.kind);
+    const intent = lineDimension
+      ? "LineDimension"
+      : ["polyline", "perimeter"].includes(m.kind)
+        ? "PolyLineDimension"
+        : m.kind === "area"
+          ? "PolygonDimension"
+          : undefined;
     if (intent) dict.set(PDFName.of("IT"), PDFName.of(intent));
-    if (scale && ["length", "polyline", "area", "perimeter"].includes(m.kind)) {
+    if (
+      scale &&
+      (lineDimension || ["polyline", "area", "perimeter"].includes(m.kind))
+    ) {
       dict.set(PDFName.of("Measure"), measureDictionary(context, scale));
     }
     await setAnnotationMetadata(dict, context, m, scale);

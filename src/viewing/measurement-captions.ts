@@ -4,7 +4,10 @@ import type { CaptionPlacement, Kind, Markup, Point } from "../model";
 export type CaptionTarget = "total" | number;
 
 export function hasMeasurementCaptions(kind: Kind) {
-  return kind === "length" || kind === "angle" || hasSegmentCaptions(kind);
+  return (
+    ["length", "angle", "radius", "diameter"].includes(kind) ||
+    hasSegmentCaptions(kind)
+  );
 }
 
 export function hasSegmentCaptions(kind: Kind) {

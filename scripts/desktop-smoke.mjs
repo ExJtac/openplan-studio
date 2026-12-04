@@ -3,8 +3,13 @@ import {
   verifyCaptionEditing,
   verifyHandAndPolylength,
 } from "../src/viewing/hand-measurement-check.mjs";
+import {
+  expectRadialCaptions,
+  verifyRadialMeasurements,
+} from "../src/viewing/radial-measurement-check.mjs";
 import { verifyDesktopNavigationEditing } from "../src/navigation/desktop-check.mjs";
 import { verifyDesktopDocuments } from "../src/documents/desktop-check.mjs";
+import { verifyDesktopPrinting } from "../src/printing/desktop-check.mjs";
 import { _electron as electron } from "playwright";
 import { expect } from "@playwright/test";
 import assert from "node:assert/strict";
@@ -1016,7 +1021,7 @@ try {
     await duplicateZip.file("project.json").async("string"),
   );
   assert.deepEqual(duplicateProject.pageOrder, [0, 2, 1]);
-  assert.equal(duplicateProject.version, 11);
+  assert.equal(duplicateProject.version, 12);
   assert.equal(duplicateProject.markups.length, 4);
   assert.equal(new Set(duplicateProject.markups.map((m) => m.id)).size, 4);
   assert.deepEqual(
@@ -1244,6 +1249,48 @@ try {
   await expect(page.locator("tbody tr")).toHaveCount(0);
   console.log(
     "Hand/polylength desktop workflow passed: pan, zoom, X/Y scales, fractional precision, individual caption positioning and rotation, undo/redo, native project and annotated PDF round trips, and flattened PDF export.",
+  );
+  await verifyRadialMeasurements(page);
+  const saveRadialFile = async (filename, command, notice) => {
+    const target = path.join(outputDirectory, filename);
+    await app.evaluate(({ dialog }, filePath) => {
+      dialog.showSaveDialog = async () => ({ canceled: false, filePath });
+    }, target);
+    await page.getByRole("button", { name: command, exact: true }).click();
+    await page.getByText(notice).waitFor();
+    return target;
+  };
+  const radialProject = await saveRadialFile(
+    "directional-dimensions.ops",
+    "Save project",
+    "Editable project saved",
+  );
+  await page.getByLabel("Open PDF or project").setInputFiles(radialProject);
+  await page.getByText("Document opened locally", { exact: true }).waitFor();
+  await expectRadialCaptions(page);
+  await page.getByLabel("PDF export mode").selectOption("annotations");
+  const radialNative = await saveRadialFile(
+    "directional-annotations.pdf",
+    "Export PDF",
+    /^PDF exported with editable annotation objects/,
+  );
+  await page.getByLabel("PDF export mode").selectOption("flattened");
+  const radialFlat = await saveRadialFile(
+    "directional-flattened.pdf",
+    "Export PDF",
+    /^PDF exported with visible markups flattened/,
+  );
+  const flatRadialPDF = await PDFDocument.load(await fs.readFile(radialFlat));
+  assert.equal(flatRadialPDF.getPage(0).node.Annots()?.size() ?? 0, 0);
+  await page.getByLabel("Open PDF or project").setInputFiles(radialNative);
+  await page.getByText("Document opened locally", { exact: true }).waitFor();
+  await expectRadialCaptions(page);
+  console.log(
+    "Radius and diameter desktop workflow passed: live directional measurements on rotated cropped UserUnit paper, anisotropic calibration, endpoint and caption edits, undo, project and annotated PDF reopen, and flattened PDF export.",
+  );
+  await verifyDesktopPrinting(app, page);
+  console.log(
+    "Desktop printing passed: current/selected/all included sheets, working order, crop/rotation/UserUnit physical sizes, visible markups and native print flags, cancellation, failure and window cleanup. Physical printer dispatch was intercepted.",
   );
   assert.deepEqual(errors, []);
 } finally {

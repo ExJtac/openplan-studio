@@ -21,6 +21,7 @@ export type DocumentActions = {
   review: () => Promise<ReviewDocument>;
   navigate: (page: number) => void;
   save: () => Promise<boolean | undefined>;
+  print: () => void;
   dispose: () => Promise<void>;
 };
 export type DocumentSessionProps = {

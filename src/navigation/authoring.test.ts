@@ -3,6 +3,7 @@ import {
   PDFArray,
   PDFDict,
   PDFDocument,
+  PDFHexString,
   PDFName,
   PDFNumber,
   PDFString,
@@ -16,7 +17,9 @@ import { prepareRenderingSource } from "../rendering-source";
 import { organizePDFPages } from "../page-export";
 import { duplicateSheets } from "../page-authoring/duplicate-sheets";
 import { editNavigation } from "./authoring";
-import { readPageLinks } from "./targets";
+import { createTargetReader, readPageLinks } from "./targets";
+import { readNamedDestinationInventory } from "./named-destinations";
+import { readNamedDestinations } from "../pdf-destinations";
 import { navigationFixture } from "./navigation-fixture";
 const snapshot = (pdf: Uint8Array): DocumentSnapshot => ({
   pdf,
@@ -418,4 +421,335 @@ test("external destinations and atomic automatic batches preserve originals and 
   expect(
     readPageLinks(await PDFDocument.load(current.pdf), 0).links,
   ).toHaveLength(2);
+});
+
+test("native bookmark style and subtree moves retain exact title, action and unknown flag bits", async () => {
+  const { pdf, group, children } = await bookmarkPDF();
+  const action = PDFName.of("A");
+  const flags = PDFName.of("F");
+  const title = PDFName.of("Title");
+  group.set(title, PDFString.of(" Drawing set "));
+  children[3].set(flags, PDFNumber.of(17));
+  children[3].set(PDFName.of("C"), pdf.context.obj([0.123, 0.25, 1]));
+  const initial = snapshot(await pdf.save());
+  const styled = await editNavigation(initial, {
+    kind: "bookmark",
+    id: 4,
+    title: "Unicode destination",
+    parent: 0,
+    position: 3,
+    style: { bold: true },
+  });
+  let tree = readOutline(await PDFDocument.load(styled.pdf));
+  expect(tree.entries[4].style).toEqual({
+    color: [0.123, 0.25, 1],
+    bold: true,
+    italic: true,
+  });
+  expect(tree.nodes.get(4)!.dict.lookup(flags, PDFNumber).asNumber()).toBe(19);
+  const oldAction = tree.nodes.get(4)!.dict.get(action)?.toString();
+
+  const moved = await editNavigation(styled, {
+    kind: "move-bookmark",
+    id: 4,
+    parent: null,
+    position: 0,
+  });
+  tree = readOutline(await PDFDocument.load(moved.pdf));
+  expect(tree.entries.slice(0, 3)).toMatchObject([
+    { title: "Unicode destination", parent: null },
+    { title: " Drawing set ", parent: null },
+    { title: "Direct detail", parent: 1 },
+  ]);
+  expect(tree.nodes.get(0)!.dict.get(action)?.toString()).toBe(oldAction);
+  expect(tree.nodes.get(1)!.dict.get(title)?.toString()).toBe(
+    "( Drawing set )",
+  );
+
+  const cleared = await editNavigation(moved, {
+    kind: "bookmark",
+    id: 0,
+    title: "Unicode destination",
+    parent: null,
+    position: 0,
+    style: { color: null, italic: false },
+  });
+  tree = readOutline(await PDFDocument.load(cleared.pdf));
+  expect(tree.entries[0].style).toEqual({
+    color: null,
+    bold: true,
+    italic: false,
+  });
+  expect(tree.nodes.get(0)!.dict.lookup(flags, PDFNumber).asNumber()).toBe(18);
+  expect(tree.nodes.get(0)!.dict.has(PDFName.of("C"))).toBe(false);
+});
+
+test("native destination edits distinguish equivalent text, keep aliases and remote actions, and leave deleted targets unresolved", async () => {
+  const { pdf, children } = await bookmarkPDF();
+  const key = PDFName.of("D");
+  const inheritedNames = pdf.catalog.lookup(PDFName.of("Names"), PDFDict);
+  const originalTree = inheritedNames.lookup(PDFName.of("Dests"), PDFDict);
+  inheritedNames.set(
+    PDFName.of("EmbeddedFiles"),
+    pdf.context.obj({ Names: [] }),
+  );
+  const names = originalTree.lookup(PDFName.of("Names"), PDFArray);
+  const indirectName = pdf.context.register(PDFString.of("same"));
+  const wrappedAlias = pdf.context.register(
+    pdf.context.obj({
+      D: indirectName,
+      CustomMetadata: PDFString.of("retain alias metadata"),
+    }),
+  );
+  const originalDefinition = {
+    D: names.get(1),
+    CustomMetadata: PDFString.of("retain destination metadata"),
+  };
+  names.set(1, pdf.context.register(pdf.context.obj(originalDefinition)));
+  names.push(PDFString.of("alias"));
+  names.push(wrappedAlias);
+  names.push(PDFString.of("opaque"));
+  names.push(PDFNumber.of(17));
+  const child = pdf.context.register(originalTree);
+  inheritedNames.set(PDFName.of("Dests"), pdf.context.obj({ Kids: [child] }));
+  children[3].lookup(PDFName.of("A"), PDFDict).set(
+    PDFName.of("Next"),
+    pdf.context.obj({
+      S: "GoToR",
+      F: PDFString.of("remote.pdf"),
+      D: indirectName,
+    }),
+  );
+  const catalogAction = pdf.context.obj({ S: "GoTo", D: indirectName });
+  pdf.catalog.set(
+    PDFName.of("OpenAction"),
+    pdf.context.register(catalogAction),
+  );
+  const pageNode = pdf.getPage(1).node;
+  pageNode.set(
+    PDFName.of("Annots"),
+    pdf.context.obj([
+      {
+        Type: "Annot",
+        Subtype: "Link",
+        Rect: [5, 5, 20, 20],
+        Dest: indirectName,
+      },
+      {
+        Type: "Annot",
+        Subtype: "Link",
+        Rect: [25, 5, 40, 20],
+        F: 2,
+        A: { S: "GoTo", D: indirectName },
+      },
+    ]),
+  );
+  const original = snapshot(await pdf.save());
+  const source = await PDFDocument.load(original.pdf);
+  const inventory = readNamedDestinationInventory(
+    createTargetReader(source, new Set()),
+  );
+  expect(
+    inventory.entries
+      .filter((item) => item.name === "same")
+      .map((item) => item.label),
+  ).toEqual(["same (1 of 2)", "same (2 of 2)", "same"]);
+  const modern = inventory.entries.find(
+    (item) =>
+      item.name === "same" &&
+      item.target.kind === "page" &&
+      item.target.page === 0,
+  )!;
+  const renamed = await editNavigation(original, {
+    kind: "named-destination",
+    id: modern.id,
+    name: "Detail Ω",
+  });
+  let reopened = await PDFDocument.load(renamed.pdf);
+  let tree = readOutline(reopened);
+  expect(tree.entries.slice(2, 5).map((item) => item.target)).toMatchObject([
+    { page: 1 },
+    { page: 0 },
+    { page: 2 },
+  ]);
+  expect(
+    tree.nodes
+      .get(3)!
+      .dict.lookup(PDFName.of("Dest"), PDFHexString)
+      .decodeText(),
+  ).toBe("Detail Ω");
+  const remote = tree.nodes
+    .get(4)!
+    .dict.lookup(PDFName.of("A"), PDFDict)
+    .lookup(PDFName.of("Next"), PDFDict);
+  expect(remote.lookup(key, PDFString).decodeText()).toBe("same");
+  expect(
+    reopened.catalog
+      .lookup(PDFName.of("OpenAction"), PDFDict)
+      .lookup(key, PDFHexString)
+      .decodeText(),
+  ).toBe("Detail Ω");
+  const linkAnnots = reopened.getPage(1).node.Annots()!;
+  expect(
+    linkAnnots
+      .lookup(1, PDFDict)
+      .lookup(PDFName.of("A"), PDFDict)
+      .lookup(key, PDFHexString)
+      .decodeText(),
+  ).toBe("Detail Ω");
+  const definitions = readNamedDestinations(reopened);
+  const alias = definitions.named.get("616c696173")!.value;
+  expect(
+    reopened.context
+      .lookup(alias, PDFDict)
+      .lookup(PDFName.of("CustomMetadata"), PDFString)
+      .decodeText(),
+  ).toBe("retain alias metadata");
+  expect(definitions.named.get("6f7061717565")!.value.toString()).toBe("17");
+  expect(definitions.names).toBeInstanceOf(PDFDict);
+  expect((definitions.names as PDFDict).has(PDFName.of("EmbeddedFiles"))).toBe(
+    true,
+  );
+  expect([...definitions.named.keys()]).toEqual(
+    [...definitions.named.keys()].sort(),
+  );
+  const newName = readNamedDestinationInventory(
+    createTargetReader(reopened, new Set()),
+  ).entries.find((item) => item.name === "Detail Ω")!;
+
+  const retargeted = await editNavigation(renamed, {
+    kind: "named-destination",
+    id: newName.id,
+    target: { kind: "page", page: 2, view: { kind: "FitH", top: 275 } },
+  });
+  reopened = await PDFDocument.load(retargeted.pdf);
+  expect(readPageLinks(reopened, 1).links[0].target).toEqual({
+    kind: "page",
+    page: 2,
+    view: { kind: "FitH", top: 275 },
+  });
+  const targets = createTargetReader(reopened, new Set());
+  const after = readNamedDestinationInventory(targets);
+  expect(after.entries.find((item) => item.name === "alias")?.target).toEqual(
+    readPageLinks(reopened, 1).links[0].target,
+  );
+  const editedDefinition = [...targets.definitions!.named.values()].find(
+    (entry) => entry.key.decodeText() === "Detail Ω",
+  )!;
+  expect(
+    reopened.context
+      .lookup(editedDefinition.value, PDFDict)
+      .lookup(PDFName.of("CustomMetadata"), PDFString)
+      .decodeText(),
+  ).toBe("retain destination metadata");
+
+  const removed = await editNavigation(retargeted, {
+    kind: "delete-named-destination",
+    id: newName.id,
+  });
+  reopened = await PDFDocument.load(removed.pdf);
+  tree = readOutline(reopened);
+  expect(
+    tree.nodes
+      .get(3)!
+      .dict.lookup(PDFName.of("Dest"), PDFHexString)
+      .decodeText(),
+  ).toBe("Detail Ω");
+  expect(tree.entries.slice(2, 5).map((item) => item.target)).toMatchObject([
+    { kind: "page", page: 1 },
+    { kind: "unavailable" },
+    { kind: "page", page: 2 },
+  ]);
+  expect(readPageLinks(reopened, 1).links[0].target.kind).toBe("unavailable");
+  const remaining = readNamedDestinationInventory(
+    createTargetReader(reopened, new Set()),
+  ).entries;
+  expect(remaining.find((item) => item.name === "alias")?.target.kind).toBe(
+    "unavailable",
+  );
+  expect(remaining.some((item) => item.name === "Detail Ω")).toBe(false);
+  expect(Object.values(removed.originals)).toEqual([original.pdf]);
+});
+
+test("write new native definitions and refuse ambiguous edits without changing the source", async () => {
+  const { pdf } = await bookmarkPDF();
+  const first = snapshot(await pdf.save());
+  const created = await editNavigation(first, {
+    kind: "named-destination",
+    id: null,
+    name: "Drawing chapter",
+    target: { kind: "page", page: 2, view: { kind: "Fit" } },
+  });
+  const reopened = await PDFDocument.load(created.pdf);
+  const definitions = readNamedDestinations(reopened);
+  const definition = [...definitions.named.values()].find(
+    ({ key }) => key.decodeText() === "Drawing chapter",
+  )!;
+  expect(definition.key.asBytes()).toEqual(
+    new TextEncoder().encode("Drawing chapter"),
+  );
+  expect(reopened.context.lookup(definition.value, PDFArray).get(0)).toBe(
+    reopened.getPage(2).ref,
+  );
+  await expect(
+    editNavigation(created, {
+      kind: "named-destination",
+      id: null,
+      name: "Drawing chapter",
+      target: { kind: "page", page: 0, view: { kind: "Fit" } },
+    }),
+  ).rejects.toThrow("exact PDF name");
+  const legacy = await editNavigation(created, {
+    kind: "named-destination",
+    id: "legacy:/same",
+    name: "Index#20",
+  });
+  const parsed = await PDFDocument.load(legacy.pdf);
+  const tree = readOutline(parsed);
+  const name = tree.nodes.get(2)!.dict.lookup(PDFName.of("Dest"), PDFName);
+  expect(name.decodeText()).toBe("Index#20");
+  expect(tree.entries[2].target).toMatchObject({ kind: "page", page: 1 });
+  const parsedNames = parsed.catalog.lookup(PDFName.of("Names"), PDFDict);
+  const complete = parsedNames.lookup(PDFName.of("Dests"), PDFDict);
+  complete.set(PDFName.of("VendorMetadata"), PDFNumber.of(21));
+  parsedNames.set(
+    PDFName.of("Dests"),
+    parsed.context.obj({
+      Kids: [parsed.context.register(complete)],
+    }),
+  );
+  const unsupported = snapshot(await parsed.save());
+  await expect(
+    editNavigation(unsupported, {
+      kind: "named-destination",
+      id: null,
+      name: "Blocked",
+      target: { kind: "page", page: 0, view: { kind: "Fit" } },
+    }),
+  ).rejects.toThrow("unsupported child metadata");
+  expect(
+    (await PDFDocument.load(unsupported.pdf)).catalog
+      .lookup(PDFName.of("Names"), PDFDict)
+      .lookup(PDFName.of("Dests"), PDFDict)
+      .lookup(PDFName.of("Kids"), PDFArray)
+      .lookup(0, PDFDict)
+      .get(PDFName.of("VendorMetadata"))
+      ?.toString(),
+  ).toBe("21");
+  const incomplete = parsed.context.obj({
+    Names: [PDFString.of("dangling pair")],
+  });
+  parsed.catalog.set(
+    PDFName.of("Names"),
+    parsed.context.obj({ Dests: incomplete }),
+  );
+  const malformed = snapshot(await parsed.save());
+  const originalBytes = malformed.pdf.slice();
+  await expect(
+    editNavigation(malformed, {
+      kind: "delete-named-destination",
+      id: "legacy:/Index#2320",
+    }),
+  ).rejects.toThrow("Repair the destination definitions");
+  expect(malformed.pdf).toEqual(originalBytes);
 });

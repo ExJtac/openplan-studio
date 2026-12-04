@@ -2,7 +2,14 @@ import assert from "node:assert/strict";
 import fs from "node:fs/promises";
 import path from "node:path";
 import JSZip from "jszip";
-import { PDFDocument, PDFArray, PDFDict, PDFName, PDFHexString } from "pdf-lib";
+import {
+  PDFDocument,
+  PDFArray,
+  PDFDict,
+  PDFName,
+  PDFHexString,
+  PDFNumber,
+} from "pdf-lib";
 
 export async function verifyDesktopNavigationEditing(
   app,
@@ -21,9 +28,32 @@ export async function verifyDesktopNavigationEditing(
     exact: true,
   });
   await editor
+    .getByRole("button", { name: "Named destinations", exact: true })
+    .click();
+  await editor
+    .getByLabel("Destination name", { exact: true })
+    .fill("Native view Ω");
+  await editor.getByLabel("Destination sheet").selectOption("1");
+  await editor.getByLabel("Destination view").selectOption("XYZ");
+  for (const [key, value] of Object.entries({ left: 80, top: 250, zoom: 2 }))
+    await editor
+      .getByLabel(`Destination ${key}`, { exact: true })
+      .fill(String(value));
+  await editor
+    .getByRole("button", { name: "Apply named destination", exact: true })
+    .click();
+  await editor.waitFor({ state: "hidden" });
+  await page
+    .getByRole("button", { name: "Edit bookmarks", exact: true })
+    .click();
+  await editor
     .getByRole("button", { name: "New bookmark", exact: true })
     .click();
   await editor.getByLabel("Bookmark title").fill("Native authored bookmark");
+  await editor.getByLabel("Bold", { exact: true }).check();
+  await editor.getByLabel("Italic", { exact: true }).check();
+  await editor.getByLabel("Custom bookmark color").check();
+  await editor.getByLabel("Bookmark color", { exact: true }).fill("#0080ff");
   await editor.getByLabel("Sibling position").fill("1");
   await editor.getByLabel("Destination sheet").selectOption("1");
   await editor.getByLabel("Destination view").selectOption("Fit");
@@ -62,12 +92,10 @@ export async function verifyDesktopNavigationEditing(
   await page.mouse.up();
   await editor.waitFor();
   await editor.getByLabel("Link label").fill("Native authored link");
-  await editor.getByLabel("Destination sheet").selectOption("1");
-  await editor.getByLabel("Destination view").selectOption("XYZ");
-  for (const [key, value] of Object.entries({ left: 80, top: 250, zoom: 2 }))
-    await editor
-      .getByLabel(`Destination ${key}`, { exact: true })
-      .fill(String(value));
+  await editor.getByLabel("Destination action").selectOption("named");
+  await editor
+    .getByRole("combobox", { name: "Named destination", exact: true })
+    .selectOption({ label: "Native view Ω · Name tree" });
   await editor.getByRole("button", { name: "Apply link", exact: true }).click();
   await editor.waitFor({ state: "hidden" });
   const saved = path.join(folder, "navigation-edited.ops");
@@ -97,6 +125,12 @@ export async function verifyDesktopNavigationEditing(
       first.lookup(PDFName.of("Dest"), PDFArray).get(0).toString(),
       pdf.getPage(1).ref.toString(),
     );
+    assert.equal(first.lookup(PDFName.of("F"), PDFNumber).asNumber(), 3);
+    const color = first.lookup(PDFName.of("C"), PDFArray);
+    assert.deepEqual(
+      color.asArray().map((channel) => channel.asNumber()),
+      [0, 128 / 255, 1],
+    );
     const links = pdf
       .getPage(0)
       .node.Annots()
@@ -109,9 +143,18 @@ export async function verifyDesktopNavigationEditing(
     );
     assert.ok(link);
     assert.equal(
-      link.lookup(PDFName.of("Dest"), PDFArray).get(0).toString(),
-      pdf.getPage(1).ref.toString(),
+      link.lookup(PDFName.of("Dest"), PDFHexString).decodeText(),
+      "Native view Ω",
     );
+    const definitions = pdf.catalog
+      .lookup(PDFName.of("Names"), PDFDict)
+      .lookup(PDFName.of("Dests"), PDFDict)
+      .lookup(PDFName.of("Names"), PDFArray);
+    assert.equal(
+      definitions.lookup(0, PDFHexString).decodeText(),
+      "Native view Ω",
+    );
+    assert.equal(definitions.lookup(1, PDFArray).get(0), pdf.getPage(1).ref);
   };
   await verify(await zip.file("document.pdf").async("uint8array"));
   for (const mode of ["annotations", "flattened"]) {
@@ -140,7 +183,7 @@ export async function verifyDesktopNavigationEditing(
     .locator('[data-testid="drawing-surface"][data-source-page="2"]')
     .waitFor();
   console.log(
-    "Native bookmark/link editing passed: drawing, create, undo/redo, original preservation, native save/reopen and both PDF exports.",
+    "Native bookmark, named destination and link editing passed: styling, drawing, undo/redo, original preservation, native save/reopen and both PDF exports.",
   );
   await verifyExternalAutomaticLinks(app, page, folder);
 }

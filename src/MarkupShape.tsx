@@ -6,7 +6,12 @@ import {
   squiggleGeometry,
 } from "./text-markup";
 import type { Markup, Point, Scale } from "./model";
-import { label, appearanceStyle } from "./model";
+import {
+  label,
+  appearanceStyle,
+  dimensionLabel,
+  isRadialMeasurementKind,
+} from "./model";
 import {
   captionGeometry,
   captionPlacement,
@@ -34,6 +39,7 @@ export function MarkupShape({
 }) {
   const patternId = useId();
   const style = appearanceStyle(m);
+  const radial = isRadialMeasurementKind(m.kind);
   const p = m.points.map(projectPoint),
     a = p[0],
     b = p.at(-1)!;
@@ -204,11 +210,41 @@ export function MarkupShape({
       );
       break;
     }
+    case "radius":
+    case "diameter": {
+      const center =
+        m.kind === "radius" ? a : { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      const length = Math.hypot(b.x - a.x, b.y - a.y);
+      const dx = length ? (4 * (a.y - b.y)) / length : 0;
+      const dy = length ? (4 * (b.x - a.x)) / length : 0;
+      shape = (
+        <g>
+          {length > 0 && <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} />}
+          <g strokeDasharray="none">
+            <path
+              d={`M ${center.x - 4} ${center.y} h 8 M ${center.x} ${center.y - 4} v 8`}
+            />
+            {length > 0 &&
+              (m.kind === "radius" ? [b] : [a, b]).map((edge, i) => (
+                <line
+                  key={i}
+                  x1={edge.x - dx}
+                  y1={edge.y - dy}
+                  x2={edge.x + dx}
+                  y2={edge.y + dy}
+                />
+              ))}
+          </g>
+        </g>
+      );
+      break;
+    }
     default:
       shape = <polyline points={path} />;
   }
   return (
     <g
+      data-measurement-kind={radial ? m.kind : undefined}
       fontFamily="sans-serif"
       stroke={m.color}
       strokeWidth={style.width}
@@ -273,52 +309,53 @@ export function MarkupShape({
         </g>
       )}
       {shape}
-      {visibleCaptionTargets(m).map((target) => {
-        const total = target === "total";
-        const points = captionPoints(m, target);
-        const { anchor, rotation, alignment } = captionGeometry(
-          points,
-          target,
-          captionPlacement(m, target),
-          projectPoint,
-        );
-        const caption = total
-          ? [m.showLabel ? m.text : "", label(m, scale)]
-              .filter(Boolean)
-              .join(" · ")
-          : label({ ...m, kind: "length", points }, scale);
-        return (
-          caption && (
-            <text
-              key={target}
-              data-measurement-caption={total ? "total" : "segment"}
-              x={anchor.x}
-              y={anchor.y}
-              transform={
-                rotation
-                  ? `rotate(${rotation} ${anchor.x} ${anchor.y})`
-                  : undefined
-              }
-              fontSize={total ? 12 : 11}
-              fontWeight={total ? 600 : undefined}
-              textAnchor={alignment}
-              stroke="white"
-              strokeWidth="3"
-              paintOrder="stroke"
-              fill={m.color}
-              pointerEvents={onSelectCaption ? "bounding-box" : undefined}
-              style={onSelectCaption ? { cursor: "move" } : undefined}
-              onPointerDown={
-                onSelectCaption
-                  ? (event) => onSelectCaption(event, target)
-                  : undefined
-              }
-            >
-              {caption}
-            </text>
-          )
-        );
-      })}
+      {(!radial || m.points.length > 1) &&
+        visibleCaptionTargets(m).map((target) => {
+          const total = target === "total";
+          const points = captionPoints(m, target);
+          const { anchor, rotation, alignment } = captionGeometry(
+            points,
+            target,
+            captionPlacement(m, target),
+            projectPoint,
+          );
+          const caption = total
+            ? [m.showLabel ? m.text : "", dimensionLabel(m, scale)]
+                .filter(Boolean)
+                .join(" · ")
+            : label({ ...m, kind: "length", points }, scale);
+          return (
+            caption && (
+              <text
+                key={target}
+                data-measurement-caption={total ? "total" : "segment"}
+                x={anchor.x}
+                y={anchor.y}
+                transform={
+                  rotation
+                    ? `rotate(${rotation} ${anchor.x} ${anchor.y})`
+                    : undefined
+                }
+                fontSize={total ? 12 : 11}
+                fontWeight={total ? 600 : undefined}
+                textAnchor={alignment}
+                stroke="white"
+                strokeWidth="3"
+                paintOrder="stroke"
+                fill={m.color}
+                pointerEvents={onSelectCaption ? "bounding-box" : undefined}
+                style={onSelectCaption ? { cursor: "move" } : undefined}
+                onPointerDown={
+                  onSelectCaption
+                    ? (event) => onSelectCaption(event, target)
+                    : undefined
+                }
+              >
+                {caption}
+              </text>
+            )
+          );
+        })}
     </g>
   );
 }

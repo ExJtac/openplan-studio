@@ -240,6 +240,7 @@ function Workspace() {
       if (value === "new") newDocument();
       if (value === "close") requestClose(active);
       if (value === "save") void actions.current.get(active)?.save();
+      if (value === "print") actions.current.get(active)?.print();
       if (value === "save-all") saveAll();
       if (value === "next") adjacent(1);
       if (value === "previous") adjacent(-1);
@@ -255,6 +256,7 @@ function Workspace() {
           if (key === "o") value = "open";
           if (key === "n") value = "new";
           if (key === "w") value = "close";
+          if (key === "p" && window.desktop?.printSheets) value = "print";
         }
       }
       if (value) {

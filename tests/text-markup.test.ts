@@ -103,9 +103,9 @@ test("format 9 projects preserve text annotations and reject them under legacy f
     );
   expect(
     projectSchema.parse({ ...emptyProject("old.pdf"), version: 8 }).version,
-  ).toBe(11);
+  ).toBe(12);
 });
-test("clipboard version 3 and drawing tools preserve all text fragments; legacy contracts reject new kinds", () => {
+test("current and legacy text-aware clipboard and drawing tools preserve all text fragments", () => {
   const m = {
     ...mark(),
     points: [...points, ...points.map((p) => ({ x: p.x + 20, y: p.y - 40 }))],
@@ -114,7 +114,14 @@ test("clipboard version 3 and drawing tools preserve all text fragments; legacy 
   const frame = { transform: [0, 2, 2, 0, -40, -20], width: 600, height: 800 };
   const captured = captureMarkups(project, [m], frame)[0];
   const payload = copyMarkups(project, [m], frame);
-  expect(JSON.parse(payload).version).toBe(3);
+  expect(JSON.parse(payload).version).toBe(4);
+  expect(
+    pasteMarkups(
+      JSON.stringify({ ...JSON.parse(payload), version: 3 }),
+      frame,
+      1,
+    )[0].kind,
+  ).toBe(m.kind);
   const pasted = pasteMarkups(
     payload,
     { transform: [1, 0, 0, -1, 0, 400], width: 600, height: 400 },
@@ -150,15 +157,18 @@ test("clipboard version 3 and drawing tools preserve all text fragments; legacy 
   const library = emptyToolLibrary();
   library.sets[0].tools = [tool];
   expect(parseToolLibrary(JSON.stringify(library))).toEqual(library);
+  expect(parseToolLibrary(JSON.stringify({ ...library, version: 2 }))).toEqual(
+    library,
+  );
   expect(() =>
     parseToolLibrary(JSON.stringify({ ...library, version: 1 })),
   ).toThrow(/supported/);
   expect(
     parseToolLibrary(JSON.stringify({ ...emptyToolLibrary(), version: 1 }))
       .version,
-  ).toBe(2);
+  ).toBe(3);
 });
-test("metadata version 4 binds text annotation data; legacy metadata cannot smuggle new kinds", async () => {
+test("metadata versions 4 and 5 bind text annotation data; metadata version 3 rejects text kinds", async () => {
   const pdf = await PDFDocument.create(),
     page = pdf.addPage([200, 200]);
   const annotation = pdf.context.obj({
@@ -176,7 +186,14 @@ test("metadata version 4 binds text annotation data; legacy metadata cannot smug
   const data = JSON.parse(
     annotation.lookup(PDFName.of("OpenPlan"), PDFHexString).decodeText(),
   );
-  expect(data.version).toBe(4);
+  expect(data.version).toBe(5);
+  annotation.set(
+    PDFName.of("OpenPlan"),
+    PDFHexString.fromText(JSON.stringify({ ...data, version: 4 })),
+  );
+  expect(
+    (await inspectAnnotations(await pdf.save(), "v4.pdf")).coverage.editable,
+  ).toBe(1);
   data.version = 3;
   annotation.set(
     PDFName.of("OpenPlan"),

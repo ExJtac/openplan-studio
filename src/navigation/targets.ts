@@ -27,6 +27,13 @@ export type DestinationView =
   | { kind: "FitH" | "FitBH"; top: number | null }
   | { kind: "FitV" | "FitBV"; left: number | null }
   | { kind: "FitR"; left: number; bottom: number; right: number; top: number };
+export type PageDestination = {
+  kind: "page";
+  page: number;
+  view: DestinationView;
+};
+type DestinationDefinitions = ReturnType<typeof readNamedDestinations>;
+
 export type NavigationTarget =
   | {
       kind: "page";
@@ -40,27 +47,27 @@ export type NavigationTarget =
 
 /** Preserve PDF name/byte identity and interpret destination operands once for
  * outlines and page links. No action execution is delegated to PDF content. */
-export function createTargetReader(pdf: PDFDocument, warnings: Set<string>) {
+export function createTargetReader(
+  pdf: PDFDocument,
+  warnings: Set<string>,
+  definitions: DestinationDefinitions | null | undefined = undefined,
+) {
   const resolve = (value: PDFObject | undefined) =>
     value instanceof PDFRef ? pdf.context.lookup(value) : value;
   const pages = new Map(
     pdf.getPages().map((page, i) => [page.ref.toString(), i]),
   );
-  let names: ReturnType<typeof readNamedDestinations>;
+  let definitionError = "";
   try {
-    names = readNamedDestinations(pdf);
-  } catch {
+    if (definitions === undefined) definitions = readNamedDestinations(pdf);
+  } catch (error) {
+    definitionError = error instanceof Error ? error.message : String(error);
+    definitions = null;
     warnings.add(
       "The PDF destination names are malformed; some local targets cannot be resolved.",
     );
-    names = {
-      named: new Map(),
-      legacy: new Map(),
-      names: undefined,
-      destTree: undefined,
-      oldDests: undefined,
-    };
   }
+  const names = definitions ?? { named: new Map(), legacy: new Map() };
   const destination = (raw: PDFObject | undefined): NavigationTarget => {
     const array = resolveDestinationArray(pdf, raw, names);
     const first = array?.size() ? array.get(0) : undefined;
@@ -134,7 +141,7 @@ export function createTargetReader(pdf: PDFDocument, warnings: Set<string>) {
     } else return invalid();
     return { kind: "page", page, view };
   };
-  return (dict: PDFDict): NavigationTarget => {
+  const target = (dict: PDFDict): NavigationTarget => {
     let raw = dict.get(PDFName.of("Dest"));
     const action = resolve(dict.get(PDFName.of("A")));
     if (raw !== undefined && action !== undefined)
@@ -171,6 +178,7 @@ export function createTargetReader(pdf: PDFDocument, warnings: Set<string>) {
     }
     return raw === undefined ? { kind: "group" } : destination(raw);
   };
+  return Object.assign(target, { destination, definitions, definitionError });
 }
 export type PageLink = {
   regions: { x: number; y: number }[][];

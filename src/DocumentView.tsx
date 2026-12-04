@@ -20,6 +20,7 @@ import type { PageViewport, PDFDocumentProxy } from "pdfjs-dist";
 import type { CaptionPlacement, Markup, Point, Project, Tool } from "./model";
 import { pointBounds, sheetMarkups } from "./markup-editing";
 import { MarkupShape } from "./MarkupShape";
+import { fixedVertexCounts, vertexTools } from "./viewing/drawing-gestures";
 import {
   captureCaptionPlacement,
   withCaptionPlacement,
@@ -219,18 +220,11 @@ export default function DocumentView({
       ? (preview.find((m) => m.id === selected[0]) ??
         sheetMarkups(project, page).find((m) => m.id === selected[0]))
       : undefined;
-  const isClickTool = [
-    "select",
-    "text",
-    "count",
-    "area",
-    "perimeter",
-    "polyline",
-    "angle",
-    "volume",
-    "polygon",
-    "path",
-  ].includes(tool);
+  const isClickTool =
+    tool === "select" ||
+    tool === "text" ||
+    tool === "count" ||
+    vertexTools.has(tool);
   return (
     <div
       className="sheet"
@@ -319,16 +313,7 @@ export default function DocumentView({
           }}
           onPointerLeave={() => onHover(null)}
           onDoubleClick={(e) => {
-            if (
-              [
-                "polyline",
-                "area",
-                "perimeter",
-                "volume",
-                "polygon",
-                "path",
-              ].includes(tool)
-            ) {
+            if (vertexTools.has(tool) && !fixedVertexCounts[tool]) {
               e.preventDefault();
               onFinish();
             }

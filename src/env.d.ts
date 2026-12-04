@@ -7,7 +7,8 @@ type DocumentCommand =
   | "close"
   | "next"
   | "previous"
-  | "review";
+  | "review"
+  | "print";
 interface Window {
   desktop?: {
     openExternal(url: string): Promise<boolean>;
@@ -21,6 +22,9 @@ interface Window {
     writeMarkupClipboard(text: string): Promise<void>;
     readMarkupClipboard(): Promise<string>;
     saveFile(input: { data: Uint8Array; name: string }): Promise<boolean>;
+    printSheets?(
+      input: import("../electron/print-contract.mjs").PrintRequest,
+    ): Promise<import("../electron/print-contract.mjs").PrintResult>;
   };
 }
 

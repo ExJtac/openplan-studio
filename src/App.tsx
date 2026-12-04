@@ -1,10 +1,13 @@
 import { useHandNavigation } from "./viewing/useHandNavigation";
+import { fixedVertexCounts, vertexTools } from "./viewing/drawing-gestures";
 import MeasurementCaptionProperties from "./viewing/MeasurementCaptionProperties";
 import {
   hasMeasurementCaptions,
   type CaptionTarget,
 } from "./viewing/measurement-captions";
 import AutomaticLinks from "./navigation/AutomaticLinks";
+import PrintSheetsDialog from "./printing/PrintSheetsDialog";
+import { printDocumentSheets, type PrintOptions } from "./printing/print";
 import { externalURL } from "../electron/external-url.mjs";
 import type { NavigationTarget } from "./navigation/targets";
 import {
@@ -83,6 +86,8 @@ import {
   Highlighter,
   Type,
   Ruler,
+  Radius,
+  Diameter,
   Spline,
   Pentagon,
   ScanLine,
@@ -91,6 +96,7 @@ import {
   Triangle,
   FolderOpen,
   Download,
+  Printer,
   Save,
   Undo2,
   Redo2,
@@ -131,6 +137,8 @@ import {
   markupCSV,
   quantityCSV,
   measurementKinds,
+  isRadialMeasurementKind,
+  requiresCalibrationSnapshot,
   distance,
   units,
   type Project,
@@ -203,18 +211,11 @@ const tools = [
   ["area", "Area", Pentagon],
   ["perimeter", "Perimeter", ScanLine],
   ["angle", "Angle", Triangle],
+  ["radius", "Radius", Radius],
+  ["diameter", "Diameter", Diameter],
   ["count", "Count", Hash],
   ["volume", "Volume", Box],
 ] as const;
-const multiTools = new Set<Tool>([
-  "polygon",
-  "path",
-  "area",
-  "perimeter",
-  "polyline",
-  "angle",
-  "volume",
-]);
 const colors = [
   "#d94841",
   "#d9931c",
@@ -244,6 +245,7 @@ export default function App({
   const [annotationCoverage, setAnnotationCoverage] =
     useState<AnnotationCoverage | null>(null);
   const [summaryOpen, setSummaryOpen] = useState(false);
+  const [printOpen, setPrintOpen] = useState(false);
   const [organizerOpen, setOrganizerOpen] = useState(false);
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [batchCropSession, setBatchCropSession] =
@@ -1136,9 +1138,39 @@ export default function App({
       }
       return false;
     });
+  const openPrint = () => {
+    if (!doc || !active || blocked || busyRef.current) return;
+    if (!window.desktop?.printSheets) {
+      setError("Printing is available in the desktop app.");
+      return;
+    }
+    if (draftRef.current) {
+      setError("Finish or cancel the current markup before printing.");
+      return;
+    }
+    setPrintOpen(true);
+  };
+  const printSheets = (options: PrintOptions) => {
+    const submit = window.desktop?.printSheets;
+    if (!doc || !submit || busyRef.current) return;
+    setPrintOpen(false);
+    void run("Preparing sheets for printing…", async () => {
+      const result = await printDocumentSheets(
+        doc,
+        project,
+        page,
+        options,
+        submit,
+      );
+      setNotice(
+        result === "submitted" ? "Print job submitted." : "Printing cancelled.",
+      );
+    });
+  };
   useLayoutEffect(() => {
     onRegister(id, {
       save,
+      print: openPrint,
       dispose: () => resources.current.dispose(),
       review: reviewDocument,
       navigate: (page) => setCurrentPage(page),
@@ -1379,7 +1411,7 @@ export default function App({
     depthMeters: depth * units[depthUnit],
   });
   const withCalibration = (m: Markup): Markup =>
-    measurementKinds.has(m.kind) && m.kind !== "count" && tool !== "calibrate"
+    requiresCalibrationSnapshot(m.kind) && tool !== "calibrate"
       ? { ...m, calibration: calibrationForMarkup(project, m, scaleScope) }
       : m;
   const commit = (m: Markup) => {
@@ -1395,13 +1427,13 @@ export default function App({
       commit(createMarkup(p));
       return;
     }
-    if (multiTools.has(tool)) {
+    if (vertexTools.has(tool)) {
       const current = draftRef.current;
       if (current && distance(current.points.at(-1)!, p) < 1e-8) return;
       const next = current
         ? { ...current, points: [...current.points, p] }
         : createMarkup(p);
-      if (tool === "angle" && next.points.length === 3) commit(next);
+      if (next.points.length === fixedVertexCounts[tool]) commit(next);
       else setWorkingDraft(withCalibration(next));
       return;
     }
@@ -1662,7 +1694,7 @@ export default function App({
         e.preventDefault();
         finish();
       }
-      if (e.key === "Backspace" && draftRef.current && multiTools.has(tool)) {
+      if (e.key === "Backspace" && draftRef.current && vertexTools.has(tool)) {
         e.preventDefault();
         const points = draftRef.current.points.slice(0, -1);
         setWorkingDraft(
@@ -1749,9 +1781,10 @@ export default function App({
       .includes(filter.toLowerCase()),
   );
   const drawingPreview =
-    draft && hoverPoint && multiTools.has(tool)
+    draft && hoverPoint && vertexTools.has(tool)
       ? withCalibration({ ...draft, points: [...draft.points, hoverPoint] })
       : draft;
+  const radialTool = isRadialMeasurementKind(tool);
   const fit = () =>
     navigation.navigate({ kind: "page", page, view: { kind: "Fit" } });
   if (!active)
@@ -1825,6 +1858,12 @@ export default function App({
             <Download size={16} />
             Export PDF
           </button>
+          {window.desktop?.printSheets && (
+            <button onClick={openPrint} disabled={!doc || !!busy}>
+              <Printer size={16} />
+              Print sheets
+            </button>
+          )}
           <select
             className="export-mode"
             aria-label="PDF export mode"
@@ -2332,9 +2371,8 @@ export default function App({
             </div>
           )}
           {draft &&
-            ["polyline", "area", "perimeter", "volume", "angle"].includes(
-              tool,
-            ) &&
+            vertexTools.has(tool) &&
+            measurementKinds.has(draft.kind) &&
             (() => {
               const preview = drawingPreview!;
               return (
@@ -2343,10 +2381,21 @@ export default function App({
                   className="live-measurement"
                 >
                   <strong>
-                    {tool === "polyline" ? "Polylength" : "Measurement"}:{" "}
-                    {label(preview, project.scales[page])}
+                    {tool === "polyline"
+                      ? "Polylength"
+                      : tool === "radius"
+                        ? "Radius"
+                        : tool === "diameter"
+                          ? "Diameter"
+                          : "Measurement"}
+                    {": "}
+                    {radialTool && preview.points.length === 1
+                      ? tool === "radius"
+                        ? "Choose an edge point"
+                        : "Choose the opposite edge"
+                      : label(preview, project.scales[page])}
                   </strong>
-                  {preview.points.length > 1 && (
+                  {!radialTool && preview.points.length > 1 && (
                     <span>
                       Segment:{" "}
                       {label(
@@ -2832,15 +2881,19 @@ export default function App({
             <p>
               {activeSaved?.tool.mode === "drawing"
                 ? `Click to place ${activeSaved.tool.name}. Escape cancels. ${repeatTool ? "Repeat placement is on." : "Place once, then select."}`
-                : multiTools.has(tool)
-                  ? "Click each vertex; double-click, Enter or Finish completes it. Backspace removes the last point. Shift snaps to 45°. Hold Space or the middle mouse button to pan. Escape cancels."
-                  : tool === "hand"
-                    ? "Drag to pan. H selects Hand; Space + drag or middle-button drag pans from other tools. Ctrl/Cmd toggles the mouse wheel mode."
-                    : tool === "text"
-                      ? "Enter your text in Label / comment, then click the drawing."
-                      : tool === "select"
-                        ? "Shift-click or drag a box to select multiple markups. Drag a selection to move it; use Delete to remove it."
-                        : "Click and drag on the drawing. Escape returns to Select."}
+                : radialTool
+                  ? tool === "radius"
+                    ? "Click the center, then the edge. Shift constrains the direction. Press Escape to cancel."
+                    : "Click opposite edges through the center. Shift constrains the direction. Press Escape to cancel."
+                  : vertexTools.has(tool)
+                    ? "Click each vertex; double-click, Enter or Finish completes it. Backspace removes the last point. Shift snaps to 45°. Hold Space or the middle mouse button to pan. Escape cancels."
+                    : tool === "hand"
+                      ? "Drag to pan. H selects Hand; Space + drag or middle-button drag pans from other tools. Ctrl/Cmd toggles the mouse wheel mode."
+                      : tool === "text"
+                        ? "Enter your text in Label / comment, then click the drawing."
+                        : tool === "select"
+                          ? "Shift-click or drag a box to select multiple markups. Drag a selection to move it; use Delete to remove it."
+                          : "Click and drag on the drawing. Escape returns to Select."}
             </p>
             <label>
               Mouse wheel
@@ -2857,7 +2910,7 @@ export default function App({
                 <option value="scroll">Scroll drawing</option>
               </select>
             </label>
-            {draft && multiTools.has(tool) && (
+            {draft && vertexTools.has(tool) && !radialTool && (
               <button className="primary" onClick={finish}>
                 Finish markup <Check size={14} />
               </button>
@@ -3028,6 +3081,15 @@ export default function App({
             onClose={() => setNavigationSession(null)}
           />
         )}
+      {printOpen && doc && (
+        <PrintSheetsDialog
+          doc={doc}
+          project={project}
+          currentPage={page}
+          onClose={() => setPrintOpen(false)}
+          onPrint={printSheets}
+        />
+      )}
       {busy && <div className="busy-shield" aria-label={busy} />}
       {error && (
         <div className="error-toast" role="alert">

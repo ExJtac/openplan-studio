@@ -11,6 +11,7 @@ const {
 } = require("electron");
 const path = require("node:path");
 const fs = require("node:fs/promises");
+const { createSheetPrinter } = require("./printing.cjs");
 protocol.registerSchemesAsPrivileged([
   {
     scheme: "openplan",
@@ -62,9 +63,11 @@ async function createWindow() {
             ? "open"
             : !input.shift && key === "n"
               ? "new"
-              : !input.shift && key === "w"
-                ? "close"
-                : null;
+              : !input.shift && key === "p"
+                ? "print"
+                : !input.shift && key === "w"
+                  ? "close"
+                  : null;
     if (documentCommand) {
       event.preventDefault();
       contents.send("document-command", documentCommand);
@@ -164,6 +167,11 @@ app
       )
         throw new Error("Untrusted desktop request");
     };
+    const printSheets = await createSheetPrinter();
+    ipcMain.handle("print-sheets", (event, input) => {
+      trustedRequest(event);
+      return printSheets(main, input);
+    });
     ipcMain.handle("open-external", async (event, value) => {
       trustedRequest(event);
       const { externalURL } = await import("./external-url.mjs");
@@ -223,7 +231,7 @@ app
       const data = JSON.parse(text);
       if (
         data?.format !== "openplan-markups" ||
-        ![1, 2, 3].includes(data.version) ||
+        ![1, 2, 3, 4].includes(data.version) ||
         !Array.isArray(data.markups)
       )
         throw new Error("Unsupported markup clipboard format");
@@ -291,6 +299,7 @@ app
               ["open", "Open PDFs or Projects…", "CmdOrCtrl+O"],
               ["save", "Save Project…", "CmdOrCtrl+S"],
               ["save-all", "Save All Edited Projects…", "CmdOrCtrl+Shift+S"],
+              ["print", "Print Sheets…", "CmdOrCtrl+P"],
               ["close", "Close Document", "CmdOrCtrl+W"],
               ["next", "Next Document", "Ctrl+Tab"],
               ["previous", "Previous Document", "Ctrl+Shift+Tab"],

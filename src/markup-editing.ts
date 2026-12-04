@@ -8,6 +8,8 @@ import {
 import { z } from "zod";
 import {
   markupSchema,
+  isRadialMeasurementKind,
+  requiresCalibrationSnapshot,
   freezeCalibration,
   transformMarkupCoordinates,
   type Markup,
@@ -53,10 +55,19 @@ export function applyMarkupEdits(
 const clipboardSchema = z
   .object({
     format: z.literal("openplan-markups"),
-    version: z.union([z.literal(1), z.literal(2), z.literal(3)]),
+    version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]),
     markups: z.array(markupSchema).min(1),
   })
   .superRefine((data, ctx) => {
+    if (
+      data.version < 4 &&
+      data.markups.some((m) => isRadialMeasurementKind(m.kind))
+    )
+      ctx.addIssue({
+        code: "custom",
+        message:
+          "Radius and diameter measurements require clipboard version 4.",
+      });
     if (data.version < 3 && data.markups.some((m) => isTextMarkupKind(m.kind)))
       ctx.addIssue({
         code: "custom",
@@ -95,7 +106,7 @@ export function copyMarkups(project: Project, marks: Markup[], frame: Frame) {
   return JSON.stringify(
     clipboardSchema.parse({
       format: "openplan-markups",
-      version: 3,
+      version: 4,
       markups: captureMarkups(project, marks, frame),
     }),
   );
@@ -138,14 +149,7 @@ export function placePaperMarkups(
 ) {
   const source = remapGroups(marks);
   // Copied measurements must carry a fixed calibration; never inherit the destination page's scale.
-  if (
-    source.some(
-      (m) =>
-        ["length", "polyline", "area", "perimeter", "angle", "volume"].includes(
-          m.kind,
-        ) && !m.calibration,
-    )
-  )
+  if (source.some((m) => requiresCalibrationSnapshot(m.kind) && !m.calibration))
     throw new Error(
       "Copied measurements are missing their calibration snapshots.",
     );
