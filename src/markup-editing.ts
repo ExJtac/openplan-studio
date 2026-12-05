@@ -8,10 +8,12 @@ import {
 import { z } from "zod";
 import {
   markupSchema,
+  hasCutoutField,
   hasRiseDropField,
   isRadialMeasurementKind,
   requiresCalibrationSnapshot,
   freezeCalibration,
+  mapMarkupPoints,
   transformMarkupCoordinates,
   type Markup,
   type Project,
@@ -42,14 +44,17 @@ export function applyMarkupEdits(
     ...project,
     markups: project.markups.map((m) => {
       const update = updates.get(m.id);
-      return update
-        ? markupSchema.parse({
-            ...(update.points ? freezeCalibration(m, project) : m),
-            ...update,
-            id: m.id,
-            page: m.page,
-          })
-        : m;
+      if (!update) return m;
+      const parsed = markupSchema.safeParse({
+        ...(update.points || "cutouts" in update
+          ? freezeCalibration(m, project)
+          : m),
+        ...update,
+        id: m.id,
+        page: m.page,
+      });
+      if (!parsed.success) throw new Error(parsed.error.issues[0].message);
+      return parsed.data;
     }),
   };
 }
@@ -62,10 +67,16 @@ const clipboardSchema = z
       z.literal(3),
       z.literal(4),
       z.literal(5),
+      z.literal(6),
     ]),
     markups: z.array(markupSchema).min(1),
   })
   .superRefine((data, ctx) => {
+    if (data.version < 6 && data.markups.some(hasCutoutField))
+      ctx.addIssue({
+        code: "custom",
+        message: "Measurement cutouts require clipboard version 6.",
+      });
     if (data.version < 5 && data.markups.some(hasRiseDropField))
       ctx.addIssue({
         code: "custom",
@@ -118,7 +129,7 @@ export function copyMarkups(project: Project, marks: Markup[], frame: Frame) {
   return JSON.stringify(
     clipboardSchema.parse({
       format: "openplan-markups",
-      version: 5,
+      version: 6,
       markups: captureMarkups(project, marks, frame),
     }),
   );
@@ -175,7 +186,7 @@ export function placePaperMarkups(
       ...transformMarkupCoordinates(
         {
           ...m,
-          points: m.points.map((p) => ({ x: p.x + dx, y: p.y + dy })),
+          ...mapMarkupPoints(m, (p) => ({ x: p.x + dx, y: p.y + dy })),
         },
         inverse,
       ),
@@ -197,7 +208,7 @@ export function duplicateMarkups(
       ...freezeCalibration(m, project),
       id: crypto.randomUUID(),
       created,
-      points: m.points.map((p) => ({
+      ...mapMarkupPoints(m, (p) => ({
         x: p.x + (a + c) * 12,
         y: p.y + (b + d) * 12,
       })),
@@ -267,12 +278,13 @@ export function alignMarkups(
     const dx = horizontal ? delta : 0,
       dy = horizontal ? 0 : delta;
     for (const m of units[i])
-      updates.set(m.id, {
-        points: m.points.map((p) => ({
+      updates.set(
+        m.id,
+        mapMarkupPoints(m, (p) => ({
           x: p.x + a * dx + c * dy,
           y: p.y + b * dx + d * dy,
         })),
-      });
+      );
   }
   return applyMarkupEdits(project, updates);
 }

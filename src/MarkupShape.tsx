@@ -189,7 +189,18 @@ export function MarkupShape({
     case "area":
     case "volume":
     case "perimeter":
-      shape = (
+      shape = m.cutouts ? (
+        <path
+          d={[p, ...m.cutouts.map((ring) => ring.map(projectPoint))]
+            .map(
+              (ring) => `M ${ring.map((v) => `${v.x},${v.y}`).join(" L ")} Z`,
+            )
+            .join(" ")}
+          fillRule="evenodd"
+          fill={style.fill ?? "none"}
+          fillOpacity={style.fillOpacity}
+        />
+      ) : (
         <polygon
           points={path}
           fill={style.fill ?? "none"}

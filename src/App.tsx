@@ -2,6 +2,8 @@ import { useHandNavigation } from "./viewing/useHandNavigation";
 import { fixedVertexCounts, vertexTools } from "./viewing/drawing-gestures";
 import MeasurementCaptionProperties from "./viewing/MeasurementCaptionProperties";
 import RiseDropProperties from "./viewing/RiseDropProperties";
+import CutoutProperties from "./viewing/CutoutProperties";
+import { isSimplePolygon } from "./polygon-geometry";
 import {
   hasMeasurementCaptions,
   type CaptionTarget,
@@ -141,6 +143,7 @@ import {
   quantityCSV,
   measurementKinds,
   isRadialMeasurementKind,
+  supportsCutouts,
   requiresCalibrationSnapshot,
   distance,
   units,
@@ -296,6 +299,15 @@ export default function App({
     [groupName, setGroupName] = useState("");
   const [draft, setDraft] = useState<Markup | null>(null),
     draftRef = useRef<Markup | null>(null);
+  const [cutoutDraft, setCutoutDraft] = useState<{
+    parent: string;
+    base: Project;
+    points: Point[];
+  } | null>(null);
+  const [cutoutSelection, setCutoutSelection] = useState<{
+    parent: string;
+    index: number;
+  } | null>(null);
   const [color, setColor] = useState(colors[0]),
     [width, setWidth] = useState(2),
     [comment, setComment] = useState("Review note"),
@@ -1029,6 +1041,94 @@ export default function App({
   );
   const selectedMarkup =
     selectedMarkups.length === 1 ? selectedMarkups[0] : undefined;
+  const activeCutoutDraft =
+    active &&
+    !blocked &&
+    tool === "select" &&
+    !drawingLink &&
+    cutoutDraft?.parent === selectedMarkup?.id &&
+    cutoutDraft?.base === project
+      ? cutoutDraft
+      : null;
+  const selectedCutout =
+    cutoutSelection?.parent === selectedMarkup?.id &&
+    cutoutSelection &&
+    cutoutSelection.index < (selectedMarkup?.cutouts?.length ?? 0)
+      ? cutoutSelection.index
+      : undefined;
+  useLayoutEffect(() => {
+    if (cutoutDraft && !activeCutoutDraft) {
+      setCutoutDraft(null);
+      setHoverPoint(null);
+    }
+    if (cutoutSelection && selectedCutout === undefined)
+      setCutoutSelection(null);
+  }, [cutoutDraft, activeCutoutDraft, cutoutSelection, selectedCutout]);
+  const beginCutout = (parent: Markup) => {
+    if (busyRef.current || selectedMarkup?.id !== parent.id) return false;
+    if (!isSimplePolygon(parent.points)) {
+      reportError(
+        new Error(
+          "Edit the measurement into a simple outline before adding a cutout.",
+        ),
+      );
+      return false;
+    }
+    setError("");
+    setActiveSaved(null);
+    setDrawingLink(false);
+    setWorkingDraft(null);
+    setTool("select");
+    setCutoutDraft({ parent: parent.id, base: project, points: [] });
+    return true;
+  };
+  const cancelCutout = () => {
+    setCutoutDraft(null);
+    setHoverPoint(null);
+    setError("");
+  };
+  const addCutoutPoint = (point: Point) => {
+    if (busyRef.current || !activeCutoutDraft) return;
+    const last = activeCutoutDraft.points.at(-1);
+    if (last && distance(last, point) < 1e-8) return;
+    setCutoutDraft({
+      ...activeCutoutDraft,
+      points: [...activeCutoutDraft.points, point],
+    });
+  };
+  const finishCutout = () => {
+    if (busyRef.current || !activeCutoutDraft || !selectedMarkup) return;
+    if (activeCutoutDraft.points.length < 3) {
+      setError("Place at least three corners to finish the cutout.");
+      return;
+    }
+    const cutouts = [
+      ...(selectedMarkup.cutouts ?? []),
+      activeCutoutDraft.points,
+    ];
+    if (!editMarkup(activeCutoutDraft.parent, { cutouts })) return;
+    setCutoutSelection({
+      parent: activeCutoutDraft.parent,
+      index: cutouts.length - 1,
+    });
+    cancelCutout();
+  };
+  const removeCutout = (parent: Markup, index: number) => {
+    if (
+      busyRef.current ||
+      selectedMarkup?.id !== parent.id ||
+      !parent.cutouts?.[index]
+    )
+      return false;
+    const cutouts = parent.cutouts.filter((_, i) => i !== index);
+    if (
+      !editMarkup(parent.id, { cutouts: cutouts.length ? cutouts : undefined })
+    )
+      return false;
+    setCutoutSelection(null);
+    setError("");
+    return true;
+  };
   useEffect(() => {
     const available = new Set(
       selectableUnits(project, page, groupMembers)
@@ -1162,7 +1262,7 @@ export default function App({
       setError("Printing is available in the desktop app.");
       return;
     }
-    if (draftRef.current) {
+    if (draftRef.current || activeCutoutDraft) {
       setError("Finish or cancel the current markup before printing.");
       return;
     }
@@ -1640,6 +1740,10 @@ export default function App({
     // This does not cancel that operation or change its captured document.
     if (e.key === "Escape") {
       e.preventDefault();
+      if (activeCutoutDraft) {
+        cancelCutout();
+        return;
+      }
       setDrawingLink(false);
       setActiveSaved(null);
       setOrganizerOpen(false);
@@ -1688,6 +1792,25 @@ export default function App({
       return;
     }
     if (tool === "text-select") return;
+    if (activeCutoutDraft) {
+      if (
+        e.key === "Enter" &&
+        !(
+          e.target instanceof Element &&
+          e.target.closest("button,a[href],[role=button]")
+        )
+      ) {
+        e.preventDefault();
+        finishCutout();
+      } else if (e.key === "Backspace") {
+        e.preventDefault();
+        setCutoutDraft({
+          ...activeCutoutDraft,
+          points: activeCutoutDraft.points.slice(0, -1),
+        });
+      }
+      return;
+    }
     if (e.key === "Enter" && draftRef.current) {
       e.preventDefault();
       finish();
@@ -1767,11 +1890,13 @@ export default function App({
     }
   };
   const editMarkup = (id: string, update: Partial<Markup>) => {
-    if (!project.markups.some((m) => m.id === id)) return;
+    if (!project.markups.some((m) => m.id === id)) return false;
     try {
       change(applyMarkupEdits(project, new Map([[id, update]])));
+      return true;
     } catch (error) {
       reportError(error);
+      return false;
     }
   };
 
@@ -1790,6 +1915,11 @@ export default function App({
     draft && hoverPoint && vertexTools.has(tool)
       ? withCalibration({ ...draft, points: [...draft.points, hoverPoint] })
       : draft;
+  const cutoutPreview =
+    activeCutoutDraft &&
+    (hoverPoint && activeCutoutDraft.points.length
+      ? [...activeCutoutDraft.points, hoverPoint]
+      : activeCutoutDraft.points);
   const radialTool = isRadialMeasurementKind(tool);
   const fit = () =>
     navigation.navigate({ kind: "page", page, view: { kind: "Fit" } });
@@ -2449,8 +2579,12 @@ export default function App({
                 project={project}
                 tool={tool}
                 draft={drawingPreview}
+                cutoutDraft={cutoutPreview ?? undefined}
+                selectedCutout={selectedCutout}
                 onHover={setHoverPoint}
-                draftAnchor={draft?.points.at(-1)}
+                draftAnchor={
+                  activeCutoutDraft?.points.at(-1) ?? draft?.points.at(-1)
+                }
                 selected={selected}
                 groupMembers={groupMembers}
                 textSelectionRef={textSelection}
@@ -2461,17 +2595,20 @@ export default function App({
                     ? placeSavedTool
                     : undefined
                 }
-                onPoint={start}
+                onPoint={activeCutoutDraft ? addCutoutPoint : start}
                 onDrag={drag}
-                onFinish={finish}
+                onFinish={activeCutoutDraft ? finishCutout : finish}
                 onSelect={setSelected}
                 onSelectCaption={(id, target) =>
                   setCaptionSelection({ id, target })
                 }
                 showRegions={highlightRegions}
                 onError={navigation.onViewError}
-                onCancel={() => setWorkingDraft(null)}
+                onCancel={
+                  activeCutoutDraft ? cancelCutout : () => setWorkingDraft(null)
+                }
                 onEdit={(updates) => {
+                  if (busyRef.current) return;
                   try {
                     change(applyMarkupEdits(project, updates));
                   } catch (error) {
@@ -2746,6 +2883,30 @@ export default function App({
                       edit({ riseDropMeters: meters || undefined });
                     return true;
                   }}
+                />
+              )}
+              {selectedMarkup && supportsCutouts(selectedMarkup.kind) && (
+                <CutoutProperties
+                  key={selectedMarkup.id}
+                  markup={selectedMarkup}
+                  pageScale={project.scales[page]}
+                  disabled={!!busy}
+                  drawing={activeCutoutDraft?.points.length}
+                  selected={selectedCutout}
+                  onBegin={() => beginCutout(selectedMarkup)}
+                  onFinish={finishCutout}
+                  onCancel={cancelCutout}
+                  onSelect={(index) =>
+                    setCutoutSelection(
+                      index === undefined
+                        ? null
+                        : { parent: selectedMarkup.id, index },
+                    )
+                  }
+                  onRemove={() =>
+                    selectedCutout !== undefined &&
+                    removeCutout(selectedMarkup, selectedCutout)
+                  }
                 />
               )}
               <label>

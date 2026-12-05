@@ -18,6 +18,7 @@ import {
 } from "react";
 import type { PageViewport, PDFDocumentProxy } from "pdfjs-dist";
 import type { CaptionPlacement, Markup, Point, Project, Tool } from "./model";
+import { mapMarkupPoints } from "./model";
 import { pointBounds, sheetMarkups } from "./markup-editing";
 import { MarkupShape } from "./MarkupShape";
 import { fixedVertexCounts, vertexTools } from "./viewing/drawing-gestures";
@@ -34,6 +35,8 @@ export default function DocumentView({
   project,
   tool,
   draft,
+  cutoutDraft,
+  selectedCutout,
   selected,
   groupMembers,
   textSelectionRef,
@@ -63,6 +66,8 @@ export default function DocumentView({
   project: Project;
   tool: Tool;
   draft: Markup | null;
+  cutoutDraft?: Point[];
+  selectedCutout?: number;
   selected: string[];
   groupMembers: boolean;
   textSelectionRef: Ref<PDFTextSelection>;
@@ -98,6 +103,7 @@ export default function DocumentView({
     markups: Markup[];
     start: Point;
     vertex?: number;
+    cutout?: number;
     caption?: { target: CaptionTarget; placement: CaptionPlacement };
   } | null>(null);
   const previewRef = useRef<Markup[]>([]);
@@ -111,6 +117,7 @@ export default function DocumentView({
     start: Point;
     end: Point;
   } | null>(null);
+  const drawingCutout = cutoutDraft !== undefined;
   const resetEdit = () => {
     edit.current = null;
     previewRef.current = [];
@@ -121,7 +128,17 @@ export default function DocumentView({
   useEffect(() => {
     resetEdit();
     dragging.current = false;
-  }, [tool, page, rotation, zoom, doc, project, groupMembers]);
+  }, [
+    tool,
+    page,
+    rotation,
+    zoom,
+    doc,
+    project,
+    groupMembers,
+    selectedCutout,
+    drawingCutout,
+  ]);
   useEffect(() => {
     if (
       edit.current &&
@@ -176,7 +193,7 @@ export default function DocumentView({
   const startEdit = (
     e: React.PointerEvent<SVGElement>,
     m: Markup,
-    handle?: { vertex: number } | { caption: CaptionTarget },
+    handle?: { vertex: number; cutout?: number } | { caption: CaptionTarget },
   ) => {
     if (e.button !== 0) return;
     e.preventDefault();
@@ -211,6 +228,7 @@ export default function DocumentView({
       markups: sheetMarkups(project, page).filter((v) => ids.includes(v.id)),
       start: point(e),
       vertex: handle && "vertex" in handle ? handle.vertex : undefined,
+      cutout: handle && "vertex" in handle ? handle.cutout : undefined,
       caption,
     };
     surface.current!.setPointerCapture(e.pointerId);
@@ -225,6 +243,7 @@ export default function DocumentView({
     tool === "text" ||
     tool === "count" ||
     vertexTools.has(tool);
+  const selecting = tool === "select" && !onPlace && !drawingCutout;
   return (
     <div
       className="sheet"
@@ -242,15 +261,16 @@ export default function DocumentView({
           style={tool === "text-select" ? { pointerEvents: "none" } : undefined}
           data-testid="drawing-surface"
           data-source-page={page + 1}
-          className={
-            "drawing-surface " +
-            (tool === "select" && !onPlace ? "" : "crosshair")
-          }
+          className={"drawing-surface " + (selecting ? "" : "crosshair")}
           viewBox={`0 0 ${view.width} ${view.height}`}
           onPointerDown={(e) => {
             if (e.button !== 0 || tool === "text-select" || tool === "hand")
               return;
             e.preventDefault();
+            if (cutoutDraft) {
+              onPoint(drawingPoint(e));
+              return;
+            }
             if (onPlace) {
               onPlace(point(e));
               return;
@@ -270,57 +290,72 @@ export default function DocumentView({
           }}
           onPointerMove={(e) => {
             if (edit.current) {
-              const { markups, start, vertex, caption } = edit.current;
+              const { markups, start, vertex, cutout, caption } = edit.current;
               const p = point(e);
               const dx = p.x - start.x,
                 dy = p.y - start.y;
               previewRef.current =
                 dx === 0 && dy === 0
                   ? []
-                  : markups.map((markup) =>
-                      caption
-                        ? {
-                            ...markup,
-                            captionPlacements: withCaptionPlacement(
-                              markup,
-                              caption.target,
-                              {
-                                ...caption.placement,
-                                offset: {
-                                  x: caption.placement.offset.x + dx,
-                                  y: caption.placement.offset.y + dy,
-                                },
+                  : markups.map((markup) => {
+                      if (caption)
+                        return {
+                          ...markup,
+                          captionPlacements: withCaptionPlacement(
+                            markup,
+                            caption.target,
+                            {
+                              ...caption.placement,
+                              offset: {
+                                x: caption.placement.offset.x + dx,
+                                y: caption.placement.offset.y + dy,
                               },
-                            ),
-                          }
-                        : {
-                            ...markup,
-                            points: markup.points.map((v, i) =>
-                              vertex === undefined
-                                ? { x: v.x + dx, y: v.y + dy }
-                                : i === vertex
-                                  ? p
-                                  : v,
-                            ),
-                          },
-                    );
+                            },
+                          ),
+                        };
+                      if (vertex === undefined)
+                        return {
+                          ...markup,
+                          ...mapMarkupPoints(markup, (v) => ({
+                            x: v.x + dx,
+                            y: v.y + dy,
+                          })),
+                        };
+                      const replaceVertex = (v: Point, i: number) =>
+                        i === vertex ? p : v;
+                      if (cutout !== undefined)
+                        return {
+                          ...markup,
+                          cutouts: markup.cutouts?.map((ring, i) =>
+                            i === cutout ? ring.map(replaceVertex) : ring,
+                          ),
+                        };
+                      return {
+                        ...markup,
+                        points: markup.points.map(replaceVertex),
+                      };
+                    });
               setPreview(previewRef.current);
             } else if (marquee.current) {
               marquee.current.end = point(e);
               setSelectionBox({ ...marquee.current });
             } else if (dragging.current) onDrag(point(e));
-            else if (isClickTool && draft) onHover(drawingPoint(e));
+            else if (cutoutDraft || (isClickTool && draft))
+              onHover(drawingPoint(e));
           }}
           onPointerLeave={() => onHover(null)}
           onDoubleClick={(e) => {
-            if (vertexTools.has(tool) && !fixedVertexCounts[tool]) {
+            if (
+              cutoutDraft ||
+              (vertexTools.has(tool) && !fixedVertexCounts[tool])
+            ) {
               e.preventDefault();
               onFinish();
             }
           }}
           onPointerUp={() => {
             if (edit.current) {
-              const { caption } = edit.current;
+              const { caption, cutout, vertex } = edit.current;
               if (previewRef.current.length)
                 onEdit(
                   new Map(
@@ -328,7 +363,13 @@ export default function DocumentView({
                       m.id,
                       caption
                         ? { captionPlacements: m.captionPlacements }
-                        : { points: m.points },
+                        : cutout !== undefined
+                          ? { cutouts: m.cutouts }
+                          : {
+                              points: m.points,
+                              ...(vertex === undefined &&
+                                m.cutouts && { cutouts: m.cutouts }),
+                            },
                     ]),
                   ),
                 );
@@ -404,7 +445,7 @@ export default function DocumentView({
                   </g>
                 );
               })}
-          {links.length > 0 && tool === "select" && !onPlace && (
+          {links.length > 0 && selecting && (
             <LinkLayer
               links={links}
               project={project}
@@ -423,20 +464,15 @@ export default function DocumentView({
                 projectPoint={projectPoint}
                 scale={project.scales[page]}
                 selected={selected.includes(m.id)}
-                onSelect={
-                  tool === "select" && !onPlace
-                    ? (e) => startEdit(e, m)
-                    : undefined
-                }
+                onSelect={selecting ? (e) => startEdit(e, m) : undefined}
                 onSelectCaption={
-                  tool === "select" && !onPlace
+                  selecting
                     ? (e, caption) => startEdit(e, m, { caption })
                     : undefined
                 }
               />
             ))}
-          {tool === "select" &&
-            !onPlace &&
+          {selecting &&
             selectedShape &&
             selectedShape.points.map((p, i) => {
               if (
@@ -459,6 +495,31 @@ export default function DocumentView({
                   style={{ cursor: "crosshair" }}
                   onPointerDown={(e) =>
                     startEdit(e, selectedShape, { vertex: i })
+                  }
+                />
+              );
+            })}
+          {selecting &&
+            selectedShape &&
+            selectedCutout !== undefined &&
+            selectedShape.cutouts?.[selectedCutout]?.map((p, i) => {
+              const v = projectPoint(p);
+              return (
+                <circle
+                  key={i}
+                  data-testid={`cutout-vertex-${i}`}
+                  cx={v.x}
+                  cy={v.y}
+                  r={4 / zoom}
+                  fill="#fff6c9"
+                  stroke="#9a5700"
+                  strokeWidth={1.5 / zoom}
+                  style={{ cursor: "crosshair" }}
+                  onPointerDown={(e) =>
+                    startEdit(e, selectedShape, {
+                      vertex: i,
+                      cutout: selectedCutout,
+                    })
                   }
                 />
               );
@@ -488,6 +549,20 @@ export default function DocumentView({
               markup={draft}
               projectPoint={projectPoint}
               scale={project.scales[page]}
+            />
+          )}
+          {cutoutDraft && cutoutDraft.length > 0 && (
+            <path
+              data-testid="cutout-draft"
+              d={`M ${cutoutDraft
+                .map(projectPoint)
+                .map((p) => `${p.x},${p.y}`)
+                .join(" L ")}${cutoutDraft.length > 2 ? " Z" : ""}`}
+              fill="none"
+              stroke="#9a5700"
+              strokeWidth={2 / zoom}
+              strokeDasharray="4 3"
+              pointerEvents="none"
             />
           )}
           {onLinkRectangle && (

@@ -12,6 +12,7 @@ import {
 import type { PageViewport } from "pdfjs-dist";
 import {
   dimensionLabel,
+  areaBreakdownLabels,
   appearanceStyle,
   isRadialMeasurementKind,
   polylengthLabels,
@@ -124,36 +125,48 @@ export async function appendAnnotations(
       (i) => parseInt(m.color.slice(i, i + 2), 16) / 255,
     );
     const withRise = m.kind === "polyline" && (m.riseDropMeters ?? 0) > 0;
-    const parts = withRise ? polylengthLabels(m, scale) : undefined;
-    const contents = parts
-      ? [
-          `Plan length ${parts.plan}`,
-          `Rise/drop ${parts.riseDrop}`,
-          `Total ${parts.total}`,
-          m.text,
-        ]
-          .filter(Boolean)
-          .join("\n")
-      : measurementKinds.has(m.kind)
-        ? [dimensionLabel(m, scale), m.text].filter(Boolean).join("\n")
-        : m.text;
+    const withCutouts = !!m.cutouts?.length;
+    const subtype = withCutouts ? "Stamp" : subtypes[m.kind];
+    let valuesText: string[] = [];
+    if (withCutouts) {
+      const parts = areaBreakdownLabels(m, scale);
+      valuesText = [
+        `Gross area ${parts.gross}`,
+        `Cutout area ${parts.deduction}`,
+        `Net area ${parts.net}`,
+        ...(parts.netVolume ? [`Net volume ${parts.netVolume}`] : []),
+      ];
+    } else if (withRise) {
+      const parts = polylengthLabels(m, scale);
+      valuesText = [
+        `Plan length ${parts.plan}`,
+        `Rise/drop ${parts.riseDrop}`,
+        `Total ${parts.total}`,
+      ];
+    } else if (measurementKinds.has(m.kind)) {
+      valuesText = [dimensionLabel(m, scale)];
+    }
     const values = {
       Type: "Annot",
-      Subtype: subtypes[m.kind],
+      Subtype: subtype,
       Rect: rect,
       F: 4,
       C: color,
-      BS: {
-        Type: "Border",
-        W: m.width / userUnit,
-        S: style.dash.length ? "D" : "S",
-        ...(style.dash.length
-          ? { D: style.dash.map((v) => v / userUnit) }
-          : {}),
-      },
+      ...(!withCutouts && {
+        BS: {
+          Type: "Border",
+          W: m.width / userUnit,
+          S: style.dash.length ? "D" : "S",
+          ...(style.dash.length
+            ? { D: style.dash.map((v) => v / userUnit) }
+            : {}),
+        },
+      }),
       CA: style.opacity * (m.kind === "text-highlight" ? style.fillOpacity : 1),
       T: PDFHexString.fromText(m.author),
-      Contents: PDFHexString.fromText(contents),
+      Contents: PDFHexString.fromText(
+        [...valuesText, m.text].filter(Boolean).join("\n"),
+      ),
       NM: PDFHexString.fromText(m.id),
       M: PDFString.fromDate(new Date()),
       AP: { N: appearance },
@@ -178,16 +191,15 @@ export async function appendAnnotations(
     const flat = vertices.flatMap((p) => [p.x, p.y]);
     if (isTextMarkupKind(m.kind))
       dict.set(PDFName.of("QuadPoints"), context.obj(flat));
-    if (subtypes[m.kind] === "Line")
-      dict.set(PDFName.of("L"), context.obj(flat));
-    if (subtypes[m.kind] === "Polygon" || subtypes[m.kind] === "PolyLine")
+    if (subtype === "Line") dict.set(PDFName.of("L"), context.obj(flat));
+    if (subtype === "Polygon" || subtype === "PolyLine")
       dict.set(PDFName.of("Vertices"), context.obj(flat));
     if (m.kind === "pen") dict.set(PDFName.of("InkList"), context.obj([flat]));
     if (m.kind === "arrow")
       dict.set(PDFName.of("LE"), context.obj(["None", "OpenArrow"]));
     if (m.kind === "cloud")
       dict.set(PDFName.of("BE"), context.obj({ S: "C", I: 1 }));
-    if (style.fill && style.fillOpacity > 0)
+    if (!withCutouts && style.fill && style.fillOpacity > 0)
       dict.set(
         PDFName.of("IC"),
         context.obj(
@@ -196,6 +208,7 @@ export async function appendAnnotations(
       );
     if (m.kind === "count")
       dict.set(PDFName.of("Name"), PDFName.of("OpenPlanCount"));
+    if (withCutouts) dict.set(PDFName.of("Name"), PDFName.of("OpenPlanCutout"));
     if (m.kind === "text")
       dict.set(
         PDFName.of("DA"),
@@ -216,15 +229,16 @@ export async function appendAnnotations(
     }
     const lineDimension =
       m.kind === "length" || isRadialMeasurementKind(m.kind);
-    const intent = withRise
-      ? undefined
-      : lineDimension
-        ? "LineDimension"
-        : ["polyline", "perimeter"].includes(m.kind)
-          ? "PolyLineDimension"
-          : m.kind === "area"
-            ? "PolygonDimension"
-            : undefined;
+    const intent =
+      withRise || withCutouts
+        ? undefined
+        : lineDimension
+          ? "LineDimension"
+          : ["polyline", "perimeter"].includes(m.kind)
+            ? "PolyLineDimension"
+            : m.kind === "area"
+              ? "PolygonDimension"
+              : undefined;
     if (intent) {
       dict.set(PDFName.of("IT"), PDFName.of(intent));
       if (scale)

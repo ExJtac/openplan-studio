@@ -11,6 +11,10 @@ import {
   expectRiseDropCaptions,
   verifyRiseDrop,
 } from "../src/viewing/rise-drop-check.mjs";
+import {
+  expectCutoutQuantities,
+  verifyCutouts,
+} from "../src/viewing/cutout-check.mjs";
 import { verifyDesktopNavigationEditing } from "../src/navigation/desktop-check.mjs";
 import { verifyDesktopDocuments } from "../src/documents/desktop-check.mjs";
 import { verifyDesktopPrinting } from "../src/printing/desktop-check.mjs";
@@ -1041,7 +1045,7 @@ try {
     await duplicateZip.file("project.json").async("string"),
   );
   assert.deepEqual(duplicateProject.pageOrder, [0, 2, 1]);
-  assert.equal(duplicateProject.version, 13);
+  assert.equal(duplicateProject.version, 14);
   assert.equal(duplicateProject.markups.length, 4);
   assert.equal(new Set(duplicateProject.markups.map((m) => m.id)).size, 4);
   assert.deepEqual(
@@ -1324,7 +1328,7 @@ try {
   const storedRise = JSON.parse(
     await riseArchive.file("project.json").async("string"),
   );
-  assert.equal(storedRise.version, 13);
+  assert.equal(storedRise.version, 14);
   assert.equal(storedRise.markups[0].riseDropMeters, 6 * 0.3048);
   await page.getByLabel("Open PDF or project").setInputFiles(riseProject);
   await page.getByText("Document opened locally", { exact: true }).waitFor();
@@ -1363,6 +1367,70 @@ try {
   await expectRiseDropCaptions(page);
   console.log(
     "Polylength rise/drop passed with anisotropic calibration, unit switching, undo and reset, recalculation, project and annotated PDF reopen, and flattened export.",
+  );
+  console.log("Checking Area and Volume cutouts and both PDF exports.");
+  const cutoutOriginal = await verifyCutouts(page);
+  const cutoutProject = await saveMeasurementFile(
+    "floor-openings.ops",
+    "Save project",
+    "Editable project saved",
+  );
+  const cutoutArchive = await JSZip.loadAsync(await fs.readFile(cutoutProject));
+  assert.deepEqual(
+    await cutoutArchive.file("document.pdf").async("uint8array"),
+    cutoutOriginal,
+  );
+  const storedCutouts = JSON.parse(
+    await cutoutArchive.file("project.json").async("string"),
+  );
+  assert.equal(storedCutouts.version, 14);
+  await page.getByLabel("Open PDF or project").setInputFiles(cutoutProject);
+  await page.getByText("Document opened locally", { exact: true }).waitFor();
+  await expectCutoutQuantities(page);
+  await page.getByLabel("PDF export mode").selectOption("annotations");
+  const cutoutNative = await saveMeasurementFile(
+    "floor-openings-annotated.pdf",
+    "Export PDF",
+    /^PDF exported with editable annotation objects/,
+  );
+  const cutoutPDF = await PDFDocument.load(await fs.readFile(cutoutNative));
+  const cutoutAnnotations = cutoutPDF.getPage(0).node.Annots();
+  assert.equal(cutoutAnnotations.size(), 3);
+  for (const index of [1, 2]) {
+    const annotation = cutoutPDF.context.lookup(
+      cutoutAnnotations.get(index),
+      PDFDict,
+    );
+    assert.equal(
+      annotation.lookup(PDFName.of("Subtype"), PDFName).asString(),
+      "/Stamp",
+    );
+    for (const field of ["IT", "Measure", "Vertices", "IC"])
+      assert.equal(annotation.has(PDFName.of(field)), false);
+    assert.equal(annotation.has(PDFName.of("AP")), true);
+    const metadata = JSON.parse(
+      annotation.lookup(PDFName.of("OpenPlan"), PDFHexString).decodeText(),
+    );
+    assert.equal(metadata.version, 7);
+    assert.deepEqual(
+      metadata.markup.cutouts,
+      storedCutouts.markups[index].cutouts,
+    );
+    assert.equal(metadata.markup.cutouts.length, 1);
+  }
+  await page.getByLabel("PDF export mode").selectOption("flattened");
+  const cutoutFlat = await saveMeasurementFile(
+    "floor-openings-flattened.pdf",
+    "Export PDF",
+    /^PDF exported with visible markups flattened/,
+  );
+  const flatCutoutPDF = await PDFDocument.load(await fs.readFile(cutoutFlat));
+  assert.equal(flatCutoutPDF.getPage(0).node.Annots()?.size() ?? 0, 0);
+  await page.getByLabel("Open PDF or project").setInputFiles(cutoutNative);
+  await page.getByText("Document opened locally", { exact: true }).waitFor();
+  await expectCutoutQuantities(page);
+  console.log(
+    "Area and Volume cutouts passed with net quantities, vertex edits, invalid-edit rejection, undo, preserved originals, native project and annotation reopen, and flattened export.",
   );
   console.log("Checking desktop printing and print-window cleanup.");
   await verifyDesktopPrinting(app, page);

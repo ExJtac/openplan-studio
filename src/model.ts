@@ -2,6 +2,11 @@ import { textMarkupKinds, textQuads, isTextMarkupKind } from "./text-markup";
 import { z } from "zod";
 import { groupIssues, normalizeGroups } from "./markup-groups";
 import {
+  polygonArea,
+  polygonContains,
+  polygonCutoutIssue,
+} from "./polygon-geometry";
+import {
   hasMeasurementCaptions,
   segmentCaptionCount,
   transformCaptionPlacements,
@@ -43,6 +48,12 @@ export function isRadialMeasurementKind(
 }
 export function hasRiseDropField(markup: unknown): boolean {
   return !!markup && typeof markup === "object" && "riseDropMeters" in markup;
+}
+export function hasCutoutField(markup: unknown): boolean {
+  return !!markup && typeof markup === "object" && "cutouts" in markup;
+}
+export function supportsCutouts(kind: Kind) {
+  return kind === "area" || kind === "volume";
 }
 export const units = { ft: 0.3048, in: 0.0254, m: 1, mm: 0.001 };
 export type Unit = keyof typeof units;
@@ -102,6 +113,7 @@ export const markupSchema = z
     page: z.number().int().nonnegative(),
     kind: z.enum(kinds),
     points: z.array(pointSchema).min(1),
+    cutouts: z.array(z.array(pointSchema).min(3)).min(1).optional(),
     color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
     width: z.number().nonnegative().finite(),
     opacity: z.number().min(0).max(1).optional(),
@@ -145,6 +157,12 @@ export const markupSchema = z
       .optional(),
   })
   .superRefine((m, ctx) => {
+    if (m.cutouts) {
+      const message = supportsCutouts(m.kind)
+        ? polygonCutoutIssue(m.points, m.cutouts)
+        : "Cutouts belong to Area and Volume measurements.";
+      if (message) ctx.addIssue({ code: "custom", path: ["cutouts"], message });
+    }
     if (hasRiseDropField(m) && m.kind !== "polyline")
       ctx.addIssue({
         code: "custom",
@@ -262,7 +280,7 @@ const sourceDocumentSchema = z.object({
   digest: z.string().regex(/^[a-f0-9]{64}$/),
   pageCount: z.number().int().positive(),
 });
-const currentProjectVersion = 13;
+const currentProjectVersion = 14;
 const currentProjectSchema = z
   .object({
     format: z.literal("openplan-studio"),
@@ -528,6 +546,16 @@ export const projectSchema = z
       if (value.version === currentProjectVersion) return value;
       const markups =
         "markups" in value && Array.isArray(value.markups) ? value.markups : [];
+      if (markups.some(hasCutoutField)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["markups"],
+          message: "Measurement cutouts require project format 14.",
+        });
+        return z.NEVER;
+      }
+      if (value.version === 13)
+        return { ...value, version: currentProjectVersion };
       if (markups.some(hasRiseDropField)) {
         ctx.addIssue({
           code: "custom",
@@ -715,16 +743,7 @@ export function pathLength(points: Point[], closed = false) {
   if (closed && points.length > 2) v += distance(points.at(-1)!, points[0]);
   return v;
 }
-export function area(points: Point[]) {
-  return (
-    Math.abs(
-      points.reduce((sum, p, i) => {
-        const q = points[(i + 1) % points.length];
-        return sum + p.x * q.y - q.x * p.y;
-      }, 0),
-    ) / 2
-  );
-}
+export { polygonArea as area };
 export function angle(points: Point[]) {
   if (points.length < 3) return 0;
   const [a, b, c] = points;
@@ -764,6 +783,30 @@ function pointsInMeters(points: Point[], scale: Scale) {
     y: (p.y - origin.y) * (scale.metersPerPointY ?? scale.metersPerPoint),
   }));
 }
+export function areaBreakdown(m: Markup, pageScale?: Scale) {
+  if (!supportsCutouts(m.kind)) return null;
+  const scale = markupScale(m, pageScale);
+  if (!scale) return null;
+  const grossMeters = polygonArea(pointsInMeters(m.points, scale));
+  const cutoutMeters = (m.cutouts ?? []).map((ring) =>
+    polygonArea(pointsInMeters(ring, scale)),
+  );
+  const deductionMeters = cutoutMeters.reduce((sum, value) => sum + value, 0);
+  const netMeters = grossMeters - deductionMeters;
+  const factor = 1 / units[scale.unit];
+  const areaFactor = factor ** 2;
+  return {
+    gross: grossMeters * areaFactor,
+    deduction: deductionMeters * areaFactor,
+    net: netMeters * areaFactor,
+    cutouts: cutoutMeters.map((value) => value * areaFactor),
+    netVolume:
+      m.kind === "volume"
+        ? netMeters * areaFactor * (m.depthMeters / units[scale.unit])
+        : undefined,
+    scale,
+  };
+}
 export function polylengthBreakdown(m: Markup, pageScale?: Scale) {
   if (m.kind !== "polyline") return null;
   const scale = markupScale(m, pageScale);
@@ -788,19 +831,20 @@ export function measurement(
     const parts = polylengthBreakdown(m, scale);
     return parts ? { value: parts.total, unit: parts.scale.unit } : null;
   }
+  if (supportsCutouts(m.kind)) {
+    const parts = areaBreakdown(m, scale);
+    return parts
+      ? {
+          value: parts.netVolume ?? parts.net,
+          unit: parts.scale.unit + (m.kind === "volume" ? "³" : "²"),
+        }
+      : null;
+  }
   scale = markupScale(m, scale);
   const scaledPoints = scale ? pointsInMeters(m.points, scale) : m.points;
   if (m.kind === "angle") return { value: angle(scaledPoints), unit: "°" };
   if (!measurementKinds.has(m.kind) || !scale) return null;
   const factor = 1 / units[scale.unit];
-  if (m.kind === "area" || m.kind === "volume")
-    return {
-      value:
-        area(scaledPoints) *
-        factor ** 2 *
-        (m.kind === "volume" ? m.depthMeters / units[scale.unit] : 1),
-      unit: scale.unit + (m.kind === "volume" ? "³" : "²"),
-    };
   return {
     value: pathLength(scaledPoints, m.kind === "perimeter") * factor,
     unit: scale.unit,
@@ -865,6 +909,37 @@ export function polylengthLabels(m: Markup, pageScale?: Scale) {
     plan: format(parts.plan),
     riseDrop: format(parts.riseDrop),
     total: format(parts.total),
+  };
+}
+export function areaBreakdownLabels(m: Markup, pageScale?: Scale) {
+  const parts = areaBreakdown(m, pageScale);
+  if (!parts) {
+    const missing = label(m, pageScale);
+    return {
+      gross: missing,
+      deduction: missing,
+      net: missing,
+      cutouts: (m.cutouts ?? []).map(() => missing),
+      netVolume: m.kind === "volume" ? missing : undefined,
+    };
+  }
+  const formatArea = (value: number) =>
+    formatMeasurement({ value, unit: parts.scale.unit + "²" }, parts.scale);
+  return {
+    gross: formatArea(parts.gross),
+    deduction: formatArea(parts.deduction),
+    net: formatArea(parts.net),
+    cutouts: parts.cutouts.map(formatArea),
+    netVolume:
+      parts.netVolume === undefined
+        ? undefined
+        : formatMeasurement(
+            {
+              value: parts.netVolume,
+              unit: parts.scale.unit + "³",
+            },
+            parts.scale,
+          ),
   };
 }
 export function calibrate(a: Point, b: Point, real: number, unit: Unit): Scale {
@@ -935,18 +1010,15 @@ function segmentTouchesRegion(a: Point, b: Point, box: CropBox) {
   }
   return true;
 }
-function polygonContains(points: Point[], p: Point) {
-  let inside = false;
-  for (let i = 0, j = points.length - 1; i < points.length; j = i++) {
-    const a = points[i],
-      b = points[j];
-    if (
-      a.y > p.y !== b.y > p.y &&
-      p.x < ((b.x - a.x) * (p.y - a.y)) / (b.y - a.y) + a.x
-    )
-      inside = !inside;
-  }
-  return inside;
+function boundaryTouchesRegion(points: Point[], box: CropBox, closed: boolean) {
+  if (points.some((p) => pointInRegion(p, box))) return true;
+  for (let i = 1; i < points.length; i++)
+    if (segmentTouchesRegion(points[i - 1], points[i], box)) return true;
+  return (
+    closed &&
+    points.length > 2 &&
+    segmentTouchesRegion(points.at(-1)!, points[0], box)
+  );
 }
 type RegionCandidate = {
   region?: ScaleRegion;
@@ -1021,21 +1093,15 @@ export function calibrationForMarkup(
   const touching = candidates.filter((r) => {
     if (!r.bounds) return true;
     const bounds = r.bounds;
-    if (markup.points.some((p) => pointInRegion(p, bounds))) return true;
-    for (let i = 1; i < markup.points.length; i++)
-      if (
-        segmentTouchesRegion(markup.points[i - 1], markup.points[i], r.bounds)
-      )
-        return true;
+    const corner = { x: bounds.x, y: bounds.y };
+    if (boundaryTouchesRegion(markup.points, bounds, closed)) return true;
+    const cutouts = markup.cutouts ?? [];
     return (
       closed &&
       markup.points.length > 2 &&
-      (segmentTouchesRegion(
-        markup.points.at(-1)!,
-        markup.points[0],
-        r.bounds,
-      ) ||
-        polygonContains(markup.points, { x: r.bounds.x, y: r.bounds.y }))
+      (cutouts.some((ring) => boundaryTouchesRegion(ring, bounds, true)) ||
+        (polygonContains(markup.points, corner) &&
+          !cutouts.some((ring) => polygonContains(ring, corner))))
     );
   });
   if (!touching.length)
@@ -1349,6 +1415,15 @@ export function appearanceStyle(m: Markup) {
   };
 }
 
+export function mapMarkupPoints(markup: Markup, map: (point: Point) => Point) {
+  return {
+    points: markup.points.map(map),
+    ...(markup.cutouts && {
+      cutouts: markup.cutouts.map((ring) => ring.map(map)),
+    }),
+  };
+}
+
 // Axis-aligned PDF viewport transforms can rotate/reflect coordinates and change
 // user-space units. Rebase fixed calibration once along with the geometry.
 export function transformMarkupCoordinates(
@@ -1377,7 +1452,7 @@ export function transformMarkupCoordinates(
         matrix,
       ),
     }),
-    points: markup.points.map((p) => ({
+    ...mapMarkupPoints(markup, (p) => ({
       x: a * p.x + c * p.y + e,
       y: b * p.x + d * p.y + f,
     })),

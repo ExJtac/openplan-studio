@@ -18,6 +18,7 @@ import { annotationInventory } from "./annotation-inventory";
 import {
   emptyProject,
   markupSchema,
+  hasCutoutField,
   hasRiseDropField,
   isRadialMeasurementKind,
   scaleSchema,
@@ -28,7 +29,11 @@ import {
   markupScale,
 } from "./model";
 const metadataKey = PDFName.of("OpenPlan");
-const metadataV5Markup = markupSchema.refine(
+const metadataV6Markup = markupSchema.refine(
+  (m) => !hasCutoutField(m),
+  "Measurement cutouts require metadata version 7.",
+);
+const metadataV5Markup = metadataV6Markup.refine(
   (m) => !hasRiseDropField(m),
   "Polylength rise/drop requires metadata version 6.",
 );
@@ -53,23 +58,30 @@ const metadataV1 = z
       v.markup.calibration === undefined && v.markup.groupPath === undefined,
     "Version 1 annotations cannot contain calibration snapshots or groups.",
   );
-const metadataV6 = z.object({
+const metadataV7 = z.object({
   format: z.literal("openplan-annotation"),
-  version: z.literal(6),
+  version: z.literal(7),
   markup: markupSchema.refine(
     (m) => m.calibration !== undefined,
     "Annotation calibration snapshot is required.",
   ),
   fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
 });
-const metadataV5 = metadataV6.extend({
+const metadataV6 = metadataV7.extend({
+  version: z.literal(6),
+  markup: metadataV6Markup.refine(
+    (m) => m.calibration !== undefined,
+    "Annotation calibration snapshot is required.",
+  ),
+});
+const metadataV5 = metadataV7.extend({
   version: z.literal(5),
   markup: metadataV5Markup.refine(
     (m) => m.calibration !== undefined,
     "Annotation calibration snapshot is required.",
   ),
 });
-const metadataV4 = metadataV6.extend({
+const metadataV4 = metadataV7.extend({
   version: z.literal(4),
   markup: metadataV4Markup.refine(
     (m) => m.calibration !== undefined,
@@ -96,6 +108,7 @@ const metadataSchema = z.union([
   metadataV4,
   metadataV5,
   metadataV6,
+  metadataV7,
 ]);
 // Bind private editable data to the actual PDF fields and appearance. Reference numbers
 // are dereferenced, so ordinary object renumbering does not invalidate a document.
@@ -118,7 +131,7 @@ export async function setAnnotationMetadata(
     PDFHexString.fromText(
       JSON.stringify({
         format: "openplan-annotation",
-        version: 6,
+        version: 7,
         markup: {
           ...markup,
           calibration: markup.calibration ?? {

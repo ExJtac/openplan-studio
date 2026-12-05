@@ -1,3 +1,4 @@
+import { isSimplePolygon } from "./polygon-geometry";
 import { nativeTextQuads } from "./text-markup";
 import { readMeasure } from "./pdf-measure";
 import { annotationInventory } from "./annotation-inventory";
@@ -64,39 +65,6 @@ function points(value: PDFObject | undefined): Point[] {
     x: v[2 * i],
     y: v[2 * i + 1],
   }));
-}
-function simpleAreaBoundary(points: Point[]) {
-  const cross = (a: Point, b: Point, c: Point) =>
-    (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
-  const onSegment = (a: Point, b: Point, p: Point) =>
-    cross(a, b, p) === 0 &&
-    p.x >= Math.min(a.x, b.x) &&
-    p.x <= Math.max(a.x, b.x) &&
-    p.y >= Math.min(a.y, b.y) &&
-    p.y <= Math.max(a.y, b.y);
-  for (let i = 0; i < points.length; i++) {
-    const a = points[i],
-      b = points[(i + 1) % points.length];
-    if (a.x === b.x && a.y === b.y) return false;
-    for (let j = i + 2; j < points.length; j++) {
-      if (i === 0 && j === points.length - 1) continue;
-      const c = points[j],
-        d = points[(j + 1) % points.length];
-      if (
-        (Math.sign(cross(a, b, c)) !== Math.sign(cross(a, b, d)) &&
-          Math.sign(cross(c, d, a)) !== Math.sign(cross(c, d, b))) ||
-        onSegment(a, b, c) ||
-        onSegment(a, b, d) ||
-        onSegment(c, d, a) ||
-        onSegment(c, d, b)
-      )
-        return false;
-    }
-  }
-  return (
-    points.length >= 3 &&
-    points.some((p) => cross(points[0], points[1], p) !== 0)
-  );
 }
 export type NativeConversionOptions = {
   // PDF PolygonDimension does not distinguish area, perimeter or vendor quantities.
@@ -342,7 +310,7 @@ function convert(
     throw new Error(
       `${subtype.slice(1) || "Unknown"} annotations remain in the source PDF.`,
     );
-  if (kind === "area" && !simpleAreaBoundary(geometry))
+  if (kind === "area" && !isSimplePolygon(geometry))
     throw new Error(
       "Area measurements with crossing, repeated or degenerate boundaries remain in the source PDF; cutouts are not converted.",
     );

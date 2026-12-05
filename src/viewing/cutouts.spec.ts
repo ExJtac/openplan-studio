@@ -1,0 +1,203 @@
+import { expect, test, type Page } from "@playwright/test";
+import fs from "node:fs/promises";
+import {
+  PDFDict,
+  PDFDocument,
+  PDFHexString,
+  PDFName,
+  PDFNumber,
+} from "pdf-lib";
+import { PNG } from "pngjs";
+import { areaBreakdown, measurement } from "../model";
+import { loadProject } from "../project";
+import { expectCutoutQuantities, verifyCutouts } from "./cutout-check.mjs";
+
+async function download(page: Page, command: string, filename: string) {
+  const event = page.waitForEvent("download");
+  await page.getByRole("button", { name: command, exact: true }).click();
+  await (await event).saveAs(filename);
+  return fs.readFile(filename);
+}
+
+async function reopen(page: Page, path: string) {
+  await page.getByLabel("Open PDF or project").setInputFiles(path);
+  await expect(
+    page.getByText("Document opened locally", { exact: true }),
+  ).toBeVisible();
+  await expect(page.getByTestId("drawing-surface")).toBeVisible();
+}
+
+function stripeSamples(bytes: Buffer) {
+  const image = PNG.sync.read(bytes);
+  const sample = (x: number) => {
+    const px = Math.round((x * image.width) / 440);
+    const py = Math.round((106 * image.height) / 500);
+    const i = (py * image.width + px) * 4;
+    return [image.data[i], image.data[i + 1], image.data[i + 2]];
+  };
+  return [
+    { hole: sample(125), fill: sample(156) },
+    { hole: sample(244), fill: sample(273) },
+  ];
+}
+
+test("editable Area and Volume cutouts retain transparent holes, geometry, and net measurements", async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 980, height: 700 });
+  await page.goto("/");
+  const original = await verifyCutouts(page, (name) =>
+    page.screenshot({ path: info.outputPath(`cutout-${name}-980x700.png`) }),
+  );
+  const button = (name: string) =>
+    page.getByRole("button", { name, exact: true });
+  const areaRow = page.locator("tbody tr").filter({ hasText: "Floor opening" });
+  const surface = page.getByTestId("drawing-surface");
+  await areaRow.click();
+  await button("Add polygon cutout").press("Enter");
+  await surface.click({ position: { x: 99, y: 120 } });
+  await page.keyboard.press("Control+z");
+  await expect(page.getByLabel("Cutout corners")).toHaveCount(0);
+  await expectCutoutQuantities(page, "50 ft²", "104 ft³");
+  await button("Redo").click();
+  await expectCutoutQuantities(page);
+
+  await page.setViewportSize({ width: 1440, height: 1050 });
+  const projectPath = info.outputPath("floor-openings.ops");
+  const archive = await download(page, "Save project", projectPath);
+  const snapshot = await loadProject(Uint8Array.from(archive).buffer);
+  expect(snapshot.pdf).toEqual(original);
+  expect(snapshot.project.version).toBe(14);
+  const [, area, volume] = snapshot.project.markups;
+  expect(area.cutouts).toHaveLength(1);
+  expect(areaBreakdown(area)?.deduction).toBeCloseTo(10);
+  expect(measurement(area)?.value).toBeCloseTo(50);
+  expect(measurement(volume)?.value).toBeCloseTo(156);
+  const csv = await download(
+    page,
+    "CSV",
+    info.outputPath("floor-openings.csv"),
+  );
+  expect(
+    Number(csv.toString().match(/"area","Floor opening","([^"]+)","ft²"/)?.[1]),
+  ).toBeCloseTo(50);
+  expect(
+    Number(
+      csv.toString().match(/"volume","Slab opening","([^"]+)","ft³"/)?.[1],
+    ),
+  ).toBeCloseTo(156);
+
+  await areaRow.click();
+  const beforeMove = await surface.boundingBox();
+  if (!beforeMove) throw new Error("The cutout sheet is not visible.");
+  await page.mouse.move(beforeMove.x + 82, beforeMove.y + 130);
+  await page.mouse.down();
+  await page.mouse.move(beforeMove.x + 94, beforeMove.y + 144);
+  await page.mouse.up();
+  const movedArchive = await download(
+    page,
+    "Save project",
+    info.outputPath("translated-cutouts.ops"),
+  );
+  const moved = (await loadProject(Uint8Array.from(movedArchive).buffer))
+    .project.markups[1];
+  const dx = moved.points[0].x - area.points[0].x;
+  const dy = moved.points[0].y - area.points[0].y;
+  expect(Math.hypot(dx, dy)).toBeGreaterThan(5);
+  for (const [index, point] of moved.cutouts![0].entries()) {
+    expect(point.x - area.cutouts![0][index].x).toBeCloseTo(dx, 8);
+    expect(point.y - area.cutouts![0][index].y).toBeCloseTo(dy, 8);
+  }
+  expect(measurement(moved)?.value).toBeCloseTo(50);
+  await button("Undo").click();
+  await expectCutoutQuantities(page);
+
+  await areaRow.click();
+  await button("Add polygon cutout").click();
+  await surface.click({ position: { x: 99, y: 120 } });
+  const priorTab = await page
+    .getByRole("tab", { selected: true })
+    .getAttribute("id");
+  await reopen(page, projectPath);
+  await expectCutoutQuantities(page);
+  await page.locator(`[id="${priorTab}"]`).click();
+  await expect(page.getByLabel("Cutout corners")).toHaveCount(0);
+  await areaRow.click();
+  await expect(button("Add polygon cutout")).toBeVisible();
+  await expectCutoutQuantities(page);
+  await reopen(page, projectPath);
+  await expectCutoutQuantities(page);
+
+  const paper = page.getByTestId("sheet");
+  const editor = stripeSamples(
+    await paper.screenshot({ path: info.outputPath("editor-paper.png") }),
+  );
+  for (const { hole, fill } of editor) {
+    expect(hole[2]).toBeGreaterThan(160);
+    expect(hole[0]).toBeLessThan(48);
+    expect(fill[0] - hole[0]).toBeGreaterThan(15);
+  }
+
+  await page.getByLabel("PDF export mode").selectOption("annotations");
+  const nativePath = info.outputPath("floor-openings-annotated.pdf");
+  const native = await PDFDocument.load(
+    await download(page, "Export PDF", nativePath),
+  );
+  const sheet = native.getPage(0);
+  expect(sheet.getRotation().angle).toBe(90);
+  expect(sheet.getCropBox()).toEqual({ x: 20, y: 30, width: 250, height: 220 });
+  expect(sheet.node.lookup(PDFName.of("UserUnit"), PDFNumber).asNumber()).toBe(
+    2,
+  );
+  const annotations = sheet.node.Annots()!;
+  expect(annotations.size()).toBe(3);
+  for (const [index, mark] of [area, volume].entries()) {
+    const dict = native.context.lookup(annotations.get(index + 1), PDFDict);
+    expect(dict.lookup(PDFName.of("Subtype"), PDFName).asString()).toBe(
+      "/Stamp",
+    );
+    expect(dict.has(PDFName.of("AP"))).toBe(true);
+    for (const name of ["IT", "Measure", "Vertices", "IC", "BS"])
+      expect(dict.has(PDFName.of(name))).toBe(false);
+    const key = PDFName.of("OpenPlan");
+    const metadata = JSON.parse(dict.lookup(key, PDFHexString).decodeText());
+    expect(metadata).toMatchObject({
+      version: 7,
+      markup: { cutouts: mark.cutouts },
+    });
+    const components = dict
+      .lookup(PDFName.of("Contents"), PDFHexString)
+      .decodeText();
+    expect(components).toContain(
+      index === 0
+        ? "Gross area 60 ft²\nCutout area 10 ft²\nNet area 50 ft²\nFloor opening"
+        : "Gross area 60 ft²\nCutout area 8 ft²\nNet area 52 ft²\nNet volume 156 ft³\nSlab opening",
+    );
+    dict.delete(key);
+  }
+  const stampPath = info.outputPath("floor-openings-ordinary-stamps.pdf");
+  await fs.writeFile(stampPath, await native.save());
+  await page.getByLabel("PDF export mode").selectOption("flattened");
+  const flatPath = info.outputPath("floor-openings-flattened.pdf");
+  const flat = await PDFDocument.load(
+    await download(page, "Export PDF", flatPath),
+  );
+  expect(flat.getPage(0).node.Annots()?.size() ?? 0).toBe(0);
+  await reopen(page, nativePath);
+  await expectCutoutQuantities(page);
+
+  for (const [path, rows] of [
+    [stampPath, 1],
+    [flatPath, 0],
+  ] as const) {
+    await reopen(page, path);
+    await expect(page.locator("tbody tr")).toHaveCount(rows);
+    const appearance = stripeSamples(await paper.screenshot());
+    for (const [index, expected] of editor.entries())
+      for (const location of ["hole", "fill"] as const)
+        for (const [channel, original] of expected[location].entries())
+          expect(
+            Math.abs(original - appearance[index][location][channel]),
+          ).toBeLessThanOrEqual(10);
+  }
+});
