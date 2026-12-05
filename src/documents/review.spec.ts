@@ -342,3 +342,84 @@ test("same-document pages, failed opening, rapid view changes and closing during
   await expect(page.getByRole("alert")).toHaveCount(0);
   expect(errors).toEqual([]);
 });
+
+test("fitted review surfaces stay ready with classic scrollbars on open, resize, and reopen", async ({
+  page,
+}) => {
+  const pdf = await PDFDocument.create();
+  pdf.addPage([600, 400]);
+  const buffer = Buffer.from(await pdf.save());
+  await page.goto("/");
+  // Exercise native-sized scrollbars, including on overlay-scrollbar hosts.
+  await page.addStyleTag({
+    content:
+      ".review-viewport::-webkit-scrollbar { width: 15px; height: 15px; }",
+  });
+  await page.getByLabel("Open PDF or project").setInputFiles(
+    ["Architecture.pdf", "Structure.pdf"].map((name) => ({
+      name,
+      mimeType: "application/pdf",
+      buffer,
+    })),
+  );
+  await expect(page.getByTestId("drawing-surface")).toBeVisible();
+  const openReview = page.getByRole("button", {
+    name: "Review side by side",
+    exact: true,
+  });
+  const rightPaper = page.getByTestId("review-paper-right");
+  const expectStableFit = async () => {
+    await ready(page);
+    const observation = await page.evaluate(async () => {
+      const review = document.querySelector(".side-review")!;
+      const surfaces = [
+        ...review.querySelectorAll("[data-testid^='review-surface-']"),
+      ];
+      let surfacesReplaced = false;
+      const observer = new MutationObserver(() => {
+        surfacesReplaced ||= surfaces.some(
+          (surface) => !review.contains(surface),
+        );
+      });
+      observer.observe(review, { childList: true, subtree: true });
+      try {
+        // A visibility assertion alone can sample one frame of a render loop.
+        for (let frame = 0; frame < 12; frame++)
+          await new Promise((resolve) => requestAnimationFrame(resolve));
+        return {
+          surfaces: surfaces.length,
+          surfacesReplaced,
+          fitted: [...review.querySelectorAll(".review-viewport")].every(
+            (viewport) =>
+              viewport.scrollWidth <= viewport.clientWidth &&
+              viewport.scrollHeight <= viewport.clientHeight,
+          ),
+        };
+      } finally {
+        observer.disconnect();
+      }
+    });
+    expect(observation).toEqual({
+      surfaces: 2,
+      surfacesReplaced: false,
+      fitted: true,
+    });
+  };
+
+  await openReview.click();
+  await expectStableFit();
+  const originalZoom = Number(await rightPaper.getAttribute("data-zoom"));
+  await page.setViewportSize({ width: 980, height: 672 });
+  await expect
+    .poll(async () => Number(await rightPaper.getAttribute("data-zoom")))
+    .toBeLessThan(originalZoom);
+  await expectStableFit();
+  await page
+    .getByRole("button", { name: "Close side-by-side review", exact: true })
+    .click();
+  await expect(
+    page.getByRole("dialog", { name: "Side-by-side drawing review" }),
+  ).toBeHidden();
+  await openReview.click();
+  await expectStableFit();
+});

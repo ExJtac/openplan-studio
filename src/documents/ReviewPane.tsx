@@ -108,115 +108,121 @@ export default function ReviewPane({
     onMetrics,
   ]);
   return (
-    <div
-      className="review-viewport"
-      ref={viewport}
-      tabIndex={0}
-      aria-label={`${side === "left" ? "Left" : "Right"} drawing viewport`}
-      onScroll={(event) => {
-        if (!view) return;
-        const element = event.currentTarget;
-        const scroll = { left: element.scrollLeft, top: element.scrollTop };
-        if (
-          Math.abs(scroll.left - applied.current.left) < 1 &&
-          Math.abs(scroll.top - applied.current.top) < 1
-        )
-          return;
-        applied.current = scroll;
-        onCenter(side, reviewCenter(scroll, paper, size));
-      }}
-      onPointerDown={(event) => {
-        if (event.button !== 0) return;
-        event.preventDefault();
-        event.currentTarget.focus({ preventScroll: true });
-        drag.current = {
-          x: event.clientX,
-          y: event.clientY,
-          left: event.currentTarget.scrollLeft,
-          top: event.currentTarget.scrollTop,
-        };
-        event.currentTarget.setPointerCapture(event.pointerId);
-      }}
-      onPointerMove={(event) => {
-        if (drag.current)
-          event.currentTarget.scrollTo(
-            drag.current.left + drag.current.x - event.clientX,
-            drag.current.top + drag.current.y - event.clientY,
-          );
-      }}
-      onPointerUp={(event) => {
-        drag.current = null;
-        if (event.currentTarget.hasPointerCapture(event.pointerId))
-          event.currentTarget.releasePointerCapture(event.pointerId);
-      }}
-      onLostPointerCapture={() => {
-        drag.current = null;
-      }}
-      onPointerCancel={() => {
-        drag.current = null;
-      }}
-    >
+    <div className="review-viewer">
       <div
-        className="review-plane"
-        style={{ width: position.width, height: position.height }}
+        className="review-viewport"
+        ref={viewport}
+        tabIndex={0}
+        aria-label={`${side === "left" ? "Left" : "Right"} drawing viewport`}
+        onScroll={(event) => {
+          if (!view) return;
+          const element = event.currentTarget;
+          const scroll = { left: element.scrollLeft, top: element.scrollTop };
+          if (
+            Math.abs(scroll.left - applied.current.left) < 1 &&
+            Math.abs(scroll.top - applied.current.top) < 1
+          )
+            return;
+          applied.current = scroll;
+          onCenter(side, reviewCenter(scroll, paper, size));
+        }}
+        onPointerDown={(event) => {
+          if (event.button !== 0) return;
+          event.preventDefault();
+          event.currentTarget.focus({ preventScroll: true });
+          drag.current = {
+            x: event.clientX,
+            y: event.clientY,
+            left: event.currentTarget.scrollLeft,
+            top: event.currentTarget.scrollTop,
+          };
+          event.currentTarget.setPointerCapture(event.pointerId);
+        }}
+        onPointerMove={(event) => {
+          if (drag.current)
+            event.currentTarget.scrollTo(
+              drag.current.left + drag.current.x - event.clientX,
+              drag.current.top + drag.current.y - event.clientY,
+            );
+        }}
+        onPointerUp={(event) => {
+          drag.current = null;
+          if (event.currentTarget.hasPointerCapture(event.pointerId))
+            event.currentTarget.releasePointerCapture(event.pointerId);
+        }}
+        onLostPointerCapture={() => {
+          drag.current = null;
+        }}
+        onPointerCancel={() => {
+          drag.current = null;
+        }}
       >
         <div
-          className="review-paper"
-          data-testid={`review-paper-${side}`}
-          data-source-page={page + 1}
-          data-paper-width={view?.width}
-          data-paper-height={view?.height}
-          data-zoom={result.zoom}
-          style={{
-            left: position.left,
-            top: position.top,
-            width: paper.width,
-            height: paper.height,
-          }}
+          className="review-plane"
+          style={{ width: position.width, height: position.height }}
         >
-          <canvas
-            ref={result.canvas}
-            style={{ visibility: result.ready ? "visible" : "hidden" }}
-          />
-          {result.ready && view && (
-            <svg
-              data-testid={`review-surface-${side}`}
-              viewBox={`0 0 ${view.width} ${view.height}`}
-              aria-label={`${side} sheet markups`}
-            >
-              {showMarkups &&
-                document.project.markups
-                  .filter(
-                    (markup) =>
-                      markup.page === page &&
-                      !document.project.hiddenLayers.includes(markup.layer),
-                  )
-                  .map((markup) => (
-                    <MarkupShape
-                      key={markup.id}
-                      markup={markup}
-                      scale={document.project.scales[page]}
-                      projectPoint={(point) => {
-                        const [x, y] = view.convertToViewportPoint(
-                          point.x,
-                          point.y,
-                        );
-                        return { x, y };
-                      }}
-                    />
-                  ))}
-            </svg>
-          )}
+          <div
+            className="review-paper"
+            data-testid={`review-paper-${side}`}
+            data-source-page={page + 1}
+            data-paper-width={view?.width}
+            data-paper-height={view?.height}
+            data-zoom={result.zoom}
+            style={{
+              left: position.left,
+              top: position.top,
+              width: paper.width,
+              height: paper.height,
+            }}
+          >
+            <canvas
+              ref={result.canvas}
+              style={{ visibility: result.ready ? "visible" : "hidden" }}
+            />
+            {result.ready && view && (
+              <svg
+                data-testid={`review-surface-${side}`}
+                viewBox={`0 0 ${view.width} ${view.height}`}
+                aria-label={`${side} sheet markups`}
+              >
+                {showMarkups &&
+                  document.project.markups
+                    .filter(
+                      (markup) =>
+                        markup.page === page &&
+                        !document.project.hiddenLayers.includes(markup.layer),
+                    )
+                    .map((markup) => (
+                      <MarkupShape
+                        key={markup.id}
+                        markup={markup}
+                        scale={document.project.scales[page]}
+                        projectPoint={(point) => {
+                          const [x, y] = view.convertToViewportPoint(
+                            point.x,
+                            point.y,
+                          );
+                          return { x, y };
+                        }}
+                      />
+                    ))}
+              </svg>
+            )}
+          </div>
         </div>
       </div>
-      {result.loading && (
-        <div className="review-render-status" role="status">
-          Rendering {side} sheet…
-        </div>
-      )}
-      {error && (
-        <div className="review-render-status" role="alert">
-          {error}
+      {(result.loading || error) && (
+        <div className="review-render-feedback">
+          {result.loading && (
+            <div className="review-render-status" role="status">
+              Rendering {side} sheet…
+            </div>
+          )}
+          {error && (
+            <div className="review-render-status" role="alert">
+              {error}
+            </div>
+          )}
         </div>
       )}
     </div>

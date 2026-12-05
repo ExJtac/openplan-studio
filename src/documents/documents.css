@@ -194,10 +194,17 @@
   color: #648071;
   border-top: 1px solid #d6e1da;
 }
+.review-viewer {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
 .review-viewport {
   position: relative;
   flex: 1;
   min-height: 0;
+  min-width: 0;
   overflow: auto;
   outline-offset: -3px;
   background: #e3eae5;
@@ -226,12 +233,19 @@
   pointer-events: none;
   user-select: none;
 }
-.review-render-status {
-  position: sticky;
+/* Render feedback must not alter the scroll area used to fit the sheet. */
+.review-render-feedback {
+  position: absolute;
+  inset-inline: 12px;
   bottom: 12px;
-  margin: 12px;
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  pointer-events: none;
+}
+.review-render-status {
   padding: 8px;
-  width: fit-content;
+  overflow-wrap: anywhere;
   background: #fff;
   border-radius: 4px;
 }
