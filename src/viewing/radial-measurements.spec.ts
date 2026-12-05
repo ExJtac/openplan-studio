@@ -34,8 +34,10 @@ async function reopen(page: Page, path: string) {
 test("radius and diameter draw, edit and export exact directional quantities on a rotated cropped UserUnit sheet", async ({
   page,
 }, info) => {
+  await page.setViewportSize({ width: 1008, height: 655 });
   await page.goto("/");
   const original = await verifyRadialMeasurements(page);
+  await page.setViewportSize({ width: 1440, height: 1050 });
   const filename = info.outputPath("directional-dimensions.ops");
   const archive = await download(page, "Save project", filename);
   const { project, pdf } = await loadProject(Uint8Array.from(archive).buffer);

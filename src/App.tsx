@@ -69,6 +69,7 @@ import MultiMarkupProperties from "./MultiMarkupProperties";
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useRef,
   useState,
@@ -1585,176 +1586,163 @@ export default function App({
     setSelected([]);
   }
   const switchPage = navigation.goPage;
-  // Commands must observe the state already committed to the visible UI.
-  // A passive subscription refresh can ignore Escape using the previous busy state.
-  useLayoutEffect(() => {
-    if (!active || blocked) return;
-    const selectContent = () => {
-      if (tool === "text-select") textSelection.current?.selectAll();
-      else selectAll();
-    };
-    const removeEditCommand = window.desktop?.onEditCommand((command) => {
-      if (busy) return;
-      if (
-        !doc ||
-        document.querySelector('[role="dialog"]') ||
-        document.activeElement?.closest(
-          "input,textarea,select,[contenteditable]",
-        )
-      ) {
-        void window.desktop?.editText(command).catch(reportError);
-      } else if (command === "select-all") selectContent();
-      else if (command === "undo") undo();
-      else if (command === "redo") redo();
-    });
-    const handler = (e: KeyboardEvent) => {
-      const input = (e.target as HTMLElement).closest(
-        "input,textarea,select,[contenteditable]",
-      );
-      if (document.querySelector('[role="dialog"]')) {
-        if (
-          (e.metaKey || e.ctrlKey) &&
-          ["s", "z"].includes(e.key.toLowerCase())
-        )
-          e.preventDefault();
-        if (e.key === "Escape" && !busy) {
-          setNavigationSession(null);
-          setPendingInsert(null);
-          setPendingDuplicate(null);
-          setRevisionSession(null);
-          setBlankSession(null);
-          setCropSession(null);
-          setBatchCropSession(null);
-          setScaleSession(null);
-        }
-        return;
-      }
-      if (
-        (e.metaKey || e.ctrlKey) &&
-        e.key.toLowerCase() === "f" &&
-        doc &&
-        !busy
-      ) {
+  const selectContent = () => {
+    if (tool === "text-select") textSelection.current?.selectAll();
+    else selectAll();
+  };
+  const handleNativeEdit = useEffectEvent<
+    Parameters<NonNullable<Window["desktop"]>["onEditCommand"]>[0]
+  >((command) => {
+    if (busy) return;
+    if (
+      !doc ||
+      document.querySelector('[role="dialog"]') ||
+      document.activeElement?.closest("input,textarea,select,[contenteditable]")
+    ) {
+      void window.desktop?.editText(command).catch(reportError);
+    } else if (command === "select-all") selectContent();
+    else if (command === "undo") undo();
+    else if (command === "redo") redo();
+  });
+  const handleEditorKey = useEffectEvent((e: KeyboardEvent) => {
+    const input =
+      e.target instanceof Element &&
+      e.target.closest("input,textarea,select,[contenteditable]");
+    if (document.querySelector('[role="dialog"]')) {
+      if ((e.metaKey || e.ctrlKey) && ["s", "z"].includes(e.key.toLowerCase()))
         e.preventDefault();
-        setTab("pages");
-        setSearchFocus((value) => value + 1);
-        return;
+      if (e.key === "Escape" && !busy) {
+        setNavigationSession(null);
+        setPendingInsert(null);
+        setPendingDuplicate(null);
+        setRevisionSession(null);
+        setBlankSession(null);
+        setCropSession(null);
+        setBatchCropSession(null);
+        setScaleSession(null);
       }
-      if (input) return;
-      // Cancel the interactive tool even while a save/copy/export is finishing.
-      // This does not cancel that operation or change its captured document.
-      if (e.key === "Escape") {
+      return;
+    }
+    if (
+      (e.metaKey || e.ctrlKey) &&
+      e.key.toLowerCase() === "f" &&
+      doc &&
+      !busy
+    ) {
+      e.preventDefault();
+      setTab("pages");
+      setSearchFocus((value) => value + 1);
+      return;
+    }
+    if (input) return;
+    // Cancel the interactive tool even while a save/copy/export is finishing.
+    // This does not cancel that operation or change its captured document.
+    if (e.key === "Escape") {
+      e.preventDefault();
+      setDrawingLink(false);
+      setActiveSaved(null);
+      setOrganizerOpen(false);
+      setSourcesOpen(false);
+      setWorkingDraft(null);
+      setSelected([]);
+      setTool("select");
+      setRegionToRedraw(null);
+      return;
+    }
+    if (busy) return;
+    if (e.ctrlKey || e.metaKey) {
+      const key = e.key.toLowerCase();
+      if (["a", "c", "x", "v", "d"].includes(key) && doc) {
         e.preventDefault();
-        setDrawingLink(false);
-        setActiveSaved(null);
-        setOrganizerOpen(false);
-        setSourcesOpen(false);
-        setWorkingDraft(null);
-        setSelected([]);
-        setTool("select");
-        setRegionToRedraw(null);
-        return;
-      }
-      if (busy) return;
-      if (e.ctrlKey || e.metaKey) {
-        const key = e.key.toLowerCase();
-        if (["a", "c", "x", "v", "d"].includes(key) && doc) {
-          e.preventDefault();
-          if (tool === "text-select") {
-            if (key === "a") selectContent();
-            if (key === "c") copyPDFText();
-            return;
-          }
+        if (tool === "text-select") {
           if (key === "a") selectContent();
-          if (key === "c") copySelection();
-          if (key === "x") copySelection(true);
-          if (key === "v") pasteSelection();
-          if (key === "d") duplicate();
+          if (key === "c") copyPDFText();
           return;
         }
-      }
-      if (
-        !e.metaKey &&
-        !e.ctrlKey &&
-        !e.altKey &&
-        /^[1-9]$/.test(e.key) &&
-        doc
-      ) {
-        const set = library.sets[0],
-          saved = set.tools[Number(e.key) - 1];
-        if (saved) {
-          e.preventDefault();
-          useSavedTool(saved, set);
-        }
-      }
-      if (
-        (e.metaKey || e.ctrlKey) &&
-        ["z", "y"].includes(e.key.toLowerCase())
-      ) {
-        e.preventDefault();
-        if (e.shiftKey || e.key.toLowerCase() === "y") redo();
-        else undo();
+        if (key === "a") selectContent();
+        if (key === "c") copySelection();
+        if (key === "x") copySelection(true);
+        if (key === "v") pasteSelection();
+        if (key === "d") duplicate();
         return;
       }
-      if (
-        !e.ctrlKey &&
-        !e.metaKey &&
-        !e.altKey &&
-        e.key.toLowerCase() === "h"
-      ) {
+    }
+    if (!e.metaKey && !e.ctrlKey && !e.altKey && /^[1-9]$/.test(e.key) && doc) {
+      const set = library.sets[0],
+        saved = set.tools[Number(e.key) - 1];
+      if (saved) {
         e.preventDefault();
-        pickTool("hand");
-        return;
+        useSavedTool(saved, set);
       }
-      if (tool === "text-select") return;
-      if (e.key === "Enter") {
-        e.preventDefault();
-        finish();
-      }
-      if (e.key === "Backspace" && draftRef.current && vertexTools.has(tool)) {
-        e.preventDefault();
-        const points = draftRef.current.points.slice(0, -1);
-        setWorkingDraft(
-          points.length
-            ? withCalibration({ ...draftRef.current, points })
-            : null,
-        );
-        return;
-      }
-      if (e.key === "Delete" || e.key === "Backspace") {
-        e.preventDefault();
-        remove();
-      }
-    };
-    const clipboardHandler = (e: ClipboardEvent) => {
-      if (
-        !doc ||
-        busy ||
-        document.querySelector('[role="dialog"]') ||
-        (e.target as HTMLElement).closest(
-          "input,textarea,select,[contenteditable]",
-        )
-      )
-        return;
+    }
+    if ((e.metaKey || e.ctrlKey) && ["z", "y"].includes(e.key.toLowerCase())) {
       e.preventDefault();
-      if (tool === "text-select") {
-        if (e.type === "copy") copyPDFText();
-        return;
-      }
-      if (e.type === "paste")
-        pasteSelection(e.clipboardData?.getData("text/plain") || undefined);
-      else copySelection(e.type === "cut");
-    };
+      if (e.shiftKey || e.key.toLowerCase() === "y") redo();
+      else undo();
+      return;
+    }
+    if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === "h") {
+      e.preventDefault();
+      pickTool("hand");
+      return;
+    }
+    if (tool === "text-select") return;
+    if (e.key === "Enter") {
+      e.preventDefault();
+      finish();
+    }
+    if (e.key === "Backspace" && draftRef.current && vertexTools.has(tool)) {
+      e.preventDefault();
+      const points = draftRef.current.points.slice(0, -1);
+      setWorkingDraft(
+        points.length ? withCalibration({ ...draftRef.current, points }) : null,
+      );
+      return;
+    }
+    if (e.key === "Delete" || e.key === "Backspace") {
+      e.preventDefault();
+      remove();
+    }
+  });
+  const handleEditorClipboard = useEffectEvent((e: ClipboardEvent) => {
+    if (
+      !doc ||
+      busy ||
+      document.querySelector('[role="dialog"]') ||
+      (e.target instanceof Element &&
+        e.target.closest("input,textarea,select,[contenteditable]"))
+    )
+      return;
+    e.preventDefault();
+    if (tool === "text-select") {
+      if (e.type === "copy") copyPDFText();
+      return;
+    }
+    if (e.type === "paste")
+      pasteSelection(e.clipboardData?.getData("text/plain") || undefined);
+    else copySelection(e.type === "cut");
+  });
+  // A drawing listener can flush a render during the same key dispatch.
+  // Keep the subscriptions stable and read the latest committed editor state.
+  useLayoutEffect(() => {
+    if (!active || blocked) return;
+    const removeEditCommand = window.desktop?.onEditCommand((command) =>
+      handleNativeEdit(command),
+    );
+    const handler = (event: KeyboardEvent) => handleEditorKey(event);
+    const clipboardHandler = (event: ClipboardEvent) =>
+      handleEditorClipboard(event);
+    const clipboardEvents = ["copy", "cut", "paste"] as const;
     window.addEventListener("keydown", handler);
-    for (const event of ["copy", "cut", "paste"])
-      window.addEventListener(event, clipboardHandler as EventListener);
+    for (const event of clipboardEvents)
+      window.addEventListener(event, clipboardHandler);
     return () => {
       removeEditCommand?.();
       window.removeEventListener("keydown", handler);
-      for (const event of ["copy", "cut", "paste"])
-        window.removeEventListener(event, clipboardHandler as EventListener);
+      for (const event of clipboardEvents)
+        window.removeEventListener(event, clipboardHandler);
     };
-  });
+  }, [active, blocked]);
   const duplicate = () =>
     void run("Duplicating markups…", async () => {
       if (!selectedMarkups.length) return;

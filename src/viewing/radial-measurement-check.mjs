@@ -46,36 +46,86 @@ export async function verifyRadialMeasurements(page) {
     .getByRole("button", { name: "Apply to this page", exact: true })
     .click();
 
-  const { x, y } = await surface.boundingBox();
-  const click = (u, v) => page.mouse.click(x + u, y + v);
+  const click = (x, y) => surface.click({ position: { x, y } });
+  const move = (x, y) => surface.hover({ position: { x, y } });
   const live = page.getByLabel("Live measurement", { exact: true });
   const rows = page.locator("tbody tr");
   const radius = page.getByRole("button", { name: "Radius", exact: true });
-  await radius.click();
-  await click(80, 90);
-  await click(80, 90);
-  await expect(live).toContainText("1 placed point(s)");
-  await expect(rows).toHaveCount(0);
-  await radius.press("Escape");
-  await expect(live).toHaveCount(0);
+  const escape = await page.evaluateHandle(() => {
+    const controller = new AbortController();
+    const observed = [];
+    const describe = (element) =>
+      element instanceof Element
+        ? (element.getAttribute("aria-label") ?? element.tagName)
+        : null;
+    for (const capture of [true, false])
+      window.addEventListener(
+        "keydown",
+        (event) => {
+          if (event.key !== "Escape") return;
+          observed.push({
+            event,
+            phase: capture ? "capture" : "bubble",
+            trusted: event.isTrusted,
+            target: describe(event.target),
+            focused: describe(document.activeElement),
+            pageFocused: document.hasFocus(),
+            dialog: describe(document.querySelector('[role="dialog"]')),
+          });
+        },
+        { capture, signal: controller.signal },
+      );
+    return {
+      finish: () => {
+        controller.abort();
+        return observed.map(({ event, ...record }) => ({
+          ...record,
+          prevented: event.defaultPrevented,
+        }));
+      },
+    };
+  });
+  let escapeEvents;
+  try {
+    await radius.click();
+    await click(80, 90);
+    await click(80, 90);
+    await expect(live).toContainText("1 placed point(s)");
+    await expect(rows).toHaveCount(0);
+    await radius.press("Escape");
+  } finally {
+    escapeEvents = await escape.evaluate((observer) => observer.finish());
+    await escape.dispose();
+  }
+  const delivery = `Escape DOM events: ${JSON.stringify(escapeEvents)}`;
+  expect(
+    escapeEvents.filter(({ phase, trusted }) => phase === "capture" && trusted),
+    delivery,
+  ).toHaveLength(1);
+  await expect(live, delivery).toHaveCount(0);
+  await expect(
+    page.getByRole("button", { name: "Select", exact: true }),
+    delivery,
+  ).toHaveAttribute("aria-pressed", "true");
   await expect(rows).toHaveCount(0);
 
   await radius.click();
   await click(80, 90);
   await expect(live).toContainText("Choose an edge point");
   // Physical paper is calibrated at 9 pt/ft horizontally and 4.5 pt/ft vertically.
-  await page.mouse.move(x + 152, y + 117);
+  await move(152, 117);
   await expect(live).toContainText("Radius: 10'-0\"");
   await click(152, 117);
   await expect(rows).toHaveCount(1);
   await expect(live).toHaveCount(0);
 
   await page.getByRole("button", { name: "Diameter", exact: true }).click();
-  await click(90, 210);
+  // Keep both dimensions in view in the shorter native desktop window.
+  await click(210, 45);
   await expect(live).toContainText("Choose the opposite edge");
-  await page.mouse.move(x + 198, y + 282);
+  await move(318, 117);
   await expect(live).toContainText("Diameter: 20'-0\"");
-  await click(198, 282);
+  await click(318, 117);
   await expect(rows).toHaveCount(2);
   await expectRadialCaptions(page);
 
@@ -83,9 +133,9 @@ export async function verifyRadialMeasurements(page) {
   const diameter = rows.filter({ hasText: "diameter" });
   await diameter.click();
   await expect(page.getByTestId("vertex-1")).toBeVisible();
-  await page.mouse.move(x + 198, y + 282);
+  await page.getByTestId("vertex-1").hover();
   await page.mouse.down();
-  await page.mouse.move(x + 198, y + 237);
+  await move(318, 72);
   await page.mouse.up();
   await expect(diameter).not.toContainText("20'-0\"");
   await page.getByRole("button", { name: "Undo", exact: true }).click();
