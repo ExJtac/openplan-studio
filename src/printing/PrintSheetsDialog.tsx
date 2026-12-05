@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import ModalDialog from "../dialogs/ModalDialog";
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import {
   printResolutions,
@@ -59,18 +60,9 @@ export default function PrintSheetsDialog({
   }, [doc]);
 
   return (
-    <div className="modal-backdrop">
+    <ModalDialog label="Print sheets" onDismiss={onClose}>
       <form
         className="modal print-sheets-modal"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Print sheets"
-        onKeyDown={(event) => {
-          if (event.key === "Escape") {
-            event.stopPropagation();
-            onClose();
-          }
-        }}
         onSubmit={(event) => {
           event.preventDefault();
           if (enabled) onPrint({ range, selected, dpi });
@@ -81,7 +73,6 @@ export default function PrintSheetsDialog({
           <legend>Sheets</legend>
           <label>
             <input
-              autoFocus
               type="radio"
               name="print-range"
               checked={range === "current"}
@@ -164,6 +155,6 @@ export default function PrintSheetsDialog({
           </button>
         </div>
       </form>
-    </div>
+    </ModalDialog>
   );
 }

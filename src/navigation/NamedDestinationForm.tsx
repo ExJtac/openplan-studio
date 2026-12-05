@@ -63,6 +63,7 @@ export default function NamedDestinationForm({
           Destination name
           <input
             autoFocus
+            data-modal-initial-focus
             required={!existing}
             value={name ?? existing?.name ?? ""}
             onChange={(event) => setName(event.target.value)}
@@ -103,7 +104,7 @@ export default function NamedDestinationForm({
             <button type="button" onClick={() => void apply(true)}>
               Confirm delete
             </button>
-            <button type="button" onClick={() => setDeleting(false)}>
+            <button type="button" autoFocus onClick={() => setDeleting(false)}>
               Keep destination
             </button>
           </div>

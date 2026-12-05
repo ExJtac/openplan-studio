@@ -6,6 +6,7 @@ import {
   type CaptionTarget,
 } from "./viewing/measurement-captions";
 import AutomaticLinks from "./navigation/AutomaticLinks";
+import { useModalInvoker } from "./dialogs/useModalInvoker";
 import PrintSheetsDialog from "./printing/PrintSheetsDialog";
 import { printDocumentSheets, type PrintOptions } from "./printing/print";
 import { externalURL } from "../electron/external-url.mjs";
@@ -361,6 +362,7 @@ export default function App({
     kind: "bookmark" | "link" | "automatic",
     rect?: PageLink["rect"],
   ) => {
+    if (kind !== "automatic") rememberNavigationInvoker();
     setDrawingLink(false);
     setNavigationSession({
       base: capture(),
@@ -436,6 +438,20 @@ export default function App({
     onZoom: setZoom,
     onNotice: setNotice,
     onError: reportError,
+  });
+  const modalSessionActive = active && !blocked && !!doc;
+  const rememberNavigationInvoker = useModalInvoker({
+    active: modalSessionActive,
+    open: !!navigationSession && navigationSession.kind !== "automatic",
+    ready:
+      !busy &&
+      !navigation.loading &&
+      (!!navigationSource.bookmarks || !!navigationSource.error),
+  });
+  const rememberPrintInvoker = useModalInvoker({
+    active: modalSessionActive,
+    open: printOpen,
+    ready: !busy,
   });
   const [captionSelection, setCaptionSelection] = useState<{
     id: string;
@@ -1148,6 +1164,7 @@ export default function App({
       setError("Finish or cancel the current markup before printing.");
       return;
     }
+    rememberPrintInvoker();
     setPrintOpen(true);
   };
   const printSheets = (options: PrintOptions) => {

@@ -1,0 +1,13 @@
+dialog.workspace-modal {
+  max-width: none;
+  max-height: none;
+  overflow: visible;
+  border: 0;
+  padding: 0;
+  background: transparent;
+  color: inherit;
+}
+
+dialog.workspace-modal:not([open]) {
+  display: none;
+}

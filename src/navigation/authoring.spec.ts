@@ -508,3 +508,91 @@ test("create, bind, rename and retarget a native named destination, then delete 
     "2",
   );
 });
+
+test("navigation traps focus in deletion review and keeps pending Apply open", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 980, height: 672 });
+  await open(page);
+  await bookmarks(page);
+  const editor = dialog(page);
+  const opener = page.getByRole("button", {
+    name: "Edit bookmarks",
+    exact: true,
+  });
+  const close = editor.getByRole("button", { name: "Close", exact: true });
+  await expect(
+    editor.getByRole("textbox", { name: "Bookmark title" }),
+  ).toBeFocused();
+  await editor
+    .getByRole("button", { name: "Named destinations", exact: true })
+    .click();
+  await editor
+    .getByRole("button", { name: "Delete named destination…", exact: true })
+    .click();
+  const keep = editor.getByRole("button", {
+    name: "Keep destination",
+    exact: true,
+  });
+  await expect(keep).toBeFocused();
+  await page.keyboard.press("Tab");
+  await expect(close).toBeFocused();
+  await page.keyboard.press("Shift+Tab");
+  await expect(keep).toBeFocused();
+  await page.keyboard.press("Escape");
+  await expect(editor).toBeHidden();
+  await expect(opener).toBeFocused();
+
+  await opener.click();
+  const originalInvoker = await opener.elementHandle();
+  await editor
+    .getByRole("textbox", { name: "Bookmark title" })
+    .fill("Focus restored");
+  // Pause a real source-bound edit at its digest boundary so Escape reaches the
+  // disabled editor while the operation is still pending.
+  await page.evaluate(() => {
+    const subtle = crypto.subtle;
+    const digest = subtle.digest.bind(subtle);
+    let finish!: () => void;
+    const gate = new Promise<void>((resolve) => {
+      finish = resolve;
+    });
+    subtle.digest = async (...params) => {
+      await gate;
+      return digest(...params);
+    };
+    document.addEventListener(
+      "test:release-navigation-digest",
+      () => {
+        subtle.digest = digest;
+        finish();
+      },
+      { once: true },
+    );
+  });
+  try {
+    await editor
+      .getByRole("button", { name: "Apply bookmark", exact: true })
+      .click();
+    await expect(close).toBeDisabled();
+    await expect(editor).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(editor).toBeVisible();
+    await page.keyboard.press("Tab");
+    await expect(editor).toBeFocused();
+  } finally {
+    await page.evaluate(() =>
+      document.dispatchEvent(new Event("test:release-navigation-digest")),
+    );
+  }
+  await expect(editor).toBeHidden();
+  await expect(
+    page.getByRole("button", { name: "Bookmark: Focus restored", exact: true }),
+  ).toBeVisible();
+  await expect(opener).toBeFocused();
+  expect(
+    await originalInvoker!.evaluate(
+      (element) => element === document.activeElement,
+    ),
+  ).toBe(true);
+});

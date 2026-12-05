@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { expect } from "@playwright/test";
 import fs from "node:fs/promises";
 import path from "node:path";
 import JSZip from "jszip";
@@ -20,9 +21,11 @@ export async function verifyDesktopNavigationEditing(
   await page.getByLabel("Open PDF or project").setInputFiles(originalFile);
   await page.getByText("Document opened locally", { exact: true }).waitFor();
   await page.getByRole("button", { name: "Bookmarks", exact: true }).click();
-  await page
-    .getByRole("button", { name: "Edit bookmarks", exact: true })
-    .click();
+  const opener = page.getByRole("button", {
+    name: "Edit bookmarks",
+    exact: true,
+  });
+  await opener.click();
   const editor = page.getByRole("dialog", {
     name: "Edit PDF navigation",
     exact: true,
@@ -43,9 +46,50 @@ export async function verifyDesktopNavigationEditing(
     .getByRole("button", { name: "Apply named destination", exact: true })
     .click();
   await editor.waitFor({ state: "hidden" });
-  await page
-    .getByRole("button", { name: "Edit bookmarks", exact: true })
-    .click();
+  await expect(opener).toBeFocused();
+  const previousSize = await app.evaluate(({ BrowserWindow }) => {
+    const window = BrowserWindow.getAllWindows()[0];
+    const size = window.getSize();
+    window.setSize(980, 700);
+    return size;
+  });
+  try {
+    await expect
+      .poll(() =>
+        app.evaluate(({ BrowserWindow }) =>
+          BrowserWindow.getAllWindows()[0].getSize(),
+        ),
+      )
+      .toEqual([980, 700]);
+    await opener.click();
+    await editor
+      .getByRole("button", { name: "Named destinations", exact: true })
+      .click();
+    await editor
+      .getByRole("button", { name: "Delete named destination…", exact: true })
+      .click();
+    const keep = editor.getByRole("button", {
+      name: "Keep destination",
+      exact: true,
+    });
+    await expect(keep).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(
+      editor.getByRole("button", { name: "Close", exact: true }),
+    ).toBeFocused();
+    await page.keyboard.press("Shift+Tab");
+    await expect(keep).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(editor).toBeHidden();
+    await expect(opener).toBeFocused();
+  } finally {
+    await app.evaluate(
+      ({ BrowserWindow }, [width, height]) =>
+        BrowserWindow.getAllWindows()[0].setSize(width, height),
+      previousSize,
+    );
+  }
+  await opener.click();
   await editor
     .getByRole("button", { name: "New bookmark", exact: true })
     .click();

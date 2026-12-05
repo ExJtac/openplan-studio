@@ -1,4 +1,5 @@
 import { useState } from "react";
+import ModalDialog from "../dialogs/ModalDialog";
 import {
   bookmarkBranch,
   type BookmarkInventory,
@@ -65,13 +66,8 @@ export default function NavigationEditor({
   };
   const key = `${selection.kind}:${selection.id}`;
   return (
-    <div className="modal-backdrop">
-      <section
-        className="modal navigation-editor"
-        role="dialog"
-        aria-modal="true"
-        aria-label="Edit PDF navigation"
-      >
+    <ModalDialog label="Edit PDF navigation" busy={busy} onDismiss={onClose}>
+      <section className="modal navigation-editor">
         <div className="modal-heading">
           <h2>Edit PDF navigation</h2>
           <button onClick={onClose} disabled={busy}>
@@ -208,7 +204,7 @@ export default function NavigationEditor({
           </div>
         )}
       </section>
-    </div>
+    </ModalDialog>
   );
 }
 
@@ -394,6 +390,7 @@ function NavigationForm({
               selection.kind === "bookmark" ? "Bookmark title" : "Link label"
             }
             autoFocus
+            data-modal-initial-focus
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             required={!bookmark || title !== bookmark.title}
@@ -614,7 +611,7 @@ function NavigationForm({
             <button type="button" onClick={() => void submit(true)}>
               Confirm delete
             </button>
-            <button type="button" onClick={() => setDeleting(false)}>
+            <button type="button" autoFocus onClick={() => setDeleting(false)}>
               Keep item
             </button>
           </div>

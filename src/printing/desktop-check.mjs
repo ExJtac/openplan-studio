@@ -300,6 +300,38 @@ export async function verifyDesktopPrinting(app, page) {
     ).toBeVisible();
     await expect(dialog).toBeHidden();
     await page.keyboard.press("Escape");
+    const printOpener = page.getByRole("button", {
+      name: "Print sheets",
+      exact: true,
+    });
+    await printOpener.click();
+    const currentRange = dialog.getByRole("radio", { name: /^Current sheet/ });
+    const selectedRange = dialog.getByRole("radio", {
+      name: "Selected sheets",
+      exact: true,
+    });
+    const printAction = dialog.getByRole("button", {
+      name: "Open print dialog",
+      exact: true,
+    });
+    const cancel = dialog.getByRole("button", { name: "Cancel", exact: true });
+    await expect(currentRange).toBeFocused();
+    await expect(printAction).toBeEnabled();
+    await page.keyboard.press("Shift+Tab");
+    await expect(printAction).toBeFocused();
+    await page.keyboard.press("Tab");
+    await expect(currentRange).toBeFocused();
+    await page.keyboard.press("ArrowDown");
+    await expect(selectedRange).toBeChecked();
+    await expect(selectedRange).toBeFocused();
+    await dialog.getByRole("checkbox", { checked: true }).uncheck();
+    await expect(printAction).toBeDisabled();
+    await cancel.focus();
+    await page.keyboard.press("Tab");
+    await expect(selectedRange).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(dialog).toBeHidden();
+    await expect(printOpener).toBeFocused();
     await open();
     await submit();
     await idle();

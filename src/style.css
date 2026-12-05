@@ -936,11 +936,14 @@ td:first-child {
   color: #a0ad98;
   margin-top: 14px;
 }
+.modal-backdrop,
+.workspace-modal::backdrop {
+  background: #16352966;
+  backdrop-filter: blur(3px);
+}
 .modal-backdrop {
   position: fixed;
   inset: 0;
-  background: #16352966;
-  backdrop-filter: blur(3px);
   display: grid;
   place-items: center;
   z-index: 20;
