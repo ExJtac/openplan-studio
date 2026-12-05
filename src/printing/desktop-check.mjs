@@ -197,7 +197,7 @@ async function assertPrintedSheets(data, expected, pixels = []) {
 // Exercise the real workspace, preload, native IPC and isolated print layout.
 // Bypass the operating system dialog and never call the underlying printer API.
 export async function verifyDesktopPrinting(app, page) {
-  const previousBounds = await app.evaluate(({ app, BrowserWindow }) => {
+  const workspace = await app.evaluate(({ app, BrowserWindow }) => {
     const window = BrowserWindow.getAllWindows()[0];
     const previous = window.getBounds();
     const state = { mode: "capture", calls: [] };
@@ -207,7 +207,7 @@ export async function verifyDesktopPrinting(app, page) {
           throw new Error(
             "The verifier will not dispatch a physical print job.",
           );
-        const call = { options, id: this.id };
+        const call = { options, id: this.id, mode: state.mode };
         const { sandbox, nodeIntegration, contextIsolation } =
           this.getLastWebPreferences();
         call.preferences = {
@@ -222,40 +222,103 @@ export async function verifyDesktopPrinting(app, page) {
           return callback(false, "Print job canceled");
         if (state.mode === "failure")
           return callback(false, "Invalid printer settings");
-        void this.printToPDF({
-          preferCSSPageSize: true,
-          printBackground: true,
-          margins: { top: 0, bottom: 0, left: 0, right: 0 },
-        }).then(
-          (data) => {
-            call.pdf = data.toString("base64");
-            callback(true);
-          },
-          (error) => callback(false, error.message),
-        );
+        void Promise.resolve()
+          .then(() =>
+            this.printToPDF({
+              preferCSSPageSize: true,
+              printBackground: true,
+              margins: { top: 0, bottom: 0, left: 0, right: 0 },
+            }),
+          )
+          .then(
+            (data) => {
+              call.capture = { pdf: data.toString("base64") };
+              callback(true);
+            },
+            (error) => {
+              const message =
+                error instanceof Error ? error.message : String(error);
+              call.capture = { error: message };
+              callback(false, message);
+            },
+          );
       };
     };
     globalThis.__sheetPrintingVerifier = state;
     app.on("web-contents-created", state.listener);
     window.setSize(980, 700);
-    return previous;
+    return { id: window.id, bounds: previous };
   });
   const mode = (value) =>
     app.evaluate((_, value) => {
       globalThis.__sheetPrintingVerifier.mode = value;
     }, value);
-  const calls = () =>
-    app.evaluate(() => globalThis.__sheetPrintingVerifier.calls);
+  const handoffCount = () =>
+    app.evaluate(() => globalThis.__sheetPrintingVerifier.calls.length);
   const idle = () => expect(page.locator(".busy-shield")).toBeHidden();
+  // Raster preparation and PDF capture have separate bounds. Check that the
+  // workspace leaves its busy state after the corresponding outcome.
+  const nativeOperationTimeout = 30_000;
+  let submitted = 0;
+  let finished = false;
   const dialog = page.getByRole("dialog", { name: "Print sheets" });
   const modifier = process.platform === "darwin" ? "Meta" : "Control";
   const open = async () => {
     await page.keyboard.press(`${modifier}+p`);
     await expect(dialog).toBeVisible();
   };
-  const submit = async () => {
+  const submit = async (label, expectedMode = "capture") => {
+    const number = ++submitted;
     await dialog.getByLabel("Raster resolution").selectOption("72");
     await dialog.getByRole("button", { name: "Open print dialog" }).click();
+    await expect
+      .poll(handoffCount, {
+        timeout: nativeOperationTimeout,
+        message: `${label} did not reach native print handoff ${number}`,
+      })
+      .toBe(number);
+    const call = await app.evaluate((_, index) => {
+      const { id, mode, options, preferences } =
+        globalThis.__sheetPrintingVerifier.calls[index];
+      return { id, mode, options, preferences };
+    }, number - 1);
+    assert.equal(
+      call.mode,
+      expectedMode,
+      `${label} used the wrong print interceptor mode`,
+    );
+    return { ...call, number };
+  };
+  const capture = async (label) => {
+    const call = await submit(label);
+    let outcome;
+    await expect
+      .poll(
+        async () => {
+          outcome = await app.evaluate(
+            (_, index) =>
+              globalThis.__sheetPrintingVerifier.calls[index].capture,
+            call.number - 1,
+          );
+          return outcome !== undefined;
+        },
+        {
+          timeout: nativeOperationTimeout,
+          message: `${label} did not complete print-to-PDF capture`,
+        },
+      )
+      .toBe(true);
+    assert.ok(
+      outcome.pdf,
+      `${label} print-to-PDF capture failed: ${outcome.error}`,
+    );
+    await idle();
+    assert.equal(
+      await handoffCount(),
+      call.number,
+      `${label} started another print handoff`,
+    );
+    return { ...call, pdf: outcome.pdf };
   };
   try {
     assert.deepEqual(
@@ -333,9 +396,7 @@ export async function verifyDesktopPrinting(app, page) {
     await expect(dialog).toBeHidden();
     await expect(printOpener).toBeFocused();
     await open();
-    await submit();
-    await idle();
-    const [current] = await calls();
+    const current = await capture("Current sheet");
     assert.equal(current.options.silent, false);
     assert.equal(current.options.scaleFactor, 100);
     assert.deepEqual(current.options.pageSize, {
@@ -387,9 +448,7 @@ export async function verifyDesktopPrinting(app, page) {
     await dialog.getByLabel("Sheet 1", { exact: true }).uncheck();
     await dialog.getByLabel("Sheet 2", { exact: true }).check();
     await expect(dialog.getByRole("checkbox")).toHaveCount(2);
-    await submit();
-    await idle();
-    const selected = (await calls()).at(-1);
+    const selected = await capture("Selected sheet");
     await assertPrintedSheets(
       selected.pdf,
       [[432, 720]],
@@ -438,17 +497,15 @@ export async function verifyDesktopPrinting(app, page) {
       Menu.getApplicationMenu().getMenuItemById("document-print").click(),
     );
     await dialog.getByLabel("All included sheets (2)", { exact: true }).check();
-    await submit();
-    await idle();
-    await assertPrintedSheets((await calls()).at(-1).pdf, [
+    const all = await capture("All included sheets");
+    await assertPrintedSheets(all.pdf, [
       [612, 792],
       [432, 720],
     ]);
 
     await mode("hold");
     await open();
-    await submit();
-    await expect.poll(async () => (await calls()).length).toBe(4);
+    const held = await submit("Interrupted print", "hold");
     const tabCount = await page.getByRole("tab").count();
     await page.keyboard.press(`${modifier}+w`);
     await expect(page.getByRole("tab")).toHaveCount(tabCount);
@@ -460,11 +517,10 @@ export async function verifyDesktopPrinting(app, page) {
       }
     });
     assert.match(rejected, /finish the current print job/i);
-    const interrupted = (await calls()).at(-1).id;
     await app.evaluate(
       ({ BrowserWindow, webContents }, id) =>
         BrowserWindow.fromWebContents(webContents.fromId(id)).destroy(),
-      interrupted,
+      held.id,
     );
     await idle();
     await expect(
@@ -473,19 +529,19 @@ export async function verifyDesktopPrinting(app, page) {
 
     await mode("cancel");
     await open();
-    await submit();
+    const cancelled = await submit("Cancelled print", "cancel");
     await idle();
     await expect(
       page.getByText("Printing cancelled.", { exact: true }),
     ).toBeVisible();
-    assert.equal((await calls()).length, 5);
+    assert.equal(await handoffCount(), cancelled.number);
 
     await mode("failure");
     await open();
-    await submit();
+    const failed = await submit("Printer settings failure", "failure");
     await idle();
     await expect(page.getByText(/invalid printer settings/i)).toBeVisible();
-    assert.equal((await calls()).length, 6);
+    assert.equal(await handoffCount(), failed.number);
     const invalidImage = await page.evaluate(async () => {
       try {
         await window.desktop.printSheets({
@@ -497,7 +553,7 @@ export async function verifyDesktopPrinting(app, page) {
       }
     });
     assert.match(invalidImage, /does not match its sheet dimensions/);
-    assert.equal((await calls()).length, 6);
+    assert.equal(await handoffCount(), failed.number);
 
     await mode("capture");
     const other = await PDFDocument.create();
@@ -517,16 +573,14 @@ export async function verifyDesktopPrinting(app, page) {
     await page
       .getByRole("button", { name: "Print sheets", exact: true })
       .click();
-    await submit();
-    await idle();
-    await assertPrintedSheets((await calls()).at(-1).pdf, [[612, 792]]);
+    const fixtureTab = await capture("Print fixture tab");
+    await assertPrintedSheets(fixtureTab.pdf, [[612, 792]]);
     await page
       .getByRole("tab", { name: "Other print tab.pdf", exact: true })
       .click();
     await open();
-    await submit();
-    await idle();
-    await assertPrintedSheets((await calls()).at(-1).pdf, [[504, 648]]);
+    const otherTab = await capture("Other print tab");
+    await assertPrintedSheets(otherTab.pdf, [[504, 648]]);
     const remaining = await app.evaluate(
       ({ BrowserWindow }) =>
         BrowserWindow.getAllWindows().filter((window) =>
@@ -534,14 +588,21 @@ export async function verifyDesktopPrinting(app, page) {
         ).length,
     );
     assert.equal(remaining, 0);
+    finished = true;
   } finally {
-    await app.evaluate(({ app, BrowserWindow }, previous) => {
-      app.off(
-        "web-contents-created",
-        globalThis.__sheetPrintingVerifier.listener,
-      );
-      delete globalThis.__sheetPrintingVerifier;
-      BrowserWindow.getAllWindows()[0].setBounds(previous);
-    }, previousBounds);
+    await app.evaluate(
+      ({ app, BrowserWindow }, { workspace, finished }) => {
+        // Keep the interceptor installed through app teardown if a job is late.
+        if (finished) {
+          app.off(
+            "web-contents-created",
+            globalThis.__sheetPrintingVerifier.listener,
+          );
+          delete globalThis.__sheetPrintingVerifier;
+        }
+        BrowserWindow.fromId(workspace.id)?.setBounds(workspace.bounds);
+      },
+      { workspace, finished },
+    );
   }
 }
