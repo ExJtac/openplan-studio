@@ -4,6 +4,7 @@ import fs from "node:fs/promises";
 import { cropFixture } from "../../tests/fixtures/crops";
 import { emptyProject } from "../model";
 import { loadProject, saveProject } from "../project";
+import { reviewPadding } from "./review-navigation";
 
 async function fixture() {
   const first = await cropFixture();
@@ -343,34 +344,42 @@ test("same-document pages, failed opening, rapid view changes and closing during
   expect(errors).toEqual([]);
 });
 
-test("fitted review surfaces stay ready with classic scrollbars on open, resize, and reopen", async ({
+test("fitted review surfaces stay ready through fractional splits, rotation, and reopen", async ({
   page,
 }) => {
-  const pdf = await PDFDocument.create();
-  pdf.addPage([600, 400]);
-  const buffer = Buffer.from(await pdf.save());
+  const inputs = await Promise.all(
+    (
+      [
+        ["Architecture.pdf", [612, 792]],
+        ["Structure.pdf", [792, 612]],
+      ] as const
+    ).map(async ([name, size]) => {
+      const pdf = await PDFDocument.create();
+      pdf.addPage([...size]);
+      pdf.addPage([...size]);
+      return {
+        name,
+        mimeType: "application/pdf",
+        buffer: Buffer.from(await pdf.save()),
+      };
+    }),
+  );
   await page.goto("/");
   // Exercise native-sized scrollbars, including on overlay-scrollbar hosts.
   await page.addStyleTag({
     content:
       ".review-viewport::-webkit-scrollbar { width: 15px; height: 15px; }",
   });
-  await page.getByLabel("Open PDF or project").setInputFiles(
-    ["Architecture.pdf", "Structure.pdf"].map((name) => ({
-      name,
-      mimeType: "application/pdf",
-      buffer,
-    })),
-  );
+  await page.getByLabel("Open PDF or project").setInputFiles(inputs);
   await expect(page.getByTestId("drawing-surface")).toBeVisible();
   const openReview = page.getByRole("button", {
     name: "Review side by side",
     exact: true,
   });
   const rightPaper = page.getByTestId("review-paper-right");
-  const expectStableFit = async () => {
+  const expectStableFit = async (fittedPanes = ["Left", "Right"]) => {
     await ready(page);
-    const observation = await page.evaluate(async () => {
+    const observation = await page.evaluate(async (fittedPanes) => {
       const review = document.querySelector(".side-review")!;
       const surfaces = [
         ...review.querySelectorAll("[data-testid^='review-surface-']"),
@@ -389,16 +398,20 @@ test("fitted review surfaces stay ready with classic scrollbars on open, resize,
         return {
           surfaces: surfaces.length,
           surfacesReplaced,
-          fitted: [...review.querySelectorAll(".review-viewport")].every(
-            (viewport) =>
+          fitted: fittedPanes.every((side) => {
+            const viewport = review.querySelector(
+              `.review-viewport[aria-label="${side} drawing viewport"]`,
+            )!;
+            return (
               viewport.scrollWidth <= viewport.clientWidth &&
-              viewport.scrollHeight <= viewport.clientHeight,
-          ),
+              viewport.scrollHeight <= viewport.clientHeight
+            );
+          }),
         };
       } finally {
         observer.disconnect();
       }
-    });
+    }, fittedPanes);
     expect(observation).toEqual({
       surfaces: 2,
       surfacesReplaced: false,
@@ -414,6 +427,47 @@ test("fitted review surfaces stay ready with classic scrollbars on open, resize,
     .poll(async () => Number(await rightPaper.getAttribute("data-zoom")))
     .toBeLessThan(originalZoom);
   await expectStableFit();
+
+  const divider = page.getByRole("separator", { name: "Resize drawing panes" });
+  const expectStackedExtremes = async () => {
+    await page.getByLabel("Review arrangement").selectOption("rows");
+    for (const [key, percentage, fittedPane] of [
+      ["Home", "25", "Right"],
+      ["End", "75", "Left"],
+    ]) {
+      await divider.press(key);
+      await expect(divider).toHaveAttribute("aria-valuenow", percentage);
+      const viewport = page.getByLabel(`${fittedPane} drawing viewport`, {
+        exact: true,
+      });
+      // At each extreme the larger test sheet fits vertically. Wait for its
+      // new paper geometry before verifying that both rendered SVGs stay put.
+      await expect
+        .poll(() =>
+          viewport.evaluate((element, padding) => {
+            const paper = element.querySelector(".review-paper")!;
+            return Math.abs(
+              element.getBoundingClientRect().height -
+                paper.getBoundingClientRect().height -
+                2 * padding,
+            );
+          }, reviewPadding),
+        )
+        .toBeLessThanOrEqual(1 / 64);
+      // A very small pane may legitimately scroll at the minimum zoom.
+      await expectStableFit([fittedPane]);
+    }
+  };
+  await expectStackedExtremes();
+  await page.getByLabel("Rotate left review view").click();
+  await page.getByLabel("Rotate right review view").click();
+  await expect(page.getByTestId("review-paper-left")).toHaveAttribute(
+    "data-paper-height",
+    "612",
+  );
+  await expect(rightPaper).toHaveAttribute("data-paper-height", "792");
+  await expectStackedExtremes();
+
   await page
     .getByRole("button", { name: "Close side-by-side review", exact: true })
     .click();
@@ -422,4 +476,5 @@ test("fitted review surfaces stay ready with classic scrollbars on open, resize,
   ).toBeHidden();
   await openReview.click();
   await expectStableFit();
+  await expectStackedExtremes();
 });

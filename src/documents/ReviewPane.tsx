@@ -49,11 +49,13 @@ export default function ReviewPane({
   );
   useLayoutEffect(() => {
     const element = viewport.current!;
-    const measure = () =>
-      setSize({ width: element.clientWidth, height: element.clientHeight });
-    const observer = new ResizeObserver(measure);
+    const observer = new ResizeObserver(([entry]) => {
+      // Rounded client dimensions can make the fitted plane overflow a
+      // fractional viewport and change the scrollbars the observer measures.
+      const { width, height } = entry.contentRect;
+      setSize({ width, height });
+    });
     observer.observe(element);
-    measure();
     return () => observer.disconnect();
   }, []);
   const result = usePageCanvas(
