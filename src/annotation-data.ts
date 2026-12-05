@@ -18,6 +18,7 @@ import { annotationInventory } from "./annotation-inventory";
 import {
   emptyProject,
   markupSchema,
+  hasRiseDropField,
   isRadialMeasurementKind,
   scaleSchema,
   type AnnotationSource,
@@ -27,7 +28,11 @@ import {
   markupScale,
 } from "./model";
 const metadataKey = PDFName.of("OpenPlan");
-const metadataV4Markup = markupSchema.refine(
+const metadataV5Markup = markupSchema.refine(
+  (m) => !hasRiseDropField(m),
+  "Polylength rise/drop requires metadata version 6.",
+);
+const metadataV4Markup = metadataV5Markup.refine(
   (m) => !isRadialMeasurementKind(m.kind),
   "Radius and diameter measurements require metadata version 5.",
 );
@@ -48,16 +53,23 @@ const metadataV1 = z
       v.markup.calibration === undefined && v.markup.groupPath === undefined,
     "Version 1 annotations cannot contain calibration snapshots or groups.",
   );
-const metadataV5 = z.object({
+const metadataV6 = z.object({
   format: z.literal("openplan-annotation"),
-  version: z.literal(5),
+  version: z.literal(6),
   markup: markupSchema.refine(
     (m) => m.calibration !== undefined,
     "Annotation calibration snapshot is required.",
   ),
   fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
 });
-const metadataV4 = metadataV5.extend({
+const metadataV5 = metadataV6.extend({
+  version: z.literal(5),
+  markup: metadataV5Markup.refine(
+    (m) => m.calibration !== undefined,
+    "Annotation calibration snapshot is required.",
+  ),
+});
+const metadataV4 = metadataV6.extend({
   version: z.literal(4),
   markup: metadataV4Markup.refine(
     (m) => m.calibration !== undefined,
@@ -83,6 +95,7 @@ const metadataSchema = z.union([
   metadataV3,
   metadataV4,
   metadataV5,
+  metadataV6,
 ]);
 // Bind private editable data to the actual PDF fields and appearance. Reference numbers
 // are dereferenced, so ordinary object renumbering does not invalidate a document.
@@ -105,7 +118,7 @@ export async function setAnnotationMetadata(
     PDFHexString.fromText(
       JSON.stringify({
         format: "openplan-annotation",
-        version: 5,
+        version: 6,
         markup: {
           ...markup,
           calibration: markup.calibration ?? {

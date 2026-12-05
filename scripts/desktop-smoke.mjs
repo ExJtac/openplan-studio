@@ -7,6 +7,10 @@ import {
   expectRadialCaptions,
   verifyRadialMeasurements,
 } from "../src/viewing/radial-measurement-check.mjs";
+import {
+  expectRiseDropCaptions,
+  verifyRiseDrop,
+} from "../src/viewing/rise-drop-check.mjs";
 import { verifyDesktopNavigationEditing } from "../src/navigation/desktop-check.mjs";
 import { verifyDesktopDocuments } from "../src/documents/desktop-check.mjs";
 import { verifyDesktopPrinting } from "../src/printing/desktop-check.mjs";
@@ -22,6 +26,7 @@ import {
   PDFDocument,
   PDFName,
   PDFDict,
+  PDFHexString,
   PDFString,
   PDFArray,
   PDFNumber,
@@ -1036,7 +1041,7 @@ try {
     await duplicateZip.file("project.json").async("string"),
   );
   assert.deepEqual(duplicateProject.pageOrder, [0, 2, 1]);
-  assert.equal(duplicateProject.version, 12);
+  assert.equal(duplicateProject.version, 13);
   assert.equal(duplicateProject.markups.length, 4);
   assert.equal(new Set(duplicateProject.markups.map((m) => m.id)).size, 4);
   assert.deepEqual(
@@ -1267,7 +1272,7 @@ try {
     "Hand/polylength desktop workflow passed: pan, zoom, X/Y scales, fractional precision, individual caption positioning and rotation, undo/redo, native project and annotated PDF round trips, and flattened PDF export.",
   );
   await verifyRadialMeasurements(page);
-  const saveRadialFile = async (filename, command, notice) => {
+  const saveMeasurementFile = async (filename, command, notice) => {
     const target = path.join(outputDirectory, filename);
     await app.evaluate(({ dialog }, filePath) => {
       dialog.showSaveDialog = async () => ({ canceled: false, filePath });
@@ -1276,7 +1281,7 @@ try {
     await page.getByText(notice).waitFor();
     return target;
   };
-  const radialProject = await saveRadialFile(
+  const radialProject = await saveMeasurementFile(
     "directional-dimensions.ops",
     "Save project",
     "Editable project saved",
@@ -1285,13 +1290,13 @@ try {
   await page.getByText("Document opened locally", { exact: true }).waitFor();
   await expectRadialCaptions(page);
   await page.getByLabel("PDF export mode").selectOption("annotations");
-  const radialNative = await saveRadialFile(
+  const radialNative = await saveMeasurementFile(
     "directional-annotations.pdf",
     "Export PDF",
     /^PDF exported with editable annotation objects/,
   );
   await page.getByLabel("PDF export mode").selectOption("flattened");
-  const radialFlat = await saveRadialFile(
+  const radialFlat = await saveMeasurementFile(
     "directional-flattened.pdf",
     "Export PDF",
     /^PDF exported with visible markups flattened/,
@@ -1303,6 +1308,61 @@ try {
   await expectRadialCaptions(page);
   console.log(
     "Radius and diameter desktop workflow passed: live directional measurements on rotated cropped UserUnit paper, anisotropic calibration, endpoint and caption edits, undo, project and annotated PDF reopen, and flattened PDF export.",
+  );
+  console.log("Checking polylength rise/drop and both PDF exports.");
+  const riseOriginal = await verifyRiseDrop(page);
+  const riseProject = await saveMeasurementFile(
+    "riser-conduit.ops",
+    "Save project",
+    "Editable project saved",
+  );
+  const riseArchive = await JSZip.loadAsync(await fs.readFile(riseProject));
+  assert.deepEqual(
+    await riseArchive.file("document.pdf").async("uint8array"),
+    riseOriginal,
+  );
+  const storedRise = JSON.parse(
+    await riseArchive.file("project.json").async("string"),
+  );
+  assert.equal(storedRise.version, 13);
+  assert.equal(storedRise.markups[0].riseDropMeters, 6 * 0.3048);
+  await page.getByLabel("Open PDF or project").setInputFiles(riseProject);
+  await page.getByText("Document opened locally", { exact: true }).waitFor();
+  await expectRiseDropCaptions(page);
+  await page.getByLabel("PDF export mode").selectOption("annotations");
+  const riseNative = await saveMeasurementFile(
+    "riser-annotated.pdf",
+    "Export PDF",
+    /^PDF exported with editable annotation objects/,
+  );
+  const risePDF = await PDFDocument.load(await fs.readFile(riseNative));
+  const riseAnnotation = risePDF.context.lookup(
+    risePDF.getPage(0).node.Annots().get(0),
+    PDFDict,
+  );
+  assert.equal(
+    riseAnnotation.lookup(PDFName.of("Subtype"), PDFName).asString(),
+    "/PolyLine",
+  );
+  assert.equal(riseAnnotation.has(PDFName.of("IT")), false);
+  assert.equal(riseAnnotation.has(PDFName.of("Measure")), false);
+  assert.match(
+    riseAnnotation.lookup(PDFName.of("Contents"), PDFHexString).decodeText(),
+    /Rise\/drop 6'-0"/,
+  );
+  await page.getByLabel("PDF export mode").selectOption("flattened");
+  const riseFlat = await saveMeasurementFile(
+    "riser-flattened.pdf",
+    "Export PDF",
+    /^PDF exported with visible markups flattened/,
+  );
+  const flatRisePDF = await PDFDocument.load(await fs.readFile(riseFlat));
+  assert.equal(flatRisePDF.getPage(0).node.Annots()?.size() ?? 0, 0);
+  await page.getByLabel("Open PDF or project").setInputFiles(riseNative);
+  await page.getByText("Document opened locally", { exact: true }).waitFor();
+  await expectRiseDropCaptions(page);
+  console.log(
+    "Polylength rise/drop passed with anisotropic calibration, unit switching, undo and reset, recalculation, project and annotated PDF reopen, and flattened export.",
   );
   console.log("Checking desktop printing and print-window cleanup.");
   await verifyDesktopPrinting(app, page);

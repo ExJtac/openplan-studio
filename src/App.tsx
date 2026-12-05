@@ -1,6 +1,7 @@
 import { useHandNavigation } from "./viewing/useHandNavigation";
 import { fixedVertexCounts, vertexTools } from "./viewing/drawing-gestures";
 import MeasurementCaptionProperties from "./viewing/MeasurementCaptionProperties";
+import RiseDropProperties from "./viewing/RiseDropProperties";
 import {
   hasMeasurementCaptions,
   type CaptionTarget,
@@ -1687,7 +1688,7 @@ export default function App({
       return;
     }
     if (tool === "text-select") return;
-    if (e.key === "Enter") {
+    if (e.key === "Enter" && draftRef.current) {
       e.preventDefault();
       finish();
     }
@@ -2733,6 +2734,20 @@ export default function App({
                     onEdit={edit}
                   />
                 )}
+              {selectedMarkup?.kind === "polyline" && (
+                <RiseDropProperties
+                  key={selectedMarkup.id}
+                  markup={selectedMarkup}
+                  pageScale={project.scales[page]}
+                  disabled={!!busy}
+                  onApply={(meters) => {
+                    if (busyRef.current) return false;
+                    if (meters !== (selectedMarkup.riseDropMeters ?? 0))
+                      edit({ riseDropMeters: meters || undefined });
+                    return true;
+                  }}
+                />
+              )}
               <label>
                 Author
                 <input

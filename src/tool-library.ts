@@ -2,6 +2,7 @@ import { isTextMarkupKind } from "./text-markup";
 import { z } from "zod";
 import {
   markupSchema,
+  hasRiseDropField,
   isRadialMeasurementKind,
   requiresCalibrationSnapshot,
   scaleSchema,
@@ -76,11 +77,19 @@ export type ToolSet = z.infer<typeof toolSetSchema>;
 export const toolLibrarySchema = z
   .object({
     format: z.literal("openplan-tools"),
-    version: z.union([z.literal(1), z.literal(2), z.literal(3)]),
+    version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]),
     sets: z.array(toolSetSchema).min(1),
   })
   .superRefine((library, ctx) => {
     const tools = library.sets.flatMap((s) => s.tools);
+    if (
+      library.version < 4 &&
+      tools.some((tool) => tool.markups.some(hasRiseDropField))
+    )
+      ctx.addIssue({
+        code: "custom",
+        message: "Polylength rise/drop requires tool library version 4.",
+      });
     if (
       library.version < 3 &&
       tools.some((tool) =>
@@ -104,13 +113,13 @@ export const toolLibrarySchema = z
     if (new Set(tools.map((t) => t.id)).size !== tools.length)
       ctx.addIssue({ code: "custom", message: "Tool IDs must be unique." });
   })
-  .transform((library) => ({ ...library, version: 3 as const }));
+  .transform((library) => ({ ...library, version: 4 as const }));
 export type ToolLibrary = z.infer<typeof toolLibrarySchema>;
 export const toolLibraryKey = "openplan.tool-library.v1";
 export function emptyToolLibrary(): ToolLibrary {
   return {
     format: "openplan-tools",
-    version: 3,
+    version: 4,
     sets: [
       {
         id: crypto.randomUUID(),

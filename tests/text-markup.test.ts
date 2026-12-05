@@ -103,7 +103,7 @@ test("format 9 projects preserve text annotations and reject them under legacy f
     );
   expect(
     projectSchema.parse({ ...emptyProject("old.pdf"), version: 8 }).version,
-  ).toBe(12);
+  ).toBe(13);
 });
 test("current and legacy text-aware clipboard and drawing tools preserve all text fragments", () => {
   const m = {
@@ -114,7 +114,7 @@ test("current and legacy text-aware clipboard and drawing tools preserve all tex
   const frame = { transform: [0, 2, 2, 0, -40, -20], width: 600, height: 800 };
   const captured = captureMarkups(project, [m], frame)[0];
   const payload = copyMarkups(project, [m], frame);
-  expect(JSON.parse(payload).version).toBe(4);
+  expect(JSON.parse(payload).version).toBe(5);
   expect(
     pasteMarkups(
       JSON.stringify({ ...JSON.parse(payload), version: 3 }),
@@ -166,9 +166,9 @@ test("current and legacy text-aware clipboard and drawing tools preserve all tex
   expect(
     parseToolLibrary(JSON.stringify({ ...emptyToolLibrary(), version: 1 }))
       .version,
-  ).toBe(3);
+  ).toBe(4);
 });
-test("metadata versions 4 and 5 bind text annotation data; metadata version 3 rejects text kinds", async () => {
+test("current and legacy metadata preserve text annotations starting with version 4", async () => {
   const pdf = await PDFDocument.create(),
     page = pdf.addPage([200, 200]);
   const annotation = pdf.context.obj({
@@ -186,14 +186,17 @@ test("metadata versions 4 and 5 bind text annotation data; metadata version 3 re
   const data = JSON.parse(
     annotation.lookup(PDFName.of("OpenPlan"), PDFHexString).decodeText(),
   );
-  expect(data.version).toBe(5);
-  annotation.set(
-    PDFName.of("OpenPlan"),
-    PDFHexString.fromText(JSON.stringify({ ...data, version: 4 })),
-  );
-  expect(
-    (await inspectAnnotations(await pdf.save(), "v4.pdf")).coverage.editable,
-  ).toBe(1);
+  expect(data.version).toBe(6);
+  for (const version of [4, 5]) {
+    annotation.set(
+      PDFName.of("OpenPlan"),
+      PDFHexString.fromText(JSON.stringify({ ...data, version })),
+    );
+    expect(
+      (await inspectAnnotations(await pdf.save(), `v${version}.pdf`)).coverage
+        .editable,
+    ).toBe(1);
+  }
   data.version = 3;
   annotation.set(
     PDFName.of("OpenPlan"),

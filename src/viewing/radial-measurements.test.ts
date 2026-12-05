@@ -104,13 +104,16 @@ test("updated project, clipboard and tool-library formats preserve radial kinds 
   expect(projectSchema.safeParse({ ...project, version: 11 }).success).toBe(
     false,
   );
+  expect(projectSchema.parse({ ...project, version: 12 }).markups).toEqual(
+    project.markups,
+  );
   const old = {
     ...project,
     version: 11,
     markups: [{ ...radius, kind: "length" }],
   };
   expect(projectSchema.parse(old)).toMatchObject({
-    version: 12,
+    version: 13,
     markups: old.markups,
   });
   const source = {
@@ -120,7 +123,12 @@ test("updated project, clipboard and tool-library formats preserve radial kinds 
   };
   const target = { transform: [0, 2, 2, 0, -60, -30], width: 500, height: 800 };
   const clipboard = JSON.parse(copyMarkups(project, project.markups, source));
-  expect(clipboard.version).toBe(4);
+  expect(clipboard.version).toBe(5);
+  expect(
+    pasteMarkups(JSON.stringify({ ...clipboard, version: 4 }), target, 1).map(
+      (m) => m.kind,
+    ),
+  ).toEqual(["radius", "diameter"]);
   expect(() =>
     pasteMarkups(JSON.stringify({ ...clipboard, version: 3 }), target, 1),
   ).toThrow(/unsupported/);
@@ -129,7 +137,10 @@ test("updated project, clipboard and tool-library formats preserve radial kinds 
   library.sets[0].tools.push(
     saveTool("Directional pair", project, project.markups, source),
   );
-  expect(library.version).toBe(3);
+  expect(library.version).toBe(4);
+  expect(parseToolLibrary(JSON.stringify({ ...library, version: 3 }))).toEqual(
+    library,
+  );
   expect(() =>
     parseToolLibrary(JSON.stringify({ ...library, version: 2 })),
   ).toThrow(/supported/);
@@ -177,7 +188,14 @@ test("bound PDF metadata restores radial kinds and preserves stale or incompatib
   const metadataKey = PDFName.of("OpenPlan");
   const originalMetadata = dict.lookup(metadataKey, PDFHexString);
   const metadata = JSON.parse(originalMetadata.decodeText());
-  expect(metadata.version).toBe(5);
+  expect(metadata.version).toBe(6);
+  dict.set(
+    metadataKey,
+    PDFHexString.fromText(JSON.stringify({ ...metadata, version: 5 })),
+  );
+  expect(
+    (await inspectAnnotations(await pdf.save(), "v5.pdf")).project.markups,
+  ).toEqual([radius]);
   dict.set(
     metadataKey,
     PDFHexString.fromText(JSON.stringify({ ...metadata, version: 4 })),

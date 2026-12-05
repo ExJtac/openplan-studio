@@ -14,6 +14,7 @@ import {
   dimensionLabel,
   appearanceStyle,
   isRadialMeasurementKind,
+  polylengthLabels,
   measurementKinds,
   markupScale,
   type Markup,
@@ -122,9 +123,20 @@ export async function appendAnnotations(
     const color = [1, 3, 5].map(
       (i) => parseInt(m.color.slice(i, i + 2), 16) / 255,
     );
-    const contents = measurementKinds.has(m.kind)
-      ? [dimensionLabel(m, scale), m.text].filter(Boolean).join("\n")
-      : m.text;
+    const withRise = m.kind === "polyline" && (m.riseDropMeters ?? 0) > 0;
+    const parts = withRise ? polylengthLabels(m, scale) : undefined;
+    const contents = parts
+      ? [
+          `Plan length ${parts.plan}`,
+          `Rise/drop ${parts.riseDrop}`,
+          `Total ${parts.total}`,
+          m.text,
+        ]
+          .filter(Boolean)
+          .join("\n")
+      : measurementKinds.has(m.kind)
+        ? [dimensionLabel(m, scale), m.text].filter(Boolean).join("\n")
+        : m.text;
     const values = {
       Type: "Annot",
       Subtype: subtypes[m.kind],
@@ -204,19 +216,19 @@ export async function appendAnnotations(
     }
     const lineDimension =
       m.kind === "length" || isRadialMeasurementKind(m.kind);
-    const intent = lineDimension
-      ? "LineDimension"
-      : ["polyline", "perimeter"].includes(m.kind)
-        ? "PolyLineDimension"
-        : m.kind === "area"
-          ? "PolygonDimension"
-          : undefined;
-    if (intent) dict.set(PDFName.of("IT"), PDFName.of(intent));
-    if (
-      scale &&
-      (lineDimension || ["polyline", "area", "perimeter"].includes(m.kind))
-    ) {
-      dict.set(PDFName.of("Measure"), measureDictionary(context, scale));
+    const intent = withRise
+      ? undefined
+      : lineDimension
+        ? "LineDimension"
+        : ["polyline", "perimeter"].includes(m.kind)
+          ? "PolyLineDimension"
+          : m.kind === "area"
+            ? "PolygonDimension"
+            : undefined;
+    if (intent) {
+      dict.set(PDFName.of("IT"), PDFName.of(intent));
+      if (scale)
+        dict.set(PDFName.of("Measure"), measureDictionary(context, scale));
     }
     await setAnnotationMetadata(dict, context, m, scale);
     page.node.addAnnot(context.register(dict));

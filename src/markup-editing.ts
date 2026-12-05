@@ -8,6 +8,7 @@ import {
 import { z } from "zod";
 import {
   markupSchema,
+  hasRiseDropField,
   isRadialMeasurementKind,
   requiresCalibrationSnapshot,
   freezeCalibration,
@@ -55,10 +56,21 @@ export function applyMarkupEdits(
 const clipboardSchema = z
   .object({
     format: z.literal("openplan-markups"),
-    version: z.union([z.literal(1), z.literal(2), z.literal(3), z.literal(4)]),
+    version: z.union([
+      z.literal(1),
+      z.literal(2),
+      z.literal(3),
+      z.literal(4),
+      z.literal(5),
+    ]),
     markups: z.array(markupSchema).min(1),
   })
   .superRefine((data, ctx) => {
+    if (data.version < 5 && data.markups.some(hasRiseDropField))
+      ctx.addIssue({
+        code: "custom",
+        message: "Polylength rise/drop requires clipboard version 5.",
+      });
     if (
       data.version < 4 &&
       data.markups.some((m) => isRadialMeasurementKind(m.kind))
@@ -106,7 +118,7 @@ export function copyMarkups(project: Project, marks: Markup[], frame: Frame) {
   return JSON.stringify(
     clipboardSchema.parse({
       format: "openplan-markups",
-      version: 4,
+      version: 5,
       markups: captureMarkups(project, marks, frame),
     }),
   );

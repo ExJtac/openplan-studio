@@ -1948,7 +1948,8 @@ td:first-child {
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
-.measurement-captions {
+.measurement-captions,
+.rise-drop-properties {
   border: 1px solid #ccd3dc;
   border-radius: 6px;
   padding: 8px;
@@ -1957,4 +1958,34 @@ td:first-child {
 }
 .measurement-captions > button {
   justify-self: start;
+}
+.rise-drop-properties {
+  min-inline-size: 0;
+}
+.rise-drop-properties,
+.rise-drop-editor {
+  grid-template-columns: minmax(0, 1fr);
+}
+.rise-drop-values {
+  display: grid;
+  grid-template-columns: 1fr minmax(0, 1fr);
+  gap: 4px 8px;
+  margin: 0;
+}
+.rise-drop-values dd {
+  margin: 0;
+  text-align: right;
+  overflow-wrap: anywhere;
+  font-variant-numeric: tabular-nums;
+}
+.rise-drop-editor {
+  display: grid;
+  gap: 6px;
+}
+.rise-drop-fields {
+  align-items: end;
+}
+.rise-drop-actions {
+  flex-wrap: wrap;
+  gap: 6px;
 }

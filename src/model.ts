@@ -41,8 +41,15 @@ export function isRadialMeasurementKind(
 ): kind is "radius" | "diameter" {
   return kind === "radius" || kind === "diameter";
 }
+export function hasRiseDropField(markup: unknown): boolean {
+  return !!markup && typeof markup === "object" && "riseDropMeters" in markup;
+}
 export const units = { ft: 0.3048, in: 0.0254, m: 1, mm: 0.001 };
 export type Unit = keyof typeof units;
+// Remove binary conversion noise from editable text without changing metres.
+export function physicalDistanceText(meters: number, unit: Unit) {
+  return String(Number((meters / units[unit]).toPrecision(15)));
+}
 export const measurementDisplaySchema = z.object({
   lengthFormat: z.enum(["decimal", "feet-inches"]).optional(),
   decimalPlaces: z.number().int().min(0).max(6).optional(),
@@ -128,6 +135,7 @@ export const markupSchema = z
     layer: z.string(),
     created: z.string(),
     depthMeters: z.number().nonnegative().finite(),
+    riseDropMeters: z.number().nonnegative().finite().optional(),
     calibration: calibrationSchema.optional(),
     groupPath: z
       .array(
@@ -137,6 +145,12 @@ export const markupSchema = z
       .optional(),
   })
   .superRefine((m, ctx) => {
+    if (hasRiseDropField(m) && m.kind !== "polyline")
+      ctx.addIssue({
+        code: "custom",
+        path: ["riseDropMeters"],
+        message: "Rise/drop belongs to a polylength measurement.",
+      });
     if (
       m.captionPlacements &&
       (!hasMeasurementCaptions(m.kind) ||
@@ -248,10 +262,11 @@ const sourceDocumentSchema = z.object({
   digest: z.string().regex(/^[a-f0-9]{64}$/),
   pageCount: z.number().int().positive(),
 });
+const currentProjectVersion = 13;
 const currentProjectSchema = z
   .object({
     format: z.literal("openplan-studio"),
-    version: z.literal(12),
+    version: z.literal(currentProjectVersion),
     viewportSources: z
       .record(z.string().regex(/^(0|[1-9]\d*)$/), viewportSourceSchema)
       .default({}),
@@ -510,11 +525,21 @@ const legacySourcesSchema = z
 export const projectSchema = z
   .preprocess((value, ctx) => {
     if (value && typeof value === "object" && "version" in value) {
-      if (value.version === 12) return value;
+      if (value.version === currentProjectVersion) return value;
+      const markups =
+        "markups" in value && Array.isArray(value.markups) ? value.markups : [];
+      if (markups.some(hasRiseDropField)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["markups"],
+          message: "Polylength rise/drop requires project format 13.",
+        });
+        return z.NEVER;
+      }
+      if (value.version === 12)
+        return { ...value, version: currentProjectVersion };
       if (
-        "markups" in value &&
-        Array.isArray(value.markups) &&
-        value.markups.some(
+        markups.some(
           (m) => m && typeof m === "object" && isRadialMeasurementKind(m.kind),
         )
       ) {
@@ -526,7 +551,8 @@ export const projectSchema = z
         });
         return z.NEVER;
       }
-      if (value.version === 11) return { ...value, version: 12 };
+      if (value.version === 11)
+        return { ...value, version: currentProjectVersion };
     }
     if (
       value &&
@@ -541,7 +567,7 @@ export const projectSchema = z
       "version" in value &&
       value.version === 10
     )
-      return { ...value, version: 12 };
+      return { ...value, version: currentProjectVersion };
     const upgraded = upgradeLegacyProject(value);
     if (
       !upgraded ||
@@ -552,7 +578,8 @@ export const projectSchema = z
       return value;
     const legacy = upgraded as Record<string, unknown>;
     if (legacy.pageSources !== undefined) return value;
-    if (legacy.sourceDocuments === undefined) return { ...legacy, version: 12 };
+    if (legacy.sourceDocuments === undefined)
+      return { ...legacy, version: currentProjectVersion };
     const parsed = legacySourcesSchema.safeParse(legacy.sourceDocuments);
     if (!parsed.success) {
       ctx.addIssue({
@@ -565,7 +592,7 @@ export const projectSchema = z
     }
     return {
       ...legacy,
-      version: 12,
+      version: currentProjectVersion,
       sourceDocuments: parsed.data.map(
         ({ pageStart: _start, ...source }) => source,
       ),
@@ -584,7 +611,7 @@ export const projectSchema = z
 export type Project = z.infer<typeof projectSchema>;
 export const emptyProject = (name: string): Project => ({
   format: "openplan-studio",
-  version: 12,
+  version: currentProjectVersion,
   sheetRevisions: [],
   scaleRegions: [],
   viewportSources: {},
@@ -730,20 +757,39 @@ export const measurementKinds = new Set<Kind>([
 export function requiresCalibrationSnapshot(kind: Kind) {
   return kind !== "count" && measurementKinds.has(kind);
 }
+function pointsInMeters(points: Point[], scale: Scale) {
+  const origin = points[0];
+  return points.map((p) => ({
+    x: (p.x - origin.x) * scale.metersPerPoint,
+    y: (p.y - origin.y) * (scale.metersPerPointY ?? scale.metersPerPoint),
+  }));
+}
+export function polylengthBreakdown(m: Markup, pageScale?: Scale) {
+  if (m.kind !== "polyline") return null;
+  const scale = markupScale(m, pageScale);
+  if (!scale) return null;
+  const planMeters = pathLength(pointsInMeters(m.points, scale));
+  const riseDropMeters = m.riseDropMeters ?? 0;
+  const factor = 1 / units[scale.unit];
+  return {
+    plan: planMeters * factor,
+    riseDrop: riseDropMeters * factor,
+    total: (planMeters + riseDropMeters) * factor,
+    scale,
+  };
+}
 export function measurement(
   m: Markup,
   scale?: Scale,
 ): { value: number; unit: string } | null {
   if (m.kind === "count") return { value: 1, unit: "count" };
   if (m.calibration?.kind === "unresolved") return null;
+  if (m.kind === "polyline") {
+    const parts = polylengthBreakdown(m, scale);
+    return parts ? { value: parts.total, unit: parts.scale.unit } : null;
+  }
   scale = markupScale(m, scale);
-  const origin = m.points[0];
-  const scaledPoints = scale
-    ? m.points.map((p) => ({
-        x: (p.x - origin.x) * scale.metersPerPoint,
-        y: (p.y - origin.y) * (scale.metersPerPointY ?? scale.metersPerPoint),
-      }))
-    : m.points;
+  const scaledPoints = scale ? pointsInMeters(m.points, scale) : m.points;
   if (m.kind === "angle") return { value: angle(scaledPoints), unit: "°" };
   if (!measurementKinds.has(m.kind) || !scale) return null;
   const factor = 1 / units[scale.unit];
@@ -802,6 +848,24 @@ export function dimensionLabel(m: Markup, scale?: Scale) {
   const value = label(m, scale);
   if (!isRadialMeasurementKind(m.kind)) return value;
   return `${m.kind === "radius" ? "R" : "⌀"} ${value}`;
+}
+export function polylengthLabels(m: Markup, pageScale?: Scale) {
+  const parts = polylengthBreakdown(m, pageScale);
+  if (!parts) {
+    const missing = label(m, pageScale);
+    return {
+      plan: missing,
+      riseDrop: `${physicalDistanceText(m.riseDropMeters ?? 0, "m")} m`,
+      total: missing,
+    };
+  }
+  const format = (value: number) =>
+    formatMeasurement({ value, unit: parts.scale.unit }, parts.scale);
+  return {
+    plan: format(parts.plan),
+    riseDrop: format(parts.riseDrop),
+    total: format(parts.total),
+  };
 }
 export function calibrate(a: Point, b: Point, real: number, unit: Unit): Scale {
   const d = distance(a, b);
