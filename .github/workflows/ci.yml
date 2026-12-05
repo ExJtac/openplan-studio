@@ -35,9 +35,11 @@ jobs:
       - run: npm run test:e2e
       - name: Desktop smoke (Linux)
         if: runner.os == 'Linux'
+        timeout-minutes: 10
         run: xvfb-run -a node scripts/desktop-smoke.mjs
       - name: Desktop smoke (macOS and Windows)
         if: runner.os != 'Linux'
+        timeout-minutes: 10
         run: node scripts/desktop-smoke.mjs
       - name: Package unsigned desktop builds
         run: npm run package -- --publish never
@@ -45,9 +47,11 @@ jobs:
           CSC_IDENTITY_AUTO_DISCOVERY: "false"
       - name: Packaged app smoke (Linux)
         if: runner.os == 'Linux'
+        timeout-minutes: 10
         run: xvfb-run -a node scripts/packaged-smoke.mjs
       - name: Packaged app smoke (macOS and Windows)
         if: runner.os != 'Linux'
+        timeout-minutes: 10
         run: node scripts/packaged-smoke.mjs
       - name: Installed app smoke (Linux)
         if: runner.os == 'Linux'
@@ -68,7 +72,7 @@ jobs:
             ${{ env.OPENPLAN_RELEASE_DIR }}/*.deb
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
-        if: failure() && env.OPENPLAN_TEST_DIR != ''
+        if: (failure() || cancelled()) && env.OPENPLAN_TEST_DIR != ''
         with:
           name: diagnostics-${{ runner.os }}
           path: ${{ env.OPENPLAN_TEST_DIR }}/

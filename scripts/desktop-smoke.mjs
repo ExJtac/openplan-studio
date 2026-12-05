@@ -31,6 +31,11 @@ import { ensureArtifacts } from "./artifacts.cjs";
 const outputDirectory = path.join(ensureArtifacts().tests, "desktop");
 await fs.mkdir(outputDirectory, { recursive: true });
 const profile = await fs.mkdtemp(path.join(outputDirectory, "profile-"));
+console.log(
+  process.env.OPENPLAN_EXECUTABLE
+    ? "Launching the supplied application executable."
+    : "Launching the source application with Electron.",
+);
 const app = await electron.launch({
   args: [
     ...(process.env.OPENPLAN_EXECUTABLE ? [] : ["."]),
@@ -40,6 +45,7 @@ const app = await electron.launch({
     ? { executablePath: process.env.OPENPLAN_EXECUTABLE }
     : {}),
 });
+console.log("Electron launched. Opening the sample workspace.");
 try {
   assert.equal(
     path.resolve(await app.evaluate(({ app }) => app.getPath("userData"))),
@@ -86,6 +92,9 @@ try {
     contextIsolation: true,
     nodeIntegration: false,
   });
+  console.log(
+    "Sample workspace ready. Checking native saving, PDF export, and sheet operations.",
+  );
   await page.getByRole("button", { name: "Count", exact: true }).click();
   await page
     .getByTestId("drawing-surface")
@@ -186,6 +195,7 @@ try {
   assert.equal(await page.locator(".page-card").count(), 4);
   assert.equal(await page.locator("tbody tr").count(), 2);
   await page.screenshot({ path: path.join(outputDirectory, "app.png") });
+  console.log("Checking PDF navigation, crops, and measurement calibration.");
   const navigation = await PDFDocument.create();
   navigation.addPage([400, 300]);
   const detail = navigation.addPage([400, 300]);
@@ -577,6 +587,9 @@ try {
   await page.getByLabel("Open PDF or project").setInputFiles(output);
   await page.getByText("Document opened locally", { exact: true }).waitFor();
   assert.match(await page.locator("tbody tr").innerText(), /40 m/);
+  console.log(
+    "Checking the native clipboard, markup selection, and tool library.",
+  );
   await app.evaluate(async ({ clipboard, ClipboardItem }) => {
     globalThis.__openplanSavedClipboard = await Promise.all(
       (await clipboard.read())
@@ -717,6 +730,7 @@ try {
   await app.evaluate(({ dialog }) => {
     dialog.showMessageBoxSync = () => 1;
   });
+  console.log("Checking renderer reload and native document commands.");
   await page.reload();
   await verifyDesktopDocuments(app, page, outputDirectory);
   await page.getByLabel("Open PDF or project").setInputFiles(groupOutput);
@@ -743,6 +757,7 @@ try {
   );
   // Exercise the text layer and real clipboard through both toolbar and native
   // Edit/Copy. The existing clipboard snapshot is restored by the outer owner.
+  console.log("Checking PDF text workflows and sheet authoring.");
   const textPDF = await PDFDocument.create();
   textPDF
     .addPage([600, 400])
@@ -1195,6 +1210,7 @@ try {
   const restoredCrops = { ...revisionsProject.crops };
   for (const index of revisionsProject.pageOrder) delete restoredCrops[index];
   assert.deepEqual((await readBatchCrop()).project.crops, restoredCrops);
+  console.log("Checking native bookmark, named destination, and link editing.");
   await verifyDesktopNavigationEditing(
     app,
     page,
@@ -1288,6 +1304,7 @@ try {
   console.log(
     "Radius and diameter desktop workflow passed: live directional measurements on rotated cropped UserUnit paper, anisotropic calibration, endpoint and caption edits, undo, project and annotated PDF reopen, and flattened PDF export.",
   );
+  console.log("Checking desktop printing and print-window cleanup.");
   await verifyDesktopPrinting(app, page);
   console.log(
     "Desktop printing passed: current/selected/all included sheets, working order, crop/rotation/UserUnit physical sizes, visible markups and native print flags, cancellation, failure and window cleanup. Physical printer dispatch was intercepted.",
@@ -1295,6 +1312,7 @@ try {
   assert.deepEqual(errors, []);
 } finally {
   try {
+    console.log("Restoring the verifier's clipboard state.");
     await app.evaluate(async ({ clipboard }) => {
       if (
         globalThis.__openplanSavedClipboard &&
@@ -1309,11 +1327,14 @@ try {
     try {
       // The verifier owns these generated test documents; discard any remaining
       // unsaved test edits when closing instead of blocking on a native dialog.
+      console.log("Preparing the workspace to close.");
       await app.evaluate(({ dialog }) => {
         dialog.showMessageBoxSync = () => 1;
       });
     } finally {
+      console.log("Closing Electron.");
       await app.close();
+      console.log("Electron closed. Removing the isolated profile.");
       await fs.rm(profile, { recursive: true, force: true });
     }
   }
