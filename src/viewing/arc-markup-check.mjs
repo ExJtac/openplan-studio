@@ -109,6 +109,8 @@ export async function verifyArcMarkup(page, capture) {
   const arcRow = rows.filter({ hasText: "Clearance arc" });
   const realPath = surface.locator(":scope > g > [data-arc-markup]");
   const status = page.getByLabel("Arc placement");
+  const sidebar = page.locator(".right-panel:visible");
+  const workspace = page.locator(".viewport:visible");
   const staged = surface.getByTestId("arc-placement-point");
   const snap = page.getByRole("checkbox", {
     name: "Snap to Markup",
@@ -142,8 +144,36 @@ export async function verifyArcMarkup(page, capture) {
     page.locator(".view-controls").getByText("100%", { exact: true }),
   ).toBeVisible();
   await expect(snap).not.toBeChecked();
+  await rows.filter({ hasText: "Snap endpoint" }).click();
+  await expect(sidebar).toContainText("Markup properties");
+  const sidebarScroll = await sidebar.evaluate((node) => {
+    node.scrollTop = node.scrollHeight;
+    return node.scrollTop;
+  });
+  if (await page.evaluate(() => innerWidth <= 980 && innerHeight <= 700))
+    expect(sidebarScroll).toBeGreaterThan(0);
   await button("Arc").press("Enter");
+  await expect(sidebar).toContainText("Tool properties");
   await expect(status).toHaveText("Choose the start point");
+  const workspaceBounds = await workspace.boundingBox();
+  const expectUnobstructedPlacement = async () => {
+    await expect(status).toBeInViewport({ ratio: 1 });
+    const [instruction, panel, clip] = await Promise.all([
+      status.boundingBox(),
+      sidebar.boundingBox(),
+      workspace.boundingBox(),
+    ]);
+    expect(instruction.x).toBeGreaterThanOrEqual(clip.x + clip.width);
+    expect(instruction.x + instruction.width).toBeLessThanOrEqual(
+      panel.x + panel.width,
+    );
+    expect(instruction.y).toBeGreaterThanOrEqual(panel.y);
+    expect(instruction.y + instruction.height).toBeLessThanOrEqual(
+      panel.y + panel.height,
+    );
+    expect(clip).toEqual(workspaceBounds);
+  };
+  await expectUnobstructedPlacement();
   await click(from);
   await expect(status).toHaveText("Choose a point on the arc");
   await click(from);
@@ -173,6 +203,8 @@ export async function verifyArcMarkup(page, capture) {
   await expect(realPath).toHaveCount(0);
   await click(invalidEnd);
   await expect(status.getByRole("alert")).toContainText("off the line");
+  await expectUnobstructedPlacement();
+  await expect(surface).toBeFocused();
   await expect(rows).toHaveCount(1);
   await expect(button("Undo")).toBeDisabled();
   await page.keyboard.press("Backspace");
@@ -191,11 +223,16 @@ export async function verifyArcMarkup(page, capture) {
   await click({ x: from.x + 6, y: from.y });
   await expect(staged.first()).toHaveAttribute("cx", "124");
   await click(through);
+  await click(invalidEnd);
+  await expect(status.getByRole("alert")).toContainText("off the line");
   await hover(end);
+  await expect(realPath).toHaveCount(1);
+  await expectUnobstructedPlacement();
   if (capture) await capture("placement");
   await click(end);
   await expect(rows).toHaveCount(2);
   await expect(status).toHaveText("Choose the start point");
+  await expect(status.getByRole("alert")).toHaveCount(0);
   await expect(staged).toHaveCount(0);
   await expect(realPath).toHaveCount(1);
   await snap.uncheck();

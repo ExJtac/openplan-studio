@@ -2835,20 +2835,6 @@ export default function App({
               )}
             </div>
           )}
-          {doc && tool === "arc" && (
-            <output aria-label="Arc placement" className="live-measurement">
-              <strong>
-                {
-                  arcPlacementSteps[
-                    draft?.kind === "arc" ? draft.points.length : 0
-                  ]
-                }
-              </strong>
-              {arcPlacementError && (
-                <span role="alert">{arcPlacementError}</span>
-              )}
-            </output>
-          )}
           {draft &&
             vertexTools.has(tool) &&
             measurementKinds.has(draft.kind) &&
@@ -3164,6 +3150,23 @@ export default function App({
                 : (tools.find((t) => t[0] === tool)?.[1] ?? "Calibrate")}
             </span>
           </div>
+          {doc && tool === "arc" && (
+            <output
+              aria-label="Arc placement"
+              className="properties arc-placement"
+            >
+              <strong>
+                {
+                  arcPlacementSteps[
+                    draft?.kind === "arc" ? draft.points.length : 0
+                  ]
+                }
+              </strong>
+              {arcPlacementError && (
+                <span role="alert">{arcPlacementError}</span>
+              )}
+            </output>
+          )}
           {selectedMarkups.length > 1 ? (
             <MultiMarkupProperties
               marks={selectedMarkups}
