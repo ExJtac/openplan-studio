@@ -11,6 +11,7 @@ import {
   markupSchema,
   hasCutoutField,
   hasAdvancedCutoutGeometry,
+  hasEllipseCutoutGeometry,
   usesWallArea,
   hasRiseDropField,
   isRadialMeasurementKind,
@@ -81,10 +82,16 @@ const clipboardSchema = z
       z.literal(6),
       z.literal(7),
       z.literal(8),
+      z.literal(9),
     ]),
     markups: z.array(markupSchema).min(1),
   })
   .superRefine((data, ctx) => {
+    if (data.version < 9 && data.markups.some(hasEllipseCutoutGeometry))
+      ctx.addIssue({
+        code: "custom",
+        message: "Ellipse cutouts require clipboard version 9.",
+      });
     if (data.version < 7 && data.markups.some(usesWallArea))
       ctx.addIssue({
         code: "custom",
@@ -157,7 +164,7 @@ export function copyMarkups(project: Project, marks: Markup[], frame: Frame) {
   return JSON.stringify(
     clipboardSchema.parse({
       format: "openplan-markups",
-      version: 8,
+      version: 9,
       markups: captureMarkups(project, marks, frame),
     }),
   );

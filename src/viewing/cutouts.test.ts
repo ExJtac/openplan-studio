@@ -87,8 +87,11 @@ function cutoutOffsets(markup: Markup, matrix: number[]) {
   const [a, b, c, d] = matrix;
   const paperScale = transformScale(markupScale(markup)!, matrix);
   const origin = markup.points[0];
-  return markup.cutouts!.flatMap((ring) =>
-    ring.flatMap((point) => {
+  return markup.cutouts!.flatMap((cutout) =>
+    (Array.isArray(cutout)
+      ? cutout
+      : [cutout.center, cutout.axisA, cutout.axisB]
+    ).flatMap((point) => {
       const x = point.x - origin.x,
         y = point.y - origin.y;
       return [
@@ -506,9 +509,9 @@ test("transfers move all rings, preserve quantities, and prevent legacy format c
   expect(
     projectSchema.parse({ ...base, version: 13, markups: [unmodified] })
       .version,
-  ).toBe(16);
+  ).toBe(17);
   const payload = JSON.parse(copyMarkups(base, [mark], from));
-  expect(payload.version).toBe(8);
+  expect(payload.version).toBe(9);
   expect(() =>
     pasteMarkups(JSON.stringify({ ...payload, version: 5 }), to, 1),
   ).toThrow(/invalid/);
@@ -517,7 +520,7 @@ test("transfers move all rings, preserve quantities, and prevent legacy format c
   const tool = saveTool("Floor slab", base, [mark], from);
   expect(toolProperties(tool)).not.toHaveProperty("cutouts");
   const library = emptyToolLibrary();
-  expect(library.version).toBe(7);
+  expect(library.version).toBe(8);
   library.sets[0].baseline = transformScale(scale, from.transform);
   library.sets[0].scaleEnabled = true;
   library.sets[0].tools = [{ ...tool, mode: "drawing" }];
@@ -554,7 +557,10 @@ test("transfers move all rings, preserve quantities, and prevent legacy format c
     expectRelativeCutouts(mark, from.transform, copy, to.transform);
   for (const copy of [duplicate, aligned])
     expectRelativeCutouts(mark, from.transform, copy, from.transform);
-  expect(aligned.cutouts?.[0][0].x).toBeCloseTo(opening[0].x);
+  const alignedCutter = aligned.cutouts?.[0];
+  if (!Array.isArray(alignedCutter))
+    throw new Error("Expected a polygon cutter.");
+  expect(alignedCutter[0].x).toBeCloseTo(opening[0].x);
 });
 
 test("revision transfers keep inner and outer rings together across crop, rotation and UserUnit", async () => {
@@ -605,7 +611,7 @@ test("bound cutout stamps reopen with exact rings and unsupported foreign stamps
   await setAnnotationMetadata(dict, pdf.context, mark);
   const key = PDFName.of("OpenPlan");
   const data = JSON.parse(dict.lookup(key, PDFHexString).decodeText());
-  expect(data.version).toBe(9);
+  expect(data.version).toBe(10);
   expect(
     (await inspectAnnotations(await pdf.save(), "floor.pdf")).project.markups,
   ).toEqual([mark]);

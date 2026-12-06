@@ -1,5 +1,10 @@
 import { useHandNavigation } from "./viewing/useHandNavigation";
-import { fixedVertexCounts, vertexTools } from "./viewing/drawing-gestures";
+import {
+  fixedVertexCounts,
+  vertexTools,
+  type CutoutDrawing,
+  type CutoutKind,
+} from "./viewing/drawing-gestures";
 import MeasurementCaptionProperties from "./viewing/MeasurementCaptionProperties";
 import RiseDropProperties from "./viewing/RiseDropProperties";
 import CutoutProperties from "./viewing/CutoutProperties";
@@ -7,6 +12,7 @@ import WallDimensionsDialog, {
   WallAreaProperties,
 } from "./viewing/WallDimensionsDialog";
 import { isSimplePolygon } from "./polygon-geometry";
+import { ellipseFromCorners } from "./ellipse-geometry";
 import {
   hasMeasurementCaptions,
   type CaptionTarget,
@@ -313,11 +319,13 @@ export default function App({
     [groupName, setGroupName] = useState("");
   const [draft, setDraft] = useState<Markup | null>(null),
     draftRef = useRef<Markup | null>(null);
-  const [cutoutDraft, setCutoutDraft] = useState<{
-    parent: string;
-    base: Project;
-    points: Point[];
-  } | null>(null);
+  const [cutoutDraft, setCutoutDraft] = useState<
+    | (CutoutDrawing & {
+        parent: string;
+        base: Project;
+      })
+    | null
+  >(null);
   const [cutoutSelection, setCutoutSelection] = useState<{
     parent: string;
     index: number;
@@ -1130,7 +1138,7 @@ export default function App({
     if (cutoutSelection && selectedCutout === undefined)
       setCutoutSelection(null);
   }, [cutoutDraft, activeCutoutDraft, cutoutSelection, selectedCutout]);
-  const beginCutout = (parent: Markup) => {
+  const beginCutout = (parent: Markup, kind: CutoutKind) => {
     if (busyRef.current || selectedMarkup?.id !== parent.id) return false;
     if (!isSimplePolygon(parent.points)) {
       reportError(
@@ -1145,7 +1153,7 @@ export default function App({
     setDrawingLink(false);
     setWorkingDraft(null);
     setTool("select");
-    setCutoutDraft({ parent: parent.id, base: project, points: [] });
+    setCutoutDraft({ parent: parent.id, base: project, kind, points: [] });
     return true;
   };
   const cancelCutout = () => {
@@ -1155,6 +1163,11 @@ export default function App({
   };
   const addCutoutPoint = (point: Point) => {
     if (busyRef.current || !activeCutoutDraft) return;
+    if (
+      activeCutoutDraft.kind === "ellipse" &&
+      activeCutoutDraft.points.length === 2
+    )
+      return;
     const last = activeCutoutDraft.points.at(-1);
     if (last && distance(last, point) < 1e-8) return;
     setCutoutDraft({
@@ -1164,14 +1177,18 @@ export default function App({
   };
   const finishCutout = () => {
     if (busyRef.current || !activeCutoutDraft || !selectedMarkup) return;
-    if (activeCutoutDraft.points.length < 3) {
-      setError("Place at least three corners to finish the cutout.");
+    const { kind, points } = activeCutoutDraft;
+    if (points.length < (kind === "ellipse" ? 2 : 3)) {
+      setError(
+        kind === "ellipse"
+          ? "Place two opposite corners to finish the ellipse cutout."
+          : "Place at least three corners to finish the cutout.",
+      );
       return;
     }
-    const cutouts = [
-      ...(selectedMarkup.cutouts ?? []),
-      activeCutoutDraft.points,
-    ];
+    const cutter =
+      kind === "ellipse" ? ellipseFromCorners(points[0], points[1]) : points;
+    const cutouts = [...(selectedMarkup.cutouts ?? []), cutter];
     if (!editMarkup(activeCutoutDraft.parent, { cutouts })) return;
     setCutoutSelection({
       parent: activeCutoutDraft.parent,
@@ -2001,11 +2018,16 @@ export default function App({
     draft && hoverPoint && vertexTools.has(tool)
       ? withCalibration({ ...draft, points: [...draft.points, hoverPoint] })
       : draft;
-  const cutoutPreview =
-    activeCutoutDraft &&
-    (hoverPoint && activeCutoutDraft.points.length
-      ? [...activeCutoutDraft.points, hoverPoint]
-      : activeCutoutDraft.points);
+  const cutoutPreview = activeCutoutDraft && {
+    kind: activeCutoutDraft.kind,
+    points:
+      hoverPoint &&
+      activeCutoutDraft.points.length &&
+      (activeCutoutDraft.kind === "polygon" ||
+        activeCutoutDraft.points.length === 1)
+        ? [...activeCutoutDraft.points, hoverPoint]
+        : activeCutoutDraft.points,
+  };
   const radialTool = isRadialMeasurementKind(tool);
   const fit = () =>
     navigation.navigate({ kind: "page", page, view: { kind: "Fit" } });
@@ -2993,9 +3015,9 @@ export default function App({
                   markup={selectedMarkup}
                   pageScale={project.scales[page]}
                   disabled={!!busy}
-                  drawing={activeCutoutDraft?.points.length}
+                  drawing={activeCutoutDraft ?? undefined}
                   selected={selectedCutout}
-                  onBegin={() => beginCutout(selectedMarkup)}
+                  onBegin={(kind) => beginCutout(selectedMarkup, kind)}
                   onFinish={finishCutout}
                   onCancel={cancelCutout}
                   onSelect={(index) =>

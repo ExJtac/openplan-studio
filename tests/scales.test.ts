@@ -287,7 +287,7 @@ test("project archives retain source-scoped regions and calibration snapshots th
     scaleRegions: undefined,
   };
   expect(projectSchema.parse(legacy)).toMatchObject({
-    version: 16,
+    version: 17,
     scaleRegions: [],
   });
 });

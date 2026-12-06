@@ -14,8 +14,10 @@ import {
 import {
   expectAdvancedCutouts,
   expectCutoutQuantities,
+  expectEllipseCutouts,
   verifyAdvancedCutouts,
   verifyCutouts,
+  verifyEllipseCutouts,
 } from "../src/viewing/cutout-check.mjs";
 import {
   expectWallArea,
@@ -1051,7 +1053,7 @@ try {
     await duplicateZip.file("project.json").async("string"),
   );
   assert.deepEqual(duplicateProject.pageOrder, [0, 2, 1]);
-  assert.equal(duplicateProject.version, 16);
+  assert.equal(duplicateProject.version, 17);
   assert.equal(duplicateProject.markups.length, 4);
   assert.equal(new Set(duplicateProject.markups.map((m) => m.id)).size, 4);
   assert.deepEqual(
@@ -1334,7 +1336,7 @@ try {
   const storedRise = JSON.parse(
     await riseArchive.file("project.json").async("string"),
   );
-  assert.equal(storedRise.version, 16);
+  assert.equal(storedRise.version, 17);
   assert.equal(storedRise.markups[0].riseDropMeters, 6 * 0.3048);
   await page.getByLabel("Open PDF or project").setInputFiles(riseProject);
   await page.getByText("Document opened locally", { exact: true }).waitFor();
@@ -1389,7 +1391,7 @@ try {
   const storedCutouts = JSON.parse(
     await cutoutArchive.file("project.json").async("string"),
   );
-  assert.equal(storedCutouts.version, 16);
+  assert.equal(storedCutouts.version, 17);
   await page.getByLabel("Open PDF or project").setInputFiles(cutoutProject);
   await page.getByText("Document opened locally", { exact: true }).waitFor();
   await expectCutoutQuantities(page);
@@ -1417,7 +1419,7 @@ try {
     const metadata = JSON.parse(
       annotation.lookup(PDFName.of("OpenPlan"), PDFHexString).decodeText(),
     );
-    assert.equal(metadata.version, 9);
+    assert.equal(metadata.version, 10);
     assert.deepEqual(
       metadata.markup.cutouts,
       storedCutouts.markups[index].cutouts,
@@ -1457,7 +1459,7 @@ try {
   const storedBoolean = JSON.parse(
     await booleanArchive.file("project.json").async("string"),
   );
-  assert.equal(storedBoolean.version, 16);
+  assert.equal(storedBoolean.version, 17);
   assert.equal(storedBoolean.markups[1].cutouts.length, 2);
   assert.equal(storedBoolean.markups[2].cutouts.length, 1);
   assert.equal(storedBoolean.markups[2].showCaption, false);
@@ -1488,7 +1490,7 @@ try {
     const metadata = JSON.parse(
       stamp.lookup(PDFName.of("OpenPlan"), PDFHexString).decodeText(),
     );
-    assert.equal(metadata.version, 9);
+    assert.equal(metadata.version, 10);
     assert.deepEqual(
       metadata.markup.cutouts,
       storedBoolean.markups[index].cutouts,
@@ -1524,6 +1526,88 @@ try {
   console.log(
     "Boolean cutouts passed with overlapping footprints deducted once, separate islands, editable zero material, source-anchored Stamp and flattened export.",
   );
+  console.log(
+    "Checking editable ellipse cutouts, curve bounds and both PDF exports.",
+  );
+  const ellipseOriginal = await verifyEllipseCutouts(page);
+  const ellipseProject = await saveMeasurementFile(
+    "ellipse-cutouts.ops",
+    "Save project",
+    "Editable project saved",
+  );
+  const ellipseArchive = await JSZip.loadAsync(
+    await fs.readFile(ellipseProject),
+  );
+  assert.deepEqual(
+    await ellipseArchive.file("document.pdf").async("uint8array"),
+    ellipseOriginal,
+  );
+  const storedEllipses = JSON.parse(
+    await ellipseArchive.file("project.json").async("string"),
+  );
+  assert.equal(storedEllipses.version, 17);
+  assert.deepEqual(storedEllipses.markups[1].cutouts[0], {
+    kind: "ellipse",
+    center: { x: 68, y: 84 },
+    axisA: { x: 77, y: 84 },
+    axisB: { x: 68, y: 93 },
+  });
+  assert.equal(storedEllipses.markups[1].cutouts.length, 2);
+  assert.equal(storedEllipses.markups[2].cutouts[0].kind, "ellipse");
+  await page.getByLabel("Open PDF or project").setInputFiles(ellipseProject);
+  await page.getByText("Document opened locally", { exact: true }).waitFor();
+  await expectEllipseCutouts(page);
+  await page.getByLabel("PDF export mode").selectOption("annotations");
+  const ellipseNative = await saveMeasurementFile(
+    "ellipse-cutouts-annotated.pdf",
+    "Export PDF",
+    /^PDF exported with editable annotation objects/,
+  );
+  const ellipsePDF = await PDFDocument.load(await fs.readFile(ellipseNative));
+  const ellipseAnnotations = ellipsePDF.getPage(0).node.Annots();
+  assert.equal(ellipseAnnotations.size(), 3);
+  for (const index of [1, 2]) {
+    const annotation = ellipsePDF.context.lookup(
+      ellipseAnnotations.get(index),
+      PDFDict,
+    );
+    assert.equal(
+      annotation.lookup(PDFName.of("Subtype"), PDFName).asString(),
+      "/Stamp",
+    );
+    assert.equal(annotation.has(PDFName.of("AP")), true);
+    for (const key of ["IT", "Measure", "Vertices", "IC", "BS"])
+      assert.equal(annotation.has(PDFName.of(key)), false);
+    const metadata = JSON.parse(
+      annotation.lookup(PDFName.of("OpenPlan"), PDFHexString).decodeText(),
+    );
+    assert.equal(metadata.version, 10);
+    assert.deepEqual(
+      metadata.markup.cutouts,
+      storedEllipses.markups[index].cutouts,
+    );
+    const comment = annotation
+      .lookup(PDFName.of("Contents"), PDFHexString)
+      .decodeText();
+    assert.match(comment, /Net area curve overestimate at most .* ft²/);
+    if (index === 2)
+      assert.match(comment, /Net volume curve overestimate at most .* ft³/);
+    assert.match(comment, /before numeric and display rounding/);
+  }
+  await page.getByLabel("PDF export mode").selectOption("flattened");
+  const ellipseFlat = await saveMeasurementFile(
+    "ellipse-cutouts-flattened.pdf",
+    "Export PDF",
+    /^PDF exported with visible markups flattened/,
+  );
+  const flatEllipsePDF = await PDFDocument.load(await fs.readFile(ellipseFlat));
+  assert.equal(flatEllipsePDF.getPage(0).node.Annots()?.size() ?? 0, 0);
+  await page.getByLabel("Open PDF or project").setInputFiles(ellipseNative);
+  await page.getByText("Document opened locally", { exact: true }).waitFor();
+  await expectEllipseCutouts(page);
+  console.log(
+    "Ellipse cutouts passed with independent polygon overlap, editable handles, bounded Area and Volume, preserved source bytes, and both PDF exports.",
+  );
   console.log("Checking wall area, opening deductions and both PDF exports.");
   const wallOriginal = await verifyWallArea(page, {
     nativeEdit: (command) =>
@@ -1545,7 +1629,7 @@ try {
   const storedWall = JSON.parse(
     await wallArchive.file("project.json").async("string"),
   );
-  assert.equal(storedWall.version, 16);
+  assert.equal(storedWall.version, 17);
   assert.equal(storedWall.markups[0].wall.heightMeters, 8 * 0.3048);
   assert.equal(storedWall.markups[0].wall.openings.length, 2);
   await page.getByLabel("Open PDF or project").setInputFiles(wallProject);
@@ -1571,7 +1655,7 @@ try {
   const wallMetadata = JSON.parse(
     wallStamp.lookup(PDFName.of("OpenPlan"), PDFHexString).decodeText(),
   );
-  assert.equal(wallMetadata.version, 9);
+  assert.equal(wallMetadata.version, 10);
   assert.deepEqual(wallMetadata.markup.wall, storedWall.markups[0].wall);
   assert.match(
     wallStamp.lookup(PDFName.of("Contents"), PDFHexString).decodeText(),

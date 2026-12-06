@@ -61,7 +61,7 @@ test("sheet selection preserves stable source associations in quantities, CSV an
   expect(
     projectSchema.parse({ ...project, version: 2, pageOrder: undefined })
       .version,
-  ).toBe(16);
+  ).toBe(17);
 });
 
 test("page projection preserves inherited geometry and retained destinations while disabling excluded targets", async () => {

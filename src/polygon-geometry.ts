@@ -1,5 +1,8 @@
 import type { Point } from "./model";
 import { difference, intersection } from "polyclip-ts";
+import { tessellateEllipse, type EllipseCutout } from "./ellipse-geometry";
+
+export type Cutout = Point[] | EllipseCutout;
 
 export function polygonArea(points: Point[]) {
   if (points.length < 3) return 0;
@@ -124,15 +127,18 @@ export type PolygonMaterial = Point[][][];
 type ResolvedCutouts =
   | {
       ok: true;
+      // Contours are relative to origin when supplied; otherwise in PDF space.
       remaining: PolygonMaterial;
+      origin?: Point;
       grossArea: number;
       netArea: number;
       clippedFootprints: number[];
+      ellipseAreaDeficit?: number;
     }
   | { ok: false; message: string };
 
-const toRing = (ring: Point[]): [number, number][] =>
-  ring.map(({ x, y }) => [x, y]);
+const toRing = (ring: Point[], origin?: Point): [number, number][] =>
+  ring.map(({ x, y }) => (origin ? [x - origin.x, y - origin.y] : [x, y]));
 function fromClippedGeometry(
   geometry: ReturnType<typeof difference>,
 ): PolygonMaterial {
@@ -158,12 +164,42 @@ function checkedArea(area: number, gross: number) {
     throw new Error("Cutout geometry produced an unrepresentable area.");
   return Math.min(area, gross);
 }
-function computeCutouts(outer: Point[], cutouts: Point[][]): ResolvedCutouts {
-  const issue = cutterRingIssue(outer, cutouts);
-  if (issue) return { ok: false, message: issue };
+function computeCutouts(outer: Point[], cutouts: Cutout[]): ResolvedCutouts {
+  if (!isSimplePolygon(outer))
+    return {
+      ok: false,
+      message:
+        "The measurement outline must be a simple polygon before it can contain cutouts.",
+    };
+  const cutters: [number, number][][][] = [];
+  // Local coordinates keep large PDF page offsets out of the curve samples
+  // and Boolean area arithmetic. Polygon-only projects keep their old path.
+  const origin = cutouts.some((cutter) => !Array.isArray(cutter))
+    ? outer[0]
+    : undefined;
+  let ellipseAreaDeficit: number | undefined;
+  for (const [index, cutter] of cutouts.entries()) {
+    if (Array.isArray(cutter)) {
+      if (!isSimplePolygon(cutter))
+        return {
+          ok: false,
+          message: `Cutout ${index + 1} must have at least three distinct corners, without crossed or retraced edges.`,
+        };
+      cutters.push([toRing(cutter, origin)]);
+    } else {
+      const ellipse = tessellateEllipse(cutter, outer[0]);
+      const area = ellipse ? polygonArea(ellipse.ring) : 0;
+      if (!ellipse || !Number.isFinite(area) || area <= 0)
+        return {
+          ok: false,
+          message: `Ellipse cutout ${index + 1} needs two distinct, independent radius directions.`,
+        };
+      cutters.push([toRing(ellipse.ring)]);
+      ellipseAreaDeficit = (ellipseAreaDeficit ?? 0) + ellipse.areaDeficit;
+    }
+  }
   try {
-    const subject = [toRing(outer)];
-    const cutters = cutouts.map((ring) => [toRing(ring)]);
+    const subject = [toRing(outer, origin)];
     const remaining = fromClippedGeometry(difference(subject, ...cutters));
     const grossArea = polygonArea(outer);
     const netArea = checkedArea(materialArea(remaining), grossArea);
@@ -173,7 +209,15 @@ function computeCutouts(outer: Point[], cutouts: Point[][]): ResolvedCutouts {
         grossArea,
       ),
     );
-    return { ok: true, remaining, grossArea, netArea, clippedFootprints };
+    return {
+      ok: true,
+      remaining,
+      origin,
+      grossArea,
+      netArea,
+      clippedFootprints,
+      ellipseAreaDeficit,
+    };
   } catch {
     return {
       ok: false,
@@ -186,8 +230,8 @@ function computeCutouts(outer: Point[], cutouts: Point[][]): ResolvedCutouts {
 // Committed geometry, translated copies and gesture candidates all own their
 // point arrays immutably. Let both identities release cached geometry when
 // the markup and its undo/preview snapshots are no longer referenced.
-const cutoutCache = new WeakMap<Point[], WeakMap<Point[][], ResolvedCutouts>>();
-export function resolvePolygonCutouts(outer: Point[], cutouts: Point[][]) {
+const cutoutCache = new WeakMap<Point[], WeakMap<Cutout[], ResolvedCutouts>>();
+export function resolveCutoutMaterial(outer: Point[], cutouts: Cutout[]) {
   let byCutters = cutoutCache.get(outer);
   if (!byCutters) {
     byCutters = new WeakMap();

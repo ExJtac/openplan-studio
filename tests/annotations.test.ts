@@ -149,7 +149,7 @@ it("accepts old projects without imported annotation references", async () => {
   zip.file("document.pdf", await pdf.save());
   const bytes = await zip.generateAsync({ type: "arraybuffer" });
   expect((await loadProject(bytes)).project.annotationSources).toEqual([]);
-  expect((await loadProject(bytes)).project.version).toBe(16);
+  expect((await loadProject(bytes)).project.version).toBe(17);
 });
 
 it("converts supported native geometry and styles while retaining unsupported objects", async () => {

@@ -4,6 +4,7 @@ import {
   markupSchema,
   hasCutoutField,
   hasAdvancedCutoutGeometry,
+  hasEllipseCutoutGeometry,
   usesWallArea,
   hasRiseDropField,
   isRadialMeasurementKind,
@@ -89,11 +90,20 @@ export const toolLibrarySchema = z
       z.literal(5),
       z.literal(6),
       z.literal(7),
+      z.literal(8),
     ]),
     sets: z.array(toolSetSchema).min(1),
   })
   .superRefine((library, ctx) => {
     const tools = library.sets.flatMap((s) => s.tools);
+    if (
+      library.version < 8 &&
+      tools.some((tool) => tool.markups.some(hasEllipseCutoutGeometry))
+    )
+      ctx.addIssue({
+        code: "custom",
+        message: "Ellipse cutouts require tool library version 8.",
+      });
     if (
       library.version < 6 &&
       tools.some((tool) => tool.markups.some(usesWallArea))
@@ -151,13 +161,13 @@ export const toolLibrarySchema = z
     if (new Set(tools.map((t) => t.id)).size !== tools.length)
       ctx.addIssue({ code: "custom", message: "Tool IDs must be unique." });
   })
-  .transform((library) => ({ ...library, version: 7 as const }));
+  .transform((library) => ({ ...library, version: 8 as const }));
 export type ToolLibrary = z.infer<typeof toolLibrarySchema>;
 export const toolLibraryKey = "openplan.tool-library.v1";
 export function emptyToolLibrary(): ToolLibrary {
   return {
     format: "openplan-tools",
-    version: 7,
+    version: 8,
     sets: [
       {
         id: crypto.randomUUID(),

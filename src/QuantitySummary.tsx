@@ -1,5 +1,10 @@
 import { Download, X } from "lucide-react";
-import { quantitySummary, type Project, type Markup } from "./model";
+import {
+  formatCurveBound,
+  quantitySummary,
+  type Project,
+  type Markup,
+} from "./model";
 export default function QuantitySummary({
   project,
   markups,
@@ -65,10 +70,19 @@ export default function QuantitySummary({
                   <td>{row.kind === "wall-area" ? "Wall area" : row.kind}</td>
                   <td>{row.layer}</td>
                   <td>
+                    {row.curveOverestimate !== undefined && "≈"}
                     {row.value.toLocaleString("en-US", {
                       maximumFractionDigits: 2,
                     })}{" "}
                     {row.unit}
+                    {row.curveOverestimate !== undefined && (
+                      <small className="quantity-curve-bound">
+                        Curve overestimate at most{" "}
+                        <span className="curve-bound-value">
+                          {formatCurveBound(row.curveOverestimate, row.unit)}
+                        </span>
+                      </small>
+                    )}
                   </td>
                   <td>{row.markupIds.length}</td>
                 </tr>
@@ -83,6 +97,12 @@ export default function QuantitySummary({
             </p>
           )}
         </div>
+        {summary.totals.some((row) => row.curveOverestimate !== undefined) && (
+          <p>
+            Ellipse cutouts are approximate. Curve bounds are before numeric and
+            display rounding.
+          </p>
+        )}
         <button className="primary" onClick={onExport}>
           <Download size={15} />
           Export quantity CSV

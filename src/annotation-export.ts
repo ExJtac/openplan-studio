@@ -139,6 +139,20 @@ export async function appendAnnotations(
         `Total cutout deduction ${parts.deduction}`,
         `Net area ${parts.net}`,
         ...(parts.netVolume ? [`Net volume ${parts.netVolume}`] : []),
+        ...(parts.hasEllipses
+          ? ["Ellipse cutout quantities are approximate."]
+          : []),
+        ...(parts.curveOverestimate
+          ? [`Net area curve overestimate at most ${parts.curveOverestimate}.`]
+          : []),
+        ...(parts.volumeCurveOverestimate
+          ? [
+              `Net volume curve overestimate at most ${parts.volumeCurveOverestimate}.`,
+            ]
+          : []),
+        ...(parts.curveOverestimate
+          ? ["Curve bounds are before numeric and display rounding."]
+          : []),
       ];
     } else if (wall) {
       valuesText = [

@@ -5,8 +5,9 @@ import {
   polygonArea,
   polygonContains,
   usesAdvancedPolygonCutouts,
-  resolvePolygonCutouts,
+  resolveCutoutMaterial,
 } from "./polygon-geometry";
+import type { Cutout } from "./polygon-geometry";
 import { closesMarkupPath, enclosesMarkupArea } from "./measurement-geometry";
 import {
   hasMeasurementCaptions,
@@ -55,11 +56,35 @@ export function hasRiseDropField(markup: unknown): boolean {
 export function hasCutoutField(markup: unknown): boolean {
   return !!markup && typeof markup === "object" && "cutouts" in markup;
 }
-const cutoutRingsSchema = z.array(z.array(pointSchema).min(3)).min(1);
+const polygonCutterSchema = z.array(pointSchema).min(3);
+const ellipseCutterSchema = z.object({
+  kind: z.literal("ellipse"),
+  center: pointSchema,
+  axisA: pointSchema,
+  axisB: pointSchema,
+});
+const cuttersSchema = z
+  .array(z.union([polygonCutterSchema, ellipseCutterSchema]))
+  .min(1);
 const cutoutGeometrySchema = z.object({
   points: z.array(pointSchema),
-  cutouts: cutoutRingsSchema,
+  cutouts: z.array(polygonCutterSchema).min(1),
 });
+export function hasEllipseCutoutGeometry(markup: unknown) {
+  return (
+    !!markup &&
+    typeof markup === "object" &&
+    "cutouts" in markup &&
+    Array.isArray(markup.cutouts) &&
+    markup.cutouts.some(
+      (cutout) =>
+        !!cutout &&
+        typeof cutout === "object" &&
+        "kind" in cutout &&
+        cutout.kind === "ellipse",
+    )
+  );
+}
 export function hasAdvancedCutoutGeometry(markup: unknown) {
   if (!hasCutoutField(markup)) return false;
   const parsed = cutoutGeometrySchema.safeParse(markup);
@@ -170,7 +195,7 @@ export const markupSchema = z
     kind: z.enum(kinds),
     points: z.array(pointSchema).min(1),
     wall: wallDimensionsSchema.optional(),
-    cutouts: cutoutRingsSchema.optional(),
+    cutouts: cuttersSchema.optional(),
     color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
     width: z.number().nonnegative().finite(),
     opacity: z.number().min(0).max(1).optional(),
@@ -242,7 +267,7 @@ export const markupSchema = z
       });
     if (m.cutouts) {
       const material = supportsCutouts(m.kind)
-        ? resolvePolygonCutouts(m.points, m.cutouts)
+        ? resolveCutoutMaterial(m.points, m.cutouts)
         : {
             ok: false as const,
             message: "Cutouts belong to Area and Volume measurements.",
@@ -317,7 +342,7 @@ export const markupSchema = z
 export type Markup = z.infer<typeof markupSchema>;
 export function cutoutMaterial(markup: Pick<Markup, "points" | "cutouts">) {
   return markup.cutouts
-    ? resolvePolygonCutouts(markup.points, markup.cutouts)
+    ? resolveCutoutMaterial(markup.points, markup.cutouts)
     : null;
 }
 export const annotationSourceSchema = z.object({
@@ -373,7 +398,7 @@ const sourceDocumentSchema = z.object({
   digest: z.string().regex(/^[a-f0-9]{64}$/),
   pageCount: z.number().int().positive(),
 });
-const currentProjectVersion = 16;
+const currentProjectVersion = 17;
 const currentProjectSchema = z
   .object({
     format: z.literal("openplan-studio"),
@@ -639,6 +664,16 @@ export const projectSchema = z
       if (value.version === currentProjectVersion) return value;
       const markups =
         "markups" in value && Array.isArray(value.markups) ? value.markups : [];
+      if (markups.some(hasEllipseCutoutGeometry)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["markups"],
+          message: "Ellipse cutouts require project format 17.",
+        });
+        return z.NEVER;
+      }
+      if (value.version === 16)
+        return { ...value, version: currentProjectVersion };
       if (
         (value.version === 14 || value.version === 15) &&
         markups.some(hasAdvancedCutoutGeometry)
@@ -917,14 +952,20 @@ export function areaBreakdown(m: Markup, pageScale?: Scale) {
   const cutouts = cutoutMaterial(m);
   if (cutouts && !cutouts.ok) return null;
   const areaFactor = (1 / units[scale.unit]) ** 2;
-  const squarePoint =
-    scale.metersPerPoint *
-    (scale.metersPerPointY ?? scale.metersPerPoint) *
-    areaFactor;
+  const metersSquaredPerPoint =
+    scale.metersPerPoint * (scale.metersPerPointY ?? scale.metersPerPoint);
+  const squarePoint = metersSquaredPerPoint * areaFactor;
   const gross = cutouts
     ? cutouts.grossArea * squarePoint
     : polygonArea(pointsInMeters(m.points, scale)) * areaFactor;
   const net = cutouts ? cutouts.netArea * squarePoint : gross;
+  const curveOverestimateMetersSquared =
+    cutouts && cutouts.ellipseAreaDeficit !== undefined
+      ? Math.min(cutouts.netArea, cutouts.ellipseAreaDeficit) *
+        metersSquaredPerPoint
+      : undefined;
+  const depth =
+    m.kind === "volume" ? m.depthMeters / units[scale.unit] : undefined;
   return {
     gross,
     deduction: cutouts
@@ -933,10 +974,16 @@ export function areaBreakdown(m: Markup, pageScale?: Scale) {
     net,
     clippedFootprints:
       cutouts?.clippedFootprints.map((value) => value * squarePoint) ?? [],
-    netVolume:
-      m.kind === "volume"
-        ? net * (m.depthMeters / units[scale.unit])
-        : undefined,
+    netVolume: depth === undefined ? undefined : net * depth,
+    curveOverestimate:
+      curveOverestimateMetersSquared === undefined
+        ? undefined
+        : curveOverestimateMetersSquared * areaFactor,
+    volumeCurveOverestimate:
+      curveOverestimateMetersSquared === undefined || depth === undefined
+        ? undefined
+        : (curveOverestimateMetersSquared * m.depthMeters) /
+          units[scale.unit] ** 3,
     scale,
   };
 }
@@ -954,7 +1001,7 @@ export function polylengthBreakdown(m: Markup, pageScale?: Scale) {
     scale,
   };
 }
-type Quantity = { value: number; unit: string };
+type Quantity = { value: number; unit: string; curveOverestimate?: number };
 type QuantityIssue = {
   kind:
     | "calibration"
@@ -1065,12 +1112,14 @@ function otherMeasurement(m: Markup, scale?: Scale): Quantity | null {
   }
   if (supportsCutouts(m.kind)) {
     const parts = areaBreakdown(m, scale);
-    return parts
-      ? {
-          value: parts.netVolume ?? parts.net,
-          unit: parts.scale.unit + (m.kind === "volume" ? "³" : "²"),
-        }
-      : null;
+    if (!parts) return null;
+    const curveOverestimate =
+      parts.volumeCurveOverestimate ?? parts.curveOverestimate;
+    return {
+      value: parts.netVolume ?? parts.net,
+      unit: parts.scale.unit + (m.kind === "volume" ? "³" : "²"),
+      ...(curveOverestimate !== undefined && { curveOverestimate }),
+    };
   }
   scale = markupScale(m, scale);
   const scaledPoints = scale ? pointsInMeters(m.points, scale) : m.points;
@@ -1086,7 +1135,7 @@ function resolveMeasurement(
   m: Markup,
   pageScale?: Scale,
 ): { quantity: Quantity | null; issue?: QuantityIssue } {
-  const material = cutoutMaterial(m);
+  const material = supportsCutouts(m.kind) ? cutoutMaterial(m) : null;
   if (material && !material.ok)
     return {
       quantity: null,
@@ -1148,7 +1197,8 @@ export function formatMeasurement(
 export function label(m: Markup, scale?: Scale) {
   const result = resolveMeasurement(m, scale);
   return result.quantity
-    ? formatMeasurement(result.quantity, markupScale(m, scale))
+    ? (result.quantity.curveOverestimate === undefined ? "" : "≈") +
+        formatMeasurement(result.quantity, markupScale(m, scale))
     : (result.issue?.label ?? m.text);
 }
 export function dimensionLabel(m: Markup, scale?: Scale) {
@@ -1176,6 +1226,7 @@ export function polylengthLabels(m: Markup, pageScale?: Scale) {
 }
 export function areaBreakdownLabels(m: Markup, pageScale?: Scale) {
   const parts = areaBreakdown(m, pageScale);
+  const hasEllipses = hasEllipseCutoutGeometry(m);
   if (!parts) {
     const missing = label(m, pageScale);
     return {
@@ -1184,26 +1235,55 @@ export function areaBreakdownLabels(m: Markup, pageScale?: Scale) {
       net: missing,
       clippedFootprints: (m.cutouts ?? []).map(() => missing),
       netVolume: m.kind === "volume" ? missing : undefined,
+      hasEllipses,
+      curveOverestimate: undefined,
+      volumeCurveOverestimate: undefined,
     };
   }
   const formatArea = (value: number) =>
     formatMeasurement({ value, unit: parts.scale.unit + "²" }, parts.scale);
+  const estimate = hasEllipses ? "≈" : "";
   return {
     gross: formatArea(parts.gross),
-    deduction: formatArea(parts.deduction),
-    net: formatArea(parts.net),
-    clippedFootprints: parts.clippedFootprints.map(formatArea),
+    deduction: estimate + formatArea(parts.deduction),
+    net: estimate + formatArea(parts.net),
+    clippedFootprints: parts.clippedFootprints.map(
+      (value, index) =>
+        (Array.isArray(m.cutouts?.[index]) ? "" : "≈") + formatArea(value),
+    ),
     netVolume:
       parts.netVolume === undefined
         ? undefined
-        : formatMeasurement(
+        : estimate +
+          formatMeasurement(
             {
               value: parts.netVolume,
               unit: parts.scale.unit + "³",
             },
             parts.scale,
           ),
+    hasEllipses,
+    curveOverestimate:
+      parts.curveOverestimate === undefined
+        ? undefined
+        : formatCurveBound(parts.curveOverestimate, parts.scale.unit + "²"),
+    volumeCurveOverestimate:
+      parts.volumeCurveOverestimate === undefined
+        ? undefined
+        : formatCurveBound(
+            parts.volumeCurveOverestimate,
+            parts.scale.unit + "³",
+          ),
   };
+}
+export function formatCurveBound(value: number, unit: string) {
+  const options: Intl.NumberFormatOptions & { roundingMode: "ceil" } = {
+    maximumSignificantDigits: 3,
+    roundingMode: "ceil",
+    notation:
+      value > 0 && (value < 0.01 || value >= 1e6) ? "scientific" : "standard",
+  };
+  return `${new Intl.NumberFormat("en-US", options).format(value)} ${unit}`;
 }
 export function wallAreaLabels(m: Markup, pageScale?: Scale) {
   const parts = wallAreaBreakdown(m, pageScale);
@@ -1385,11 +1465,19 @@ export function calibrationForMarkup(
   const material = cutoutMaterial(markup);
   if (material && !material.ok) throw new Error(material.message);
   const remaining = material?.remaining;
+  const localBounds = (bounds: CropBox) =>
+    material?.origin
+      ? {
+          ...bounds,
+          x: bounds.x - material.origin.x,
+          y: bounds.y - material.origin.y,
+        }
+      : bounds;
   if (remaining?.length === 0)
     return { kind: "page", scale: project.scales[markup.page] ?? null };
   const touching = candidates.filter((r) => {
     if (!r.bounds) return true;
-    const bounds = r.bounds;
+    const bounds = localBounds(r.bounds);
     const corner = { x: bounds.x, y: bounds.y };
     if (remaining)
       return remaining.some(
@@ -1422,7 +1510,8 @@ export function calibrationForMarkup(
     };
   const region = touching[0].region!;
   const vertices = remaining ? remaining.flat(2) : markup.points;
-  return vertices.every((p) => pointInRegion(p, region.bounds))
+  const bounds = localBounds(region.bounds);
+  return vertices.every((p) => pointInRegion(p, bounds))
     ? snapshot(region)
     : { kind: "unresolved", reason: "crossing", regionIds: [region.id] };
 }
@@ -1603,6 +1692,7 @@ export function markupCSV(project: Project): string {
       "Subject",
       "Calibration",
       "Quantity status",
+      "Curve approximation bound before rounding (in Unit)",
     ],
     ...includedMarkups(project).map((m) => {
       const { quantity: v, issue } = resolveMeasurement(
@@ -1623,7 +1713,13 @@ export function markupCSV(project: Project): string {
         measurementKinds.has(m.kind) && m.kind !== "count"
           ? calibrationDescription(m, project.scales[m.page])
           : "",
-        issue?.reason ?? (v ? "Measured" : ""),
+        issue?.reason ??
+          (v?.curveOverestimate !== undefined
+            ? "Approximate (ellipse cutout)"
+            : v
+              ? "Measured"
+              : ""),
+        v?.curveOverestimate ?? "",
       ];
     }),
   ];
@@ -1636,6 +1732,7 @@ export type QuantityTotal = {
   unit: string;
   value: number;
   markupIds: string[];
+  curveOverestimate?: number;
 };
 export function quantitySummary(project: Project, markups = project.markups) {
   const groups = new Map<string, QuantityTotal>();
@@ -1664,6 +1761,9 @@ export function quantitySummary(project: Project, markups = project.markups) {
     const existing = groups.get(key);
     if (existing) {
       existing.value += result.value;
+      if (result.curveOverestimate !== undefined)
+        existing.curveOverestimate =
+          (existing.curveOverestimate ?? 0) + result.curveOverestimate;
       existing.markupIds.push(markup.id);
     } else
       groups.set(key, {
@@ -1686,6 +1786,7 @@ export function quantityCSV(project: Project, markups = project.markups) {
       "Markup count",
       "Markup IDs",
       "Coverage",
+      "Curve approximation bound before rounding (in Unit)",
     ],
     ...summary.totals.map((row) => [
       row.kind,
@@ -1694,7 +1795,10 @@ export function quantityCSV(project: Project, markups = project.markups) {
       row.unit,
       row.markupIds.length,
       row.markupIds.join(";"),
-      "Measured",
+      row.curveOverestimate === undefined
+        ? "Measured"
+        : "Approximate (ellipse cutout)",
+      row.curveOverestimate ?? "",
     ]),
     ...summary.excluded.map(({ id, kind, layer, issue }) => [
       kind,
@@ -1704,6 +1808,7 @@ export function quantityCSV(project: Project, markups = project.markups) {
       1,
       id,
       issue.reason,
+      "",
     ]),
   ]);
 }
@@ -1732,11 +1837,24 @@ export function appearanceStyle(m: Markup) {
   };
 }
 
+export function mapCutoutPoints(
+  cutout: Cutout,
+  map: (point: Point) => Point,
+): Cutout {
+  return Array.isArray(cutout)
+    ? cutout.map(map)
+    : {
+        ...cutout,
+        center: map(cutout.center),
+        axisA: map(cutout.axisA),
+        axisB: map(cutout.axisB),
+      };
+}
 export function mapMarkupPoints(markup: Markup, map: (point: Point) => Point) {
   return {
     points: markup.points.map(map),
     ...(markup.cutouts && {
-      cutouts: markup.cutouts.map((ring) => ring.map(map)),
+      cutouts: markup.cutouts.map((cutout) => mapCutoutPoints(cutout, map)),
     }),
   };
 }

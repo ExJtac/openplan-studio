@@ -13,6 +13,9 @@ import {
   dimensionLabel,
   isRadialMeasurementKind,
   cutoutMaterial,
+  formatCurveBound,
+  hasEllipseCutoutGeometry,
+  measurement,
 } from "./model";
 import {
   captionGeometry,
@@ -42,6 +45,9 @@ export function MarkupShape({
   const patternId = useId();
   const style = appearanceStyle(m);
   const radial = isRadialMeasurementKind(m.kind);
+  const approximate = hasEllipseCutoutGeometry(m)
+    ? measurement(m, scale)
+    : null;
   const p = m.points.map(projectPoint),
     a = p[0],
     b = p.at(-1)!;
@@ -193,6 +199,15 @@ export function MarkupShape({
     case "perimeter": {
       const material = cutoutMaterial(m);
       if (material) {
+        const mapPoint = (point: Point) =>
+          projectPoint(
+            material.ok && material.origin
+              ? {
+                  x: point.x + material.origin.x,
+                  y: point.y + material.origin.y,
+                }
+              : point,
+          );
         shape =
           material.ok && material.remaining.length ? (
             <path
@@ -201,7 +216,7 @@ export function MarkupShape({
                 .map(
                   (ring) =>
                     `M ${ring
-                      .map(projectPoint)
+                      .map(mapPoint)
                       .map((v) => `${v.x},${v.y}`)
                       .join(" L ")} Z`,
                 )
@@ -299,6 +314,9 @@ export function MarkupShape({
         mixBlendMode: style.blendMode,
       }}
     >
+      {approximate?.curveOverestimate !== undefined && (
+        <title>{`Ellipse cutout net curve overestimate at most ${formatCurveBound(approximate.curveOverestimate, approximate.unit)} before numeric and display rounding.`}</title>
+      )}
       {selected && (
         <rect
           x={Math.min(...p.map((v) => v.x)) - 6}

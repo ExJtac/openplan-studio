@@ -18,15 +18,69 @@ import {
 } from "react";
 import type { PageViewport, PDFDocumentProxy } from "pdfjs-dist";
 import type { CaptionPlacement, Markup, Point, Project, Tool } from "./model";
-import { cutoutMaterial, mapMarkupPoints } from "./model";
+import { cutoutMaterial, mapCutoutPoints, mapMarkupPoints } from "./model";
+import { ellipseFromCorners, type EllipseCutout } from "./ellipse-geometry";
+import type { Cutout } from "./polygon-geometry";
 import { pointBounds, sheetMarkups } from "./markup-editing";
 import { MarkupShape } from "./MarkupShape";
-import { fixedVertexCounts, vertexTools } from "./viewing/drawing-gestures";
+import {
+  fixedVertexCounts,
+  vertexTools,
+  type CutoutDrawing,
+} from "./viewing/drawing-gestures";
 import {
   captureCaptionPlacement,
   withCaptionPlacement,
   type CaptionTarget,
 } from "./viewing/measurement-captions";
+
+function EllipseOutline({
+  shape,
+  projectPoint,
+  testId,
+}: {
+  shape: EllipseCutout;
+  projectPoint: (point: Point) => Point;
+  testId: string;
+}) {
+  const center = projectPoint(shape.center);
+  const a = projectPoint(shape.axisA);
+  const b = projectPoint(shape.axisB);
+  return (
+    <ellipse
+      data-testid={testId}
+      cx="0"
+      cy="0"
+      rx="1"
+      ry="1"
+      transform={`matrix(${a.x - center.x} ${a.y - center.y} ${b.x - center.x} ${b.y - center.y} ${center.x} ${center.y})`}
+      vectorEffect="non-scaling-stroke"
+      fill="none"
+      stroke="#9a5700"
+      strokeWidth="1.5"
+      strokeDasharray="5 4"
+      pointerEvents="none"
+    />
+  );
+}
+
+function moveCutoutHandle(
+  cutout: Cutout,
+  vertex: number,
+  point: Point,
+  dx: number,
+  dy: number,
+) {
+  if (Array.isArray(cutout))
+    return cutout.map((entry, index) => (index === vertex ? point : entry));
+  if (vertex === 0)
+    return mapCutoutPoints(cutout, (entry) => ({
+      x: entry.x + dx,
+      y: entry.y + dy,
+    }));
+  return { ...cutout, [vertex === 1 ? "axisA" : "axisB"]: point };
+}
+
 export default function DocumentView({
   doc,
   page,
@@ -66,7 +120,7 @@ export default function DocumentView({
   project: Project;
   tool: Tool;
   draft: Markup | null;
-  cutoutDraft?: Point[];
+  cutoutDraft?: CutoutDrawing;
   selectedCutout?: number;
   selected: string[];
   groupMembers: boolean;
@@ -177,6 +231,7 @@ export default function DocumentView({
   };
   const drawingPoint = (e: React.PointerEvent) => {
     const p = point(e);
+    if (cutoutDraft?.kind === "ellipse") return p;
     if (!e.shiftKey || !draftAnchor) return p;
     const a = projectPoint(draftAnchor),
       b = projectPoint(p);
@@ -238,10 +293,17 @@ export default function DocumentView({
       ? (preview.find((m) => m.id === selected[0]) ??
         sheetMarkups(project, page).find((m) => m.id === selected[0]))
       : undefined;
-  const selectedRing =
+  const selectedCutter =
     selectedCutout === undefined
       ? undefined
       : selectedShape?.cutouts?.[selectedCutout];
+  const selectedEllipse =
+    selectedCutter && !Array.isArray(selectedCutter) ? selectedCutter : null;
+  const cutterHandles = selectedEllipse
+    ? [selectedEllipse.center, selectedEllipse.axisA, selectedEllipse.axisB]
+    : Array.isArray(selectedCutter)
+      ? selectedCutter
+      : [];
   const isClickTool =
     tool === "select" ||
     tool === "text" ||
@@ -330,8 +392,10 @@ export default function DocumentView({
                       if (cutout !== undefined)
                         return {
                           ...markup,
-                          cutouts: markup.cutouts?.map((ring, i) =>
-                            i === cutout ? ring.map(replaceVertex) : ring,
+                          cutouts: markup.cutouts?.map((cutter, i) =>
+                            i === cutout
+                              ? moveCutoutHandle(cutter, vertex, p, dx, dy)
+                              : cutter,
                           ),
                         };
                       return {
@@ -511,10 +575,17 @@ export default function DocumentView({
                 />
               );
             })}
-          {selecting && selectedRing && (
+          {selecting && selectedEllipse && (
+            <EllipseOutline
+              shape={selectedEllipse}
+              projectPoint={projectPoint}
+              testId="selected-cutout-outline"
+            />
+          )}
+          {selecting && Array.isArray(selectedCutter) && (
             <polygon
               data-testid="selected-cutout-outline"
-              points={selectedRing
+              points={selectedCutter
                 .map(projectPoint)
                 .map(({ x, y }) => `${x},${y}`)
                 .join(" ")}
@@ -528,7 +599,7 @@ export default function DocumentView({
           {selecting &&
             selectedShape &&
             selectedCutout !== undefined &&
-            selectedRing?.map((p, i) => {
+            cutterHandles.map((p, i) => {
               const v = projectPoint(p);
               return (
                 <circle
@@ -547,7 +618,15 @@ export default function DocumentView({
                       cutout: selectedCutout,
                     })
                   }
-                />
+                >
+                  {selectedEllipse && (
+                    <title>
+                      {i === 0
+                        ? "Move ellipse center"
+                        : `Ellipse radius handle ${i}`}
+                    </title>
+                  )}
+                </circle>
               );
             })}
           {selectionBox &&
@@ -577,13 +656,24 @@ export default function DocumentView({
               scale={project.scales[page]}
             />
           )}
-          {cutoutDraft && cutoutDraft.length > 0 && (
+          {cutoutDraft?.kind === "ellipse" &&
+            cutoutDraft.points.length === 2 && (
+              <EllipseOutline
+                shape={ellipseFromCorners(
+                  cutoutDraft.points[0],
+                  cutoutDraft.points[1],
+                )}
+                projectPoint={projectPoint}
+                testId="cutout-draft"
+              />
+            )}
+          {cutoutDraft?.kind === "polygon" && cutoutDraft.points.length > 0 && (
             <path
               data-testid="cutout-draft"
-              d={`M ${cutoutDraft
+              d={`M ${cutoutDraft.points
                 .map(projectPoint)
                 .map((p) => `${p.x},${p.y}`)
-                .join(" L ")}${cutoutDraft.length > 2 ? " Z" : ""}`}
+                .join(" L ")}${cutoutDraft.points.length > 2 ? " Z" : ""}`}
               fill="none"
               stroke="#9a5700"
               strokeWidth={2 / zoom}

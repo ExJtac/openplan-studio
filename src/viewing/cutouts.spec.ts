@@ -14,8 +14,10 @@ import { loadProject } from "../project";
 import {
   expectAdvancedCutouts,
   expectCutoutQuantities,
+  expectEllipseCutouts,
   verifyAdvancedCutouts,
   verifyCutouts,
+  verifyEllipseCutouts,
 } from "./cutout-check.mjs";
 
 async function download(page: Page, command: string, filename: string) {
@@ -77,7 +79,7 @@ test("editable Area and Volume cutouts retain transparent holes, geometry, and n
   const archive = await download(page, "Save project", projectPath);
   const snapshot = await loadProject(Uint8Array.from(archive).buffer);
   expect(snapshot.pdf).toEqual(original);
-  expect(snapshot.project.version).toBe(16);
+  expect(snapshot.project.version).toBe(17);
   const [, area, volume] = snapshot.project.markups;
   expect(area.cutouts).toHaveLength(1);
   expect(areaBreakdown(area)?.deduction).toBeCloseTo(10);
@@ -114,9 +116,13 @@ test("editable Area and Volume cutouts retain transparent holes, geometry, and n
   const dx = moved.points[0].x - area.points[0].x;
   const dy = moved.points[0].y - area.points[0].y;
   expect(Math.hypot(dx, dy)).toBeGreaterThan(5);
-  for (const [index, point] of moved.cutouts![0].entries()) {
-    expect(point.x - area.cutouts![0][index].x).toBeCloseTo(dx, 8);
-    expect(point.y - area.cutouts![0][index].y).toBeCloseTo(dy, 8);
+  const movedRing = moved.cutouts?.[0];
+  const savedRing = area.cutouts?.[0];
+  if (!Array.isArray(movedRing) || !Array.isArray(savedRing))
+    throw new Error("Expected saved polygon cutters.");
+  for (const [index, point] of movedRing.entries()) {
+    expect(point.x - savedRing[index].x).toBeCloseTo(dx, 8);
+    expect(point.y - savedRing[index].y).toBeCloseTo(dy, 8);
   }
   expect(measurement(moved)?.value).toBeCloseTo(50);
   await button("Undo").click();
@@ -172,7 +178,7 @@ test("editable Area and Volume cutouts retain transparent holes, geometry, and n
     const key = PDFName.of("OpenPlan");
     const metadata = JSON.parse(dict.lookup(key, PDFHexString).decodeText());
     expect(metadata).toMatchObject({
-      version: 9,
+      version: 10,
       markup: { cutouts: mark.cutouts },
     });
     const components = dict
@@ -223,7 +229,7 @@ test("Boolean cutouts keep editable cutters, separate islands and transparent fu
   const archive = await download(page, "Save project", projectPath);
   const snapshot = await loadProject(Uint8Array.from(archive).buffer);
   expect(snapshot.pdf).toEqual(original);
-  expect(snapshot.project.version).toBe(16);
+  expect(snapshot.project.version).toBe(17);
   const [, area, volume] = snapshot.project.markups;
   expect(area.cutouts).toEqual([
     [
@@ -313,7 +319,7 @@ test("Boolean cutouts keep editable cutters, separate islands and transparent fu
     const key = PDFName.of("OpenPlan");
     const data = JSON.parse(stamp.lookup(key, PDFHexString).decodeText());
     expect(data).toMatchObject({
-      version: 9,
+      version: 10,
       markup: { cutouts: mark.cutouts },
     });
     const contents = stamp
@@ -377,6 +383,160 @@ test("Boolean cutouts keep editable cutters, separate islands and transparent fu
         expect(
           Math.abs(value - editor[index][channel]),
           `${mode} sample ${samples[index]}`,
+        ).toBeLessThanOrEqual(10);
+  }
+});
+
+test("ellipse cutouts retain editable affine geometry and bounded quantities across reports and PDF exports", async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 980, height: 700 });
+  await page.goto("/");
+  const original = await verifyEllipseCutouts(page, (name) =>
+    page.screenshot({ path: info.outputPath(`ellipse-${name}-980x700.png`) }),
+  );
+  await page.setViewportSize({ width: 1440, height: 1050 });
+  const projectPath = info.outputPath("ellipse-cutouts.ops");
+  const archive = await download(page, "Save project", projectPath);
+  const snapshot = await loadProject(Uint8Array.from(archive).buffer);
+  expect(snapshot.pdf).toEqual(original);
+  expect(snapshot.project.version).toBe(17);
+  const [, area, volume] = snapshot.project.markups;
+  const areaEllipse = {
+    kind: "ellipse",
+    center: { x: 68, y: 84 },
+    axisA: { x: 77, y: 84 },
+    axisB: { x: 68, y: 93 },
+  };
+  expect(area.cutouts).toEqual([areaEllipse, expect.any(Array)]);
+  expect(volume.cutouts).toEqual([
+    {
+      kind: "ellipse",
+      center: { x: 68, y: 147 },
+      axisA: { x: 77, y: 147 },
+      axisB: { x: 68, y: 156 },
+    },
+  ]);
+  const ellipseArea = Math.PI * 2;
+  for (const [markup, gross, trueDeduction, multiplier] of [
+    [area, 60, 20 + ellipseArea / 2, 1],
+    [volume, 60, ellipseArea, 2],
+  ] as const) {
+    const result = measurement(markup)!;
+    const trueValue = (gross - trueDeduction) * multiplier;
+    expect(result.value).toBeGreaterThan(trueValue);
+    expect(result.value - result.curveOverestimate!).toBeLessThanOrEqual(
+      trueValue + 1e-12,
+    );
+  }
+
+  await reopen(page, projectPath);
+  await expectEllipseCutouts(page);
+  const register = (
+    await download(page, "CSV", info.outputPath("ellipse-register.csv"))
+  ).toString();
+  expect(register).toContain(
+    '"Curve approximation bound before rounding (in Unit)"',
+  );
+  expect(register).toContain(
+    `"area","Floor opening","${measurement(area)!.value}","ft²"`,
+  );
+  expect(register).toContain(
+    `"Approximate (ellipse cutout)","${measurement(volume)!.curveOverestimate}"`,
+  );
+  await page.getByRole("button", { name: "Quantities", exact: true }).click();
+  const report = (
+    await download(
+      page,
+      "Export quantity CSV",
+      info.outputPath("ellipse-quantity.csv"),
+    )
+  ).toString();
+  expect(report).toContain(
+    `"volume","General","${measurement(volume)!.value}","ft³","1","volume","Approximate (ellipse cutout)","${measurement(volume)!.curveOverestimate}"`,
+  );
+  await page.getByRole("button", { name: "Close quantity summary" }).click();
+
+  const paper = page.getByTestId("sheet");
+  const sample = (image: Buffer) => {
+    const pixel = paperSampler(image);
+    return [118, 80, 150, 244, 273].map((x) => pixel(x, 106));
+  };
+  const editor = sample(
+    await paper.screenshot({
+      path: info.outputPath("ellipse-editor-paper.png"),
+    }),
+  );
+  for (const [hole, fill] of [
+    [0, 2],
+    [1, 2],
+    [3, 4],
+  ]) {
+    expect(editor[hole][2]).toBeGreaterThan(160);
+    expect(editor[hole][0]).toBeLessThan(48);
+    expect(editor[fill][0] - editor[hole][0]).toBeGreaterThan(15);
+  }
+
+  await page.getByLabel("PDF export mode").selectOption("annotations");
+  const nativePath = info.outputPath("ellipse-cutouts-annotated.pdf");
+  const native = await PDFDocument.load(
+    await download(page, "Export PDF", nativePath),
+  );
+  const sheet = native.getPage(0);
+  expect(sheet.getRotation().angle).toBe(90);
+  expect(sheet.getCropBox()).toEqual({ x: 20, y: 30, width: 250, height: 220 });
+  expect(sheet.node.lookup(PDFName.of("UserUnit"), PDFNumber).asNumber()).toBe(
+    2,
+  );
+  const annots = sheet.node.Annots()!;
+  expect(annots.size()).toBe(3);
+  for (const [index, markup] of [area, volume].entries()) {
+    const annotation = native.context.lookup(annots.get(index + 1), PDFDict);
+    expect(annotation.lookup(PDFName.of("Subtype"), PDFName).asString()).toBe(
+      "/Stamp",
+    );
+    expect(annotation.has(PDFName.of("AP"))).toBe(true);
+    for (const name of ["IT", "Measure", "Vertices", "IC", "BS"])
+      expect(annotation.has(PDFName.of(name))).toBe(false);
+    const key = PDFName.of("OpenPlan");
+    const metadata = JSON.parse(
+      annotation.lookup(key, PDFHexString).decodeText(),
+    );
+    expect(metadata).toMatchObject({
+      version: 10,
+      markup: { cutouts: markup.cutouts },
+    });
+    const contents = annotation
+      .lookup(PDFName.of("Contents"), PDFHexString)
+      .decodeText();
+    expect(contents).toContain("Ellipse cutout quantities are approximate.");
+    expect(contents).toMatch(/Net area curve overestimate at most .* ft²/);
+    expect(contents).toContain("before numeric and display rounding");
+    if (index === 1)
+      expect(contents).toMatch(/Net volume curve overestimate at most .* ft³/);
+    annotation.delete(key);
+  }
+  const unboundPath = info.outputPath("ellipse-ordinary-stamps.pdf");
+  await fs.writeFile(unboundPath, await native.save());
+  await page.getByLabel("PDF export mode").selectOption("flattened");
+  const flatPath = info.outputPath("ellipse-cutouts-flattened.pdf");
+  const flat = await PDFDocument.load(
+    await download(page, "Export PDF", flatPath),
+  );
+  expect(flat.getPage(0).node.Annots()?.size() ?? 0).toBe(0);
+  await reopen(page, nativePath);
+  await expectEllipseCutouts(page);
+  for (const [path, rows] of [
+    [unboundPath, 1],
+    [flatPath, 0],
+  ] as const) {
+    await reopen(page, path);
+    await expect(page.locator("tbody tr")).toHaveCount(rows);
+    const appearance = sample(await paper.screenshot());
+    for (const [index, expected] of editor.entries())
+      for (const [channel, value] of expected.entries())
+        expect(
+          Math.abs(value - appearance[index][channel]),
         ).toBeLessThanOrEqual(10);
   }
 });

@@ -2014,6 +2014,15 @@ td:first-child {
 .cutout-instructions {
   margin: 0;
 }
+.cutout-accuracy p {
+  margin: 0 0 4px;
+}
+.curve-bound-value {
+  white-space: nowrap;
+}
+.quantity-curve-bound {
+  display: block;
+}
 .wall-area-properties > button {
   justify-self: start;
   white-space: normal;

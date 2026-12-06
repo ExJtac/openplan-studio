@@ -1,5 +1,6 @@
 import { Fragment, useLayoutEffect, useRef } from "react";
 import { areaBreakdownLabels, type Markup, type Scale } from "../model";
+import type { CutoutDrawing, CutoutKind } from "./drawing-gestures";
 
 export default function CutoutProperties({
   markup,
@@ -16,22 +17,31 @@ export default function CutoutProperties({
   markup: Markup;
   pageScale?: Scale;
   disabled: boolean;
-  drawing: number | undefined;
+  drawing?: CutoutDrawing;
   selected: number | undefined;
-  onBegin: () => boolean;
+  onBegin: (kind: CutoutKind) => boolean;
   onFinish: () => void;
   onCancel: () => void;
   onSelect: (index: number | undefined) => void;
   onRemove: () => boolean;
 }) {
-  const add = useRef<HTMLButtonElement>(null);
-  const restoreAddFocus = useRef(false);
+  const addPolygon = useRef<HTMLButtonElement>(null);
+  const addEllipse = useRef<HTMLButtonElement>(null);
+  const restoreAddFocus = useRef<CutoutKind | null>(null);
   const count = markup.cutouts?.length ?? 0;
   const labels = areaBreakdownLabels(markup, pageScale);
+  const selectedCutter =
+    selected === undefined ? undefined : markup.cutouts?.[selected];
+  const selectedEllipse = selectedCutter && !Array.isArray(selectedCutter);
+  const begin = (kind: CutoutKind) => {
+    if (onBegin(kind)) restoreAddFocus.current = kind;
+  };
   useLayoutEffect(() => {
     if (drawing !== undefined || disabled || !restoreAddFocus.current) return;
-    restoreAddFocus.current = false;
-    const button = add.current;
+    const button = (
+      restoreAddFocus.current === "ellipse" ? addEllipse : addPolygon
+    ).current;
+    restoreAddFocus.current = null;
     if (
       button &&
       button.ownerDocument.activeElement === button.ownerDocument.body
@@ -55,6 +65,32 @@ export default function CutoutProperties({
           </>
         )}
       </dl>
+      {labels.hasEllipses && (
+        <div className="cutout-accuracy">
+          <p>Ellipse deductions are approximate.</p>
+          {labels.curveOverestimate && (
+            <p>
+              Net area curve overestimate at most{" "}
+              <span className="curve-bound-value">
+                {labels.curveOverestimate}
+              </span>
+              .
+            </p>
+          )}
+          {labels.volumeCurveOverestimate && (
+            <p>
+              Net volume curve overestimate at most{" "}
+              <span className="curve-bound-value">
+                {labels.volumeCurveOverestimate}
+              </span>
+              .
+            </p>
+          )}
+          {labels.curveOverestimate && (
+            <p>Curve bounds are before numeric and display rounding.</p>
+          )}
+        </div>
+      )}
       {drawing === undefined ? (
         <Fragment key="summary">
           {count > 0 && (
@@ -70,7 +106,10 @@ export default function CutoutProperties({
                 <option value="">None</option>
                 {labels.clippedFootprints.map((area, index) => (
                   <option value={index} key={index}>
-                    Cutout {index + 1} · {area} clipped footprint
+                    {Array.isArray(markup.cutouts?.[index])
+                      ? "Cutout"
+                      : "Ellipse cutout"}{" "}
+                    {index + 1} · {area} clipped footprint
                   </option>
                 ))}
               </select>
@@ -79,19 +118,26 @@ export default function CutoutProperties({
           {count > 0 && (
             <small>Overlapping footprints are deducted once.</small>
           )}
+          {selectedEllipse && (
+            <small>
+              Drag the center to move the ellipse or move either radius handle
+              to reshape it.
+            </small>
+          )}
           <div className="field-row cutout-actions">
-            <button
-              ref={add}
-              onClick={() => {
-                if (onBegin()) restoreAddFocus.current = true;
-              }}
-            >
+            <button ref={addPolygon} onClick={() => begin("polygon")}>
               Add polygon cutout
+            </button>
+            <button ref={addEllipse} onClick={() => begin("ellipse")}>
+              Add ellipse cutout
             </button>
             {selected !== undefined && (
               <button
                 onClick={() => {
-                  if (onRemove()) restoreAddFocus.current = true;
+                  if (onRemove())
+                    restoreAddFocus.current = selectedEllipse
+                      ? "ellipse"
+                      : "polygon";
                 }}
               >
                 Remove selected cutout
@@ -102,15 +148,21 @@ export default function CutoutProperties({
       ) : (
         <Fragment key="drawing">
           <p className="cutout-instructions">
-            Click the cutter corners. Portions outside the measurement are
-            clipped. Enter finishes, Backspace removes a corner, and Escape
-            cancels.
+            {drawing.kind === "ellipse"
+              ? "Click two opposite corners of the ellipse bounds."
+              : "Click the cutter corners."}{" "}
+            Portions outside the measurement are clipped. Enter finishes,
+            Backspace removes a corner, and Escape cancels.
           </p>
-          <output aria-label="Cutout corners">{drawing} placed</output>
+          <output aria-label="Cutout corners">
+            {drawing.points.length} placed
+          </output>
           <div className="field-row cutout-actions">
             <button
               className="primary"
-              disabled={drawing < 3}
+              disabled={
+                drawing.points.length < (drawing.kind === "ellipse" ? 2 : 3)
+              }
               onClick={onFinish}
             >
               Finish cutout

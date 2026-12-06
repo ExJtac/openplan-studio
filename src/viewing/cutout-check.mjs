@@ -367,3 +367,186 @@ export async function verifyAdvancedCutouts(page) {
   await expectAdvancedCutouts(page);
   return original;
 }
+
+export async function expectEllipseCutouts(page) {
+  await expectCutoutQuantities(page, "≈36.86 ft²", "≈107.43 ft³");
+  const surface = page.getByTestId("drawing-surface");
+  await expect(
+    surface.locator('[data-measurement-caption="total"]'),
+  ).toHaveText(["≈36.86 ft²", "≈107.43 ft³"]);
+  const descriptions = surface
+    .locator("title")
+    .filter({ hasText: "Ellipse cutout net curve overestimate" });
+  await expect(descriptions).toHaveText([
+    /at most .* ft² before numeric and display rounding/,
+    /at most .* ft³ before numeric and display rounding/,
+  ]);
+}
+
+export async function verifyEllipseCutouts(page, capture) {
+  const original = await openCutoutFixture(page);
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  const surface = page.getByTestId("drawing-surface");
+  const rows = page.locator("tbody tr");
+  const area = rows.filter({ hasText: "Floor opening" });
+  const volume = rows.filter({ hasText: "Slab opening" });
+  const props = page.getByRole("group", { name: "Cutouts", exact: true });
+  const cutter = props.getByLabel("Selected cutout");
+  const corners = props.getByLabel("Cutout corners");
+  const draft = surface.getByTestId("cutout-draft");
+  const outline = surface.getByTestId("selected-cutout-outline");
+  const add = button("Add ellipse cutout");
+  const finish = button("Finish cutout");
+  const drawEllipse = async (dx = 0) => {
+    await add.press("Enter");
+    await surface.click({ position: { x: 90 + dx, y: 78 } });
+    await expect(finish).toBeDisabled();
+    await surface.hover({ position: { x: 126 + dx, y: 114 } });
+    await expect(draft).toBeVisible();
+    await expect(draft).toHaveJSProperty("localName", "ellipse");
+    await surface.click({ position: { x: 126 + dx, y: 114 } });
+    await expect(corners).toHaveText("2 placed");
+    await page.keyboard.press("Enter");
+    await expect(add).toBeFocused();
+    await expect(draft).toHaveCount(0);
+  };
+  await button("Zoom in").click();
+  await expect(
+    page.locator(".view-controls").getByText("100%", { exact: true }),
+  ).toBeVisible();
+  await area.click();
+  await add.press("Enter");
+  await expect(props.getByText(/Click two opposite corners/)).toBeVisible();
+  await expectCutoutControlsFit(props);
+  if (capture) await capture("edit");
+  await surface.click({ position: { x: 90, y: 78 } });
+  await surface.click({ position: { x: 90, y: 114 } });
+  await finish.press("Enter");
+  await expect(page.getByRole("alert")).toContainText(
+    /independent radius directions/,
+  );
+  await expect(corners).toHaveText("2 placed");
+  await page.keyboard.press("Escape");
+  await expect(add).toBeFocused();
+  await expect(area).toContainText("60 ft²");
+  await expect(button("Undo")).toBeDisabled();
+
+  await drawEllipse();
+  await expect(props.locator("dd")).toHaveText([
+    "60 ft²",
+    "≈6.28 ft²",
+    "≈53.72 ft²",
+  ]);
+  await expect(
+    props.getByText("Ellipse deductions are approximate."),
+  ).toBeVisible();
+  await expect(
+    props.getByText(/Net area curve overestimate at most .* ft²/),
+  ).toBeVisible();
+  await expect(
+    props.getByText("Curve bounds are before numeric and display rounding."),
+  ).toBeVisible();
+  await expectCutoutControlsFit(props);
+  await expect(props.locator(".curve-bound-value")).toHaveCSS(
+    "white-space",
+    "nowrap",
+  );
+  if (capture) {
+    await props.scrollIntoViewIfNeeded();
+    await capture("summary");
+  }
+
+  const handles = surface.getByTestId(/^cutout-vertex-/);
+  await expect(handles).toHaveCount(3);
+  await expect(outline).toHaveAttribute(
+    "transform",
+    "matrix(0 18 18 0 108 96)",
+  );
+  await drag(page, handles.nth(0), { x: 117, y: 96 });
+  const translated = (await outline.getAttribute("transform"))
+    .slice(7, -1)
+    .split(" ")
+    .map(Number);
+  expect(translated.slice(0, 4)).toEqual([0, 18, 18, 0]);
+  expect(Math.abs(translated[4] - 117)).toBeLessThanOrEqual(1);
+  expect(Math.abs(translated[5] - 96)).toBeLessThanOrEqual(1);
+  await expect(area).toContainText("≈53.72 ft²");
+  await button("Undo").click();
+  await area.click();
+  await cutter.selectOption("0");
+  await expect(outline).toHaveAttribute(
+    "transform",
+    "matrix(0 18 18 0 108 96)",
+  );
+  await drag(page, handles.nth(1), { x: 108, y: 105 });
+  const reshaped = (await outline.getAttribute("transform"))
+    .slice(7, -1)
+    .split(" ")
+    .map(Number);
+  expect(Math.abs(reshaped[0])).toBeLessThanOrEqual(1);
+  expect(Math.abs(reshaped[1] - 9)).toBeLessThanOrEqual(1);
+  expect(reshaped.slice(2)).toEqual([18, 0, 108, 96]);
+  await expect(area).toContainText(/≈5[67]\.\d+ ft²/);
+  await button("Undo").click();
+  await expect(area).toContainText("≈53.72 ft²");
+
+  await area.click();
+  await button("Add polygon cutout").click();
+  for (const position of [
+    { x: 54, y: 51 },
+    { x: 108, y: 51 },
+    { x: 108, y: 162 },
+    { x: 54, y: 162 },
+  ])
+    await surface.click({ position });
+  await finish.press("Enter");
+  await expect(props.locator("dd")).toHaveText([
+    "60 ft²",
+    "≈23.14 ft²",
+    "≈36.86 ft²",
+  ]);
+  await expect(
+    cutter.getByRole("option", {
+      name: "Ellipse cutout 1 · ≈6.28 ft² clipped footprint",
+    }),
+  ).toHaveCount(1);
+  await expect(
+    cutter.getByRole("option", { name: "Cutout 2 · 20 ft² clipped footprint" }),
+  ).toHaveCount(1);
+  await cutter.selectOption("0");
+  await button("Remove selected cutout").press("Enter");
+  await expect(add).toBeFocused();
+  await expect(area).toContainText("40 ft²");
+  await expect(
+    props.getByText("Ellipse deductions are approximate."),
+  ).toHaveCount(0);
+  await button("Undo").click();
+  await expect(area).toContainText("≈36.86 ft²");
+
+  await volume.click();
+  await drawEllipse(126);
+  await expect(props.locator("dd")).toHaveText([
+    "60 ft²",
+    "≈6.28 ft²",
+    "≈53.72 ft²",
+    "≈107.43 ft³",
+  ]);
+  await expect(
+    props.getByText(/Net volume curve overestimate at most .* ft³/),
+  ).toBeVisible();
+  await expectCutoutControlsFit(props);
+  await button("Clear selection").click();
+  await expect(outline).toHaveCount(0);
+  await expectEllipseCutouts(page);
+
+  await button("Quantities").click();
+  const summary = page.getByRole("dialog", { name: "Quantity summary" });
+  await expect(
+    summary.getByRole("row").filter({ hasText: "≈36.86 ft²" }),
+  ).toContainText("Curve overestimate at most");
+  await expect(
+    summary.getByRole("row").filter({ hasText: "≈107.43 ft³" }),
+  ).toContainText("Curve overestimate at most");
+  await button("Close quantity summary").click();
+  return original;
+}
