@@ -1,3 +1,6 @@
+import SnapshotProperties from "./snapshot/SnapshotProperties";
+import { captureSnapshot, type SnapshotOptions } from "./snapshot/capture";
+import type { ViewBounds } from "./appearance";
 import {
   admitImageBytes,
   collectImageAssets,
@@ -100,6 +103,8 @@ import {
 } from "./markup-groups";
 import {
   copyMarkups,
+  captureMarkups,
+  placePaperMarkups,
   duplicateMarkups,
   pasteMarkups,
   applyMarkupEdits,
@@ -156,6 +161,7 @@ import {
   Layers,
   FileText,
   Image as ImageIcon,
+  Scan as SnapshotIcon,
   X,
   Check,
   Search,
@@ -263,6 +269,7 @@ const tools = [
   ["callout", "Callout", MessageSquareText],
   ["text-box", "Text box", TextCursorInput],
   ["image", "Image", ImageIcon],
+  ["snapshot", "Snapshot", SnapshotIcon],
   ["polygon", "Polygon", Pentagon],
   ["path", "Path", Spline],
   ["length", "Length", Ruler],
@@ -293,6 +300,17 @@ const placementSteps = {
 const fixedPlacement = (tool: Tool): tool is "arc" | "image" | BoxedTextKind =>
   tool === "arc" || tool === "image" || isBoxedTextKind(tool);
 
+function writeMarkupClipboard(text: string) {
+  return window.desktop
+    ? window.desktop.writeMarkupClipboard(text)
+    : navigator.clipboard.writeText(text);
+}
+
+type PreparedSnapshot = {
+  markup: Markup;
+  view: PageViewport;
+  assets: ImageAssets;
+};
 function projectStamp(project: Project) {
   const { imageAssets: _imageAssets, ...metadata } = project;
   return JSON.stringify(metadata);
@@ -410,6 +428,27 @@ export default function App({
     }
     setImageSeed((seed) => (seed?.owner === placementContext ? seed : null));
   }, [placementContext]);
+  const [snapshotOptions, setSnapshotOptions] = useState<SnapshotOptions>({
+    dpi: 150,
+    includeMarkups: false,
+  });
+  const [snapshotRegion, setSnapshotRegion] = useState<{
+    owner: typeof placementContext;
+    area: ViewBounds;
+    prepared?: PreparedSnapshot;
+    placing?: boolean;
+  } | null>(null);
+  const activeSnapshot =
+    snapshotRegion?.owner === placementContext ? snapshotRegion : null;
+  const snapshotJob = useRef<AbortController | null>(null);
+  const [preparingSnapshot, setPreparingSnapshot] = useState(false);
+  useLayoutEffect(() => {
+    setSnapshotRegion((region) =>
+      region?.owner === placementContext ? region : null,
+    );
+    return () => snapshotJob.current?.abort();
+  }, [placementContext]);
+
   const [hoverPoint, setHoverPoint] = useState<Point | null>(null);
   const [snapToMarkup, setSnapToMarkup] = useState(false);
   const [snapGuide, setSnapGuide] = useState<SnapTarget | null>(null);
@@ -1563,8 +1602,7 @@ export default function App({
     void run(cut ? "Cutting markups…" : "Copying markups…", async () => {
       if (!selectedMarkups.length) return;
       const text = copyMarkups(project, selectedMarkups, await frameForPage());
-      if (window.desktop) await window.desktop.writeMarkupClipboard(text);
-      else await navigator.clipboard.writeText(text);
+      await writeMarkupClipboard(text);
       if (cut) {
         if (currentPlacementContext.current !== placementContext)
           throw new Error(
@@ -1983,7 +2021,10 @@ export default function App({
     kind:
       tool === "calibrate"
         ? "length"
-        : tool === "select" || tool === "text-select" || tool === "hand"
+        : tool === "select" ||
+            tool === "text-select" ||
+            tool === "hand" ||
+            tool === "snapshot"
           ? "line"
           : tool === "region"
             ? "rectangle"
@@ -2039,7 +2080,99 @@ export default function App({
         name: file.name,
       });
     });
+  const clearSnapshot = () => {
+    snapshotJob.current?.abort();
+    setSnapshotRegion(null);
+  };
+  const cancelSnapshot = () => {
+    clearSnapshot();
+    setTool("select");
+  };
+  const prepareSnapshot = (action: "copy" | "place") => {
+    if (!activeSnapshot || !doc || busyRef.current) return;
+    const region = activeSnapshot;
+    const controller = new AbortController();
+    const { signal } = controller;
+    snapshotJob.current = controller;
+    setPreparingSnapshot(true);
+    void run("Capturing snapshot…", async () => {
+      try {
+        let prepared = region.prepared;
+        if (!prepared) {
+          const captured = await captureSnapshot(
+            doc,
+            project,
+            page,
+            region.area,
+            snapshotOptions,
+            signal,
+          );
+          if (
+            currentPlacementContext.current !== region.owner ||
+            signal.aborted
+          )
+            return;
+          const markup = markupSchema.parse({
+            ...createMarkup(captured.points[0]),
+            kind: "image",
+            imageAssetId: captured.id,
+            points: captured.points,
+            subject: `Snapshot · Sheet ${pageNumber(project, page)}`,
+            text: "",
+            width: 0,
+            depthMeters: 0,
+          });
+          prepared = {
+            markup,
+            view: captured.view,
+            assets: Object.freeze({ [captured.id]: captured.asset }),
+          };
+        }
+        if (action === "place") {
+          setSnapshotRegion({ ...region, prepared, placing: true });
+          return;
+        }
+        setSnapshotRegion({ ...region, prepared });
+        const content = copyMarkups(
+          { ...project, imageAssets: prepared.assets },
+          [prepared.markup],
+          prepared.view,
+        );
+        if (currentPlacementContext.current !== region.owner || signal.aborted)
+          return;
+        await writeMarkupClipboard(content);
+        if (currentPlacementContext.current === region.owner && !signal.aborted)
+          setNotice("Snapshot copied. Paste it in OpenPlan Studio.");
+      } catch (error) {
+        if (!signal.aborted && currentPlacementContext.current === region.owner)
+          throw error;
+      } finally {
+        if (snapshotJob.current === controller) {
+          snapshotJob.current = null;
+          setPreparingSnapshot(false);
+        }
+      }
+    });
+  };
+  const placeSnapshot = (point: Point) => {
+    const prepared = activeSnapshot?.prepared;
+    if (!activeSnapshot?.placing || !prepared || !paperView || busyRef.current)
+      return;
+    if (currentPlacementContext.current !== activeSnapshot.owner) return;
+    try {
+      const [x, y] = paperView.convertToViewportPoint(point.x, point.y);
+      const paper = captureMarkups(project, [prepared.markup], prepared.view);
+      const placed = placePaperMarkups(paper, paperView, page, { x, y });
+      appendMarkups(placed, prepared.assets);
+      clearSnapshot();
+      setTool("select");
+      setNotice("Snapshot placed as an Image.");
+    } catch (error) {
+      reportError(error);
+    }
+  };
   const start = (p: Point) => {
+    if (tool === "snapshot") return;
     if (tool === "image") {
       if (!placingImage || !paperView) return;
       const current = draftRef.current;
@@ -2254,6 +2387,7 @@ export default function App({
     });
   };
   const pickTool = (t: Tool) => {
+    if (tool === "snapshot") clearSnapshot();
     setDrawingLink(false);
     setActiveSaved(null);
     setWorkingDraft(null);
@@ -2346,6 +2480,11 @@ export default function App({
       e.preventDefault();
       setTab("pages");
       setSearchFocus((value) => value + 1);
+      return;
+    }
+    if (e.key === "Escape" && tool === "snapshot" && !input) {
+      e.preventDefault();
+      cancelSnapshot();
       return;
     }
     if (e.key === "Escape" && activeArcDraft) {
@@ -3262,6 +3401,20 @@ export default function App({
                     ? (rect) => openNavigationEditor("link", rect)
                     : undefined
                 }
+                snapshotRectangle={
+                  tool === "snapshot" && !activeSnapshot?.placing
+                    ? {
+                        selection: activeSnapshot?.area,
+                        onComplete: (area) => {
+                          if (!busyRef.current)
+                            setSnapshotRegion({
+                              owner: placementContext,
+                              area,
+                            });
+                        },
+                      }
+                    : undefined
+                }
                 doc={doc}
                 page={page}
                 rotation={pageRotation}
@@ -3302,9 +3455,11 @@ export default function App({
                 onTextState={setTextState}
                 searchHighlights={searchHighlights}
                 onPlace={
-                  activeSaved?.tool.mode === "drawing"
-                    ? placeSavedTool
-                    : undefined
+                  activeSnapshot?.placing
+                    ? placeSnapshot
+                    : activeSaved?.tool.mode === "drawing"
+                      ? placeSavedTool
+                      : undefined
                 }
                 onPoint={
                   activeArcDraft
@@ -3535,7 +3690,25 @@ export default function App({
                 {placementError && <span role="alert">{placementError}</span>}
               </output>
             )}
-          {selectedMarkups.length > 1 ? (
+          {tool === "snapshot" ? (
+            <SnapshotProperties
+              options={snapshotOptions}
+              area={activeSnapshot?.area}
+              preparing={preparingSnapshot}
+              placing={!!activeSnapshot?.placing}
+              busy={!!busy}
+              onOptions={(options) => {
+                if (busyRef.current) return;
+                setSnapshotOptions(options);
+                setSnapshotRegion((region) =>
+                  region ? { owner: region.owner, area: region.area } : null,
+                );
+              }}
+              onCopy={() => prepareSnapshot("copy")}
+              onPlace={() => prepareSnapshot("place")}
+              onCancel={cancelSnapshot}
+            />
+          ) : selectedMarkups.length > 1 ? (
             <MultiMarkupProperties
               marks={selectedMarkups}
               onEdit={editSelection}
@@ -3803,130 +3976,143 @@ export default function App({
               )}
             </div>
           )}
-          <ScaleControls
-            project={project}
-            page={page}
-            disabled={!doc || !!busy}
-            scope={scaleScopeValue}
-            onScope={setScaleScopeValue}
-            onSelection={(policy) =>
-              change({
-                ...project,
-                regionSelection: { ...project.regionSelection, [page]: policy },
-              })
-            }
-            highlight={highlightRegions}
-            onHighlight={setHighlightRegions}
-            selected={selectedMarkup}
-            onReassign={() => {
-              if (selectedMarkup)
-                edit({
-                  calibration: calibrationForMarkup(
-                    project,
-                    selectedMarkup,
-                    scaleScope,
-                  ),
-                });
-            }}
-            onUnit={(nextUnit) => {
-              if (!selectedMarkup) return;
-              const current = markupScale(
-                selectedMarkup,
-                project.scales[selectedMarkup.page],
-              );
-              if (!current) return;
-              const calibration = selectedMarkup.calibration;
-              edit({
-                calibration:
-                  calibration && calibration.kind !== "unresolved"
-                    ? { ...calibration, scale: { ...current, unit: nextUnit } }
-                    : { kind: "page", scale: { ...current, unit: nextUnit } },
-              });
-            }}
-            onAdd={() => {
-              pickTool("region");
-              setNotice(
-                "Drag a rectangle around the drawing area that uses a different scale.",
-              );
-            }}
-            onEdit={(region) => openScaleEditor({ region })}
-            onCalibrate={(region, axis) => {
-              pickTool("calibrate");
-              setCalibrationTarget({ regionId: region?.id, axis });
-              setNotice(
-                `Drag between two points of a known ${axis === "both" ? "" : axis + " "}dimension.`,
-              );
-            }}
-            onRedraw={(region) => {
-              pickTool("region");
-              setRegionToRedraw(region.id);
-              setNotice(
-                `Drag a new rectangle for ${region.name}. Review and apply the change in the scale editor, or press Escape to cancel.`,
-              );
-            }}
-            onDelete={(region) => {
-              change({
-                ...project,
-                scaleRegions: project.scaleRegions.filter(
-                  (r) => r.id !== region.id,
-                ),
-              });
-              if (scaleScopeValue === `region:${region.id}`)
-                setScaleScopeValue("auto");
-              setNotice(
-                "Scale region removed. Existing measurement calibrations are retained.",
-              );
-            }}
-          />
-          <div className="tool-hint">
-            <span>QUICK TIP</span>
-            <p>
-              {activeSaved?.tool.mode === "drawing"
-                ? `Click to place ${activeSaved.tool.name}. Escape cancels. ${repeatTool ? "Repeat placement is on." : "Place once, then select."}`
-                : radialTool
-                  ? tool === "radius"
-                    ? "Click the center, then the edge. Shift constrains the direction. Press Escape to cancel."
-                    : "Click opposite edges through the center. Shift constrains the direction. Press Escape to cancel."
-                  : tool === "arc"
-                    ? "Click start, through, then end. Backspace removes the last point. Escape cancels."
-                    : tool === "callout"
-                      ? "Click the tip and two opposite box corners. Backspace removes the last point. Escape cancels."
-                      : tool === "text-box"
-                        ? "Click two opposite box corners, then enter the note. Backspace removes the first point. Escape cancels."
-                        : vertexTools.has(tool)
-                          ? "Click each vertex; double-click, Enter or Finish completes it. Backspace removes the last point. Shift snaps to 45°. Hold Space or the middle mouse button to pan. Escape cancels."
-                          : tool === "hand"
-                            ? "Drag to pan. H selects Hand; Space + drag or middle-button drag pans from other tools. Ctrl/Cmd toggles the mouse wheel mode."
-                            : tool === "text"
-                              ? "Enter your text in Label / comment, then click the drawing."
-                              : tool === "select"
-                                ? "Shift-click or drag a box to select multiple markups. Drag a selection to move it; use Delete to remove it."
-                                : "Click and drag on the drawing. Escape returns to Select."}
-            </p>
-            <label>
-              Mouse wheel
-              <select
-                aria-label="Mouse wheel"
-                value={handNavigation.wheelMode}
-                onChange={(e) =>
-                  handNavigation.setWheelMode(
-                    e.target.value as "zoom" | "scroll",
-                  )
+          {tool !== "snapshot" && (
+            <>
+              <ScaleControls
+                project={project}
+                page={page}
+                disabled={!doc || !!busy}
+                scope={scaleScopeValue}
+                onScope={setScaleScopeValue}
+                onSelection={(policy) =>
+                  change({
+                    ...project,
+                    regionSelection: {
+                      ...project.regionSelection,
+                      [page]: policy,
+                    },
+                  })
                 }
-              >
-                <option value="zoom">Zoom at cursor</option>
-                <option value="scroll">Scroll drawing</option>
-              </select>
-            </label>
-            {draft &&
-              vertexTools.has(tool) &&
-              !radialTool &&
-              !fixedPlacement(tool) && (
-                <button className="primary" onClick={finish}>
-                  Finish markup <Check size={14} />
-                </button>
-              )}
-          </div>
+                highlight={highlightRegions}
+                onHighlight={setHighlightRegions}
+                selected={selectedMarkup}
+                onReassign={() => {
+                  if (selectedMarkup)
+                    edit({
+                      calibration: calibrationForMarkup(
+                        project,
+                        selectedMarkup,
+                        scaleScope,
+                      ),
+                    });
+                }}
+                onUnit={(nextUnit) => {
+                  if (!selectedMarkup) return;
+                  const current = markupScale(
+                    selectedMarkup,
+                    project.scales[selectedMarkup.page],
+                  );
+                  if (!current) return;
+                  const calibration = selectedMarkup.calibration;
+                  edit({
+                    calibration:
+                      calibration && calibration.kind !== "unresolved"
+                        ? {
+                            ...calibration,
+                            scale: { ...current, unit: nextUnit },
+                          }
+                        : {
+                            kind: "page",
+                            scale: { ...current, unit: nextUnit },
+                          },
+                  });
+                }}
+                onAdd={() => {
+                  pickTool("region");
+                  setNotice(
+                    "Drag a rectangle around the drawing area that uses a different scale.",
+                  );
+                }}
+                onEdit={(region) => openScaleEditor({ region })}
+                onCalibrate={(region, axis) => {
+                  pickTool("calibrate");
+                  setCalibrationTarget({ regionId: region?.id, axis });
+                  setNotice(
+                    `Drag between two points of a known ${axis === "both" ? "" : axis + " "}dimension.`,
+                  );
+                }}
+                onRedraw={(region) => {
+                  pickTool("region");
+                  setRegionToRedraw(region.id);
+                  setNotice(
+                    `Drag a new rectangle for ${region.name}. Review and apply the change in the scale editor, or press Escape to cancel.`,
+                  );
+                }}
+                onDelete={(region) => {
+                  change({
+                    ...project,
+                    scaleRegions: project.scaleRegions.filter(
+                      (r) => r.id !== region.id,
+                    ),
+                  });
+                  if (scaleScopeValue === `region:${region.id}`)
+                    setScaleScopeValue("auto");
+                  setNotice(
+                    "Scale region removed. Existing measurement calibrations are retained.",
+                  );
+                }}
+              />
+              <div className="tool-hint">
+                <span>QUICK TIP</span>
+                <p>
+                  {activeSaved?.tool.mode === "drawing"
+                    ? `Click to place ${activeSaved.tool.name}. Escape cancels. ${repeatTool ? "Repeat placement is on." : "Place once, then select."}`
+                    : radialTool
+                      ? tool === "radius"
+                        ? "Click the center, then the edge. Shift constrains the direction. Press Escape to cancel."
+                        : "Click opposite edges through the center. Shift constrains the direction. Press Escape to cancel."
+                      : tool === "arc"
+                        ? "Click start, through, then end. Backspace removes the last point. Escape cancels."
+                        : tool === "callout"
+                          ? "Click the tip and two opposite box corners. Backspace removes the last point. Escape cancels."
+                          : tool === "text-box"
+                            ? "Click two opposite box corners, then enter the note. Backspace removes the first point. Escape cancels."
+                            : vertexTools.has(tool)
+                              ? "Click each vertex; double-click, Enter or Finish completes it. Backspace removes the last point. Shift snaps to 45°. Hold Space or the middle mouse button to pan. Escape cancels."
+                              : tool === "hand"
+                                ? "Drag to pan. H selects Hand; Space + drag or middle-button drag pans from other tools. Ctrl/Cmd toggles the mouse wheel mode."
+                                : tool === "text"
+                                  ? "Enter your text in Label / comment, then click the drawing."
+                                  : tool === "select"
+                                    ? "Shift-click or drag a box to select multiple markups. Drag a selection to move it; use Delete to remove it."
+                                    : "Click and drag on the drawing. Escape returns to Select."}
+                </p>
+                <label>
+                  Mouse wheel
+                  <select
+                    aria-label="Mouse wheel"
+                    value={handNavigation.wheelMode}
+                    onChange={(e) =>
+                      handNavigation.setWheelMode(
+                        e.target.value as "zoom" | "scroll",
+                      )
+                    }
+                  >
+                    <option value="zoom">Zoom at cursor</option>
+                    <option value="scroll">Scroll drawing</option>
+                  </select>
+                </label>
+                {draft &&
+                  vertexTools.has(tool) &&
+                  !radialTool &&
+                  !fixedPlacement(tool) && (
+                    <button className="primary" onClick={finish}>
+                      Finish markup <Check size={14} />
+                    </button>
+                  )}
+              </div>
+            </>
+          )}
         </aside>
       </div>
       <section className="register">
@@ -4129,7 +4315,16 @@ export default function App({
           onClose={() => setBoxedTextSession(null)}
         />
       )}
-      {busy && <div className="busy-shield" aria-label={busy} />}
+      {busy && (
+        <div className="busy-shield" aria-label={busy}>
+          {preparingSnapshot && (
+            <div className="snapshot-progress">
+              <span role="status">{busy}</span>
+              <button onClick={cancelSnapshot}>Cancel snapshot</button>
+            </div>
+          )}
+        </div>
+      )}
       {error && (
         <div className="error-toast" role="alert">
           <span>{error}</span>

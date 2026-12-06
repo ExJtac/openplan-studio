@@ -1,3 +1,4 @@
+import { captureAndPlaceSnapshot } from "../src/snapshot/snapshot-check.mjs";
 import {
   expectImages,
   verifyImageMarkup,
@@ -1866,6 +1867,49 @@ try {
   await expectImages(page);
   console.log(
     "Image workflow passed with exact original bytes, native app editing, archived project and both PDF modes.",
+  );
+  console.log(
+    "Checking rectangular raster Snapshot placement and original preservation.",
+  );
+  const snapshotSource = await captureAndPlaceSnapshot(page);
+  const snapshotFile = await saveMeasurementFile(
+    "snapshot-detail.ops",
+    "Save project",
+    "Editable project saved",
+  );
+  const snapshotArchive = await JSZip.loadAsync(
+    await fs.readFile(snapshotFile),
+  );
+  assert.deepEqual(
+    await snapshotArchive.file("document.pdf").async("uint8array"),
+    snapshotSource,
+  );
+  const snapshotProject = JSON.parse(
+    await snapshotArchive.file("project.json").async("string"),
+  );
+  const snapshotImage = snapshotProject.markups[0];
+  assert.equal(snapshotImage.kind, "image");
+  assert.equal(snapshotImage.calibration, undefined);
+  const snapshotAsset = snapshotProject.imageAssets[snapshotImage.imageAssetId];
+  assert.equal(snapshotAsset.mediaType, "image/png");
+  assert.deepEqual([snapshotAsset.width, snapshotAsset.height], [302, 177]);
+  assert.ok(
+    Math.abs(
+      Math.hypot(
+        snapshotImage.points[1].x - snapshotImage.points[0].x,
+        snapshotImage.points[1].y - snapshotImage.points[0].y,
+      ) *
+        2 -
+        144.5,
+    ) < 0.01,
+  );
+  await page.getByLabel("Open PDF or project").setInputFiles(snapshotFile);
+  await page.getByText("Document opened locally", { exact: true }).waitFor();
+  await expect(
+    page.getByTestId("drawing-surface").locator("[data-image-frame] image"),
+  ).toHaveCount(1);
+  console.log(
+    "Raster Snapshot passed with cropped paper dimensions, an exact PNG asset, original PDF preservation and project reopen.",
   );
   console.log(
     "Checking standalone Text box on cold fonts and both PDF exports.",

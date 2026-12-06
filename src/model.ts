@@ -65,7 +65,13 @@ export const kinds = [
 ] as const;
 export type Kind = (typeof kinds)[number];
 export type Tool =
-  Kind | "select" | "text-select" | "hand" | "calibrate" | "region";
+  | Kind
+  | "select"
+  | "text-select"
+  | "hand"
+  | "calibrate"
+  | "region"
+  | "snapshot";
 export function isRadialMeasurementKind(
   kind: unknown,
 ): kind is "radius" | "diameter" {

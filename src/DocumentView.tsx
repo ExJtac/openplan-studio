@@ -1,6 +1,7 @@
 import { imageFrame, resizeImageFrame } from "./image-markup/geometry";
 import type { ImageRendition } from "./image-markup/rendition";
-import LinkRectangle from "./navigation/LinkRectangle";
+import LinkRectangle, { PaperRectangle } from "./navigation/LinkRectangle";
+import type { ViewBounds } from "./appearance";
 import LinkLayer from "./navigation/LinkLayer";
 import type { PageLink, NavigationTarget } from "./navigation/targets";
 import { usePageCanvas } from "./viewing/usePageCanvas";
@@ -147,6 +148,7 @@ export default function DocumentView({
   links,
   onNavigate,
   onLinkRectangle,
+  snapshotRectangle,
 }: {
   surface: RefObject<SVGSVGElement | null>;
   doc: PDFDocumentProxy;
@@ -189,6 +191,10 @@ export default function DocumentView({
   links: PageLink[];
   onNavigate: (target: NavigationTarget) => void;
   onLinkRectangle?: (rect: PageLink["rect"]) => void;
+  snapshotRectangle?: {
+    selection?: ViewBounds;
+    onComplete: (bounds: ViewBounds) => void;
+  };
 }) {
   const dragging = useRef(false);
   const { canvas, view, ready, loading } = usePageCanvas(
@@ -1168,6 +1174,14 @@ export default function DocumentView({
           )}
           {onLinkRectangle && (
             <LinkRectangle view={view} onComplete={onLinkRectangle} />
+          )}
+          {snapshotRectangle && (
+            <PaperRectangle
+              view={view}
+              label="Draw snapshot rectangle"
+              selection={snapshotRectangle.selection}
+              onComplete={snapshotRectangle.onComplete}
+            />
           )}
         </svg>
       )}

@@ -19,7 +19,7 @@ function decodedLength(base64: string) {
     (base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0)
   );
 }
-function validDimensions(width: number, height: number) {
+export function supportedImageDimensions(width: number, height: number) {
   return (
     width > 0 &&
     height > 0 &&
@@ -46,7 +46,7 @@ const imageAssetSchema = z
       ),
   })
   .refine(
-    ({ width, height }) => validDimensions(width, height),
+    ({ width, height }) => supportedImageDimensions(width, height),
     "An image must fit within 8,192 pixels per side and 16 megapixels.",
   );
 export const imageAssetsSchema = z
@@ -188,7 +188,7 @@ function imageHeader(bytes: Uint8Array): Omit<ImageAsset, "base64"> {
         : undefined;
   if (!size || !mediaType)
     throw new Error("Choose a valid static PNG or JPEG image.");
-  if (!validDimensions(size.width, size.height))
+  if (!supportedImageDimensions(size.width, size.height))
     throw new Error(
       "Choose an image within 8,192 pixels per side and 16 megapixels.",
     );

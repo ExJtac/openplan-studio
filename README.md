@@ -272,6 +272,14 @@ PNG transparency and JPEG orientation are preserved in the workspace and rendere
 
 Each original is limited to 8 MiB, 16 megapixels and 8,192 pixels on either side. A project accepts up to 32 MiB and 64 megapixels of distinct originals. A clipboard selection accepts up to 16 MiB and 32 megapixels. Tool Chest storage is subject to the local library quota. PDF output uses the app's existing raster resolution policy. Original image files remain available in editable project data at their admitted resolution.
 
+## Raster snapshots
+
+Choose **Snapshot** and drag a rectangle on the working sheet. The panel shows the selected paper size and the PNG pixel size at **72**, **150**, or **300 DPI**. **Copy snapshot** makes an ordinary Image available to paste in OpenPlan Studio. **Place snapshot** lets you click a center on the current sheet. Both preserve the selected paper dimensions regardless of screen zoom or pixel rounding. Copying and canceling leave the project history alone. Placement adds one undoable Image.
+
+The capture uses the visible sheet crop and rotation, PDF UserUnit, and the displayed appearances of PDF annotations. **Include visible OpenPlan markups** also paints the visible OpenPlan layers in the region. A markup that intersects the region may need repair before it can be included. A snapshot turns text, linework, and markups into pixels. It carries no selectable PDF text, links, or measurement calibration. Source PDFs stay unchanged, and snapshots require a PDF that permits copying content.
+
+Snapshots use the Image limits of 16 megapixels, 8,192 pixels per side, and an 8 MiB PNG. Choose a smaller region or a lower resolution if the capture exceeds a limit. Clipboard transfers use OpenPlan's markup format.
+
 ## Text boxes and callouts
 
 Choose **Text box**, then click two opposite box corners. Use **Callout** when you need an arrow and click its tip before placing the corners. Enter the note, choose a whole-box text size and alignment, and apply. Blank lines and construction symbols such as `⌀`, `±`, and `°` are supported by the bundled font faces. Words wrap at ordinary spaces. **Fit height** expands the box around the wrapped lines. Each applied edit adds one project undo step, and text Undo inside the editor applies to typing.
@@ -326,7 +334,7 @@ Properties shows the plan run, height, gross area, opening deduction, and net ar
 
 Editable PDF export uses an ordinary stamp with the wall appearance, the calculated components and named openings in its comment, and bound OpenPlan metadata for exact editing on reopen. OpenPlan preserves the native stamp if the metadata is missing. Third-party editing or appearance regeneration can change the presentation. Use flattened export for the visible drawing without editable wall data.
 
-Snapshot and independent stamp-authoring tools remain unfinished. Text box and Callout support plain multiline notes. Mixed formatting and additional leader styles remain open. Point Text, cloud, arrow and reusable saved drawings cover parts of the other workflows.
+Independent stamp authoring and vector snapshots remain open. Text box and Callout support plain multiline notes. Mixed formatting and additional leader styles remain open. Point Text, cloud, arrow and reusable saved drawings cover parts of the other workflows.
 
 ## Development and validation
 

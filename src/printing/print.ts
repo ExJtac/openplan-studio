@@ -1,8 +1,6 @@
-import type { ImageAssets } from "../image-markup/assets";
 import {
   AnnotationMode,
   PermissionFlag,
-  type PageViewport,
   type PDFDocumentProxy,
 } from "pdfjs-dist";
 import {
@@ -12,18 +10,8 @@ import {
   type PrintResolution,
   type PrintResult,
 } from "../../electron/print-contract.mjs";
-import {
-  appearanceBounds,
-  renderMarkupSVG,
-  prepareMarkupAppearance,
-} from "../appearance";
-import {
-  appearanceStyle,
-  orderedPages,
-  type Markup,
-  type Project,
-  type Scale,
-} from "../model";
+import { paintPaperMarkups, prepareMarkupAppearance } from "../appearance";
+import { orderedPages, type Markup, type Project } from "../model";
 
 export type PrintOptions = {
   dpi: PrintResolution;
@@ -56,47 +44,6 @@ export async function permittedPrintDpi(
   if (!permissions.has(PermissionFlag.PRINT))
     throw new Error("The source PDF does not allow printing.");
   return permissions.has(PermissionFlag.PRINT_HIGH_QUALITY) ? 300 : 150;
-}
-
-async function addVisibleMarkups(
-  context: CanvasRenderingContext2D,
-  markups: Markup[],
-  scale: Scale | undefined,
-  view: PageViewport,
-  assets?: ImageAssets,
-  signal?: AbortSignal,
-) {
-  for (const markup of markups) {
-    signal?.throwIfAborted();
-    const bounds = appearanceBounds(markup, view, scale);
-    const x = Math.max(0, bounds.x),
-      y = Math.max(0, bounds.y),
-      width = Math.min(view.width, bounds.x + bounds.width) - x,
-      height = Math.min(view.height, bounds.y + bounds.height) - y;
-    if (width <= 0 || height <= 0) continue;
-    const svg = await renderMarkupSVG(
-      markup,
-      view,
-      scale,
-      { x, y, width, height },
-      assets,
-    );
-    signal?.throwIfAborted();
-    const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
-    try {
-      const image = new Image();
-      image.src = url;
-      await image.decode();
-      signal?.throwIfAborted();
-      context.globalCompositeOperation =
-        appearanceStyle(markup).blendMode === "multiply"
-          ? "multiply"
-          : "source-over";
-      context.drawImage(image, x, y, width, height);
-    } finally {
-      URL.revokeObjectURL(url);
-    }
-  }
 }
 
 export async function printDocumentSheets(
@@ -164,14 +111,11 @@ export async function printDocumentSheets(
       await task.promise;
       signal?.throwIfAborted();
       context.setTransform(sx, 0, 0, sy, 0, 0);
-      await addVisibleMarkups(
-        context,
-        markupsByPage.get(index)!,
-        project.scales[index],
-        view,
-        project.imageAssets,
+      await paintPaperMarkups(context, markupsByPage.get(index)!, view, {
+        scale: project.scales[index],
+        assets: project.imageAssets,
         signal,
-      );
+      });
       const png = await new Promise<Blob>((resolve, reject) =>
         canvas.toBlob(
           (blob) =>

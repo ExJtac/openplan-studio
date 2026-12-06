@@ -1,79 +1,101 @@
-import { useRef, useState } from "react";
+import { useRef, useState, type PointerEvent } from "react";
 import type { PageViewport } from "pdfjs-dist";
+import type { ViewBounds } from "../appearance";
+import type { Point } from "../model";
 import type { PageLink } from "./targets";
-export default function LinkRectangle({
+
+function between(a: Point, b: Point): ViewBounds {
+  return {
+    x: Math.min(a.x, b.x),
+    y: Math.min(a.y, b.y),
+    width: Math.abs(a.x - b.x),
+    height: Math.abs(a.y - b.y),
+  };
+}
+
+export function PaperRectangle({
   view,
+  label,
+  selection,
   onComplete,
 }: {
   view: PageViewport;
-  onComplete: (rect: PageLink["rect"]) => void;
+  label: string;
+  selection?: ViewBounds;
+  onComplete: (bounds: ViewBounds) => void;
 }) {
-  const start = useRef<number[] | null>(null),
-    [box, setBox] = useState<number[] | null>(null);
-  const point = (e: React.PointerEvent<SVGRectElement>) => {
-    const r = e.currentTarget.getBoundingClientRect();
-    return [
-      Math.max(
+  const drag = useRef<{ pointer: number; start: Point } | null>(null);
+  const [preview, setPreview] = useState<ViewBounds | null>(null);
+  const point = (event: PointerEvent<SVGRectElement>) => {
+    const rect = event.currentTarget.getBoundingClientRect();
+    return {
+      x: Math.max(
         0,
-        Math.min(view.width, ((e.clientX - r.left) * view.width) / r.width),
+        Math.min(
+          view.width,
+          ((event.clientX - rect.left) * view.width) / rect.width,
+        ),
       ),
-      Math.max(
+      y: Math.max(
         0,
-        Math.min(view.height, ((e.clientY - r.top) * view.height) / r.height),
+        Math.min(
+          view.height,
+          ((event.clientY - rect.top) * view.height) / rect.height,
+        ),
       ),
-    ];
+    };
   };
+  const clear = (event: PointerEvent<SVGRectElement>) => {
+    if (drag.current?.pointer !== event.pointerId) return;
+    drag.current = null;
+    setPreview(null);
+  };
+  const box = preview ?? selection;
   return (
     <g>
       <rect
-        aria-label="Draw PDF link rectangle"
+        aria-label={label}
         width={view.width}
         height={view.height}
         fill="transparent"
         style={{ cursor: "crosshair" }}
-        onPointerDown={(e) => {
-          e.preventDefault();
-          e.stopPropagation();
-          if (e.button !== 0) return;
-          start.current = point(e);
-          setBox([...start.current, ...start.current]);
-          e.currentTarget.setPointerCapture(e.pointerId);
+        onPointerDown={(event) => {
+          event.stopPropagation();
+          if (event.button !== 0 || drag.current) return;
+          event.preventDefault();
+          event.currentTarget.ownerSVGElement?.focus({ preventScroll: true });
+          const start = point(event);
+          drag.current = { pointer: event.pointerId, start };
+          setPreview(between(start, start));
+          event.currentTarget.setPointerCapture(event.pointerId);
         }}
-        onPointerMove={(e) => {
-          e.stopPropagation();
-          if (start.current) setBox([...start.current, ...point(e)]);
+        onPointerMove={(event) => {
+          event.stopPropagation();
+          if (drag.current?.pointer === event.pointerId)
+            setPreview(between(drag.current.start, point(event)));
         }}
-        onPointerCancel={(e) => {
-          e.stopPropagation();
-          start.current = null;
-          setBox(null);
+        onPointerCancel={(event) => {
+          event.stopPropagation();
+          clear(event);
         }}
-        onPointerUp={(e) => {
-          e.stopPropagation();
-          if (!start.current) return;
-          const a = start.current,
-            b = point(e);
-          start.current = null;
-          setBox(null);
-          e.currentTarget.releasePointerCapture(e.pointerId);
-          if (Math.abs(a[0] - b[0]) < 2 || Math.abs(a[1] - b[1]) < 2) return;
-          const p = view.convertToPdfPoint(...(a as [number, number])),
-            q = view.convertToPdfPoint(...(b as [number, number]));
-          onComplete([
-            Math.min(p[0], q[0]),
-            Math.min(p[1], q[1]),
-            Math.max(p[0], q[0]),
-            Math.max(p[1], q[1]),
-          ]);
+        onLostPointerCapture={clear}
+        onPointerUp={(event) => {
+          event.stopPropagation();
+          if (drag.current?.pointer !== event.pointerId) return;
+          const selected = between(drag.current.start, point(event));
+          clear(event);
+          if (event.currentTarget.hasPointerCapture(event.pointerId))
+            event.currentTarget.releasePointerCapture(event.pointerId);
+          if (selected.width >= 2 && selected.height >= 2) onComplete(selected);
         }}
-        onClick={(e) => e.stopPropagation()}
+        onClick={(event) => event.stopPropagation()}
       />
       {box && (
         <rect
-          x={Math.min(box[0], box[2])}
-          y={Math.min(box[1], box[3])}
-          width={Math.abs(box[2] - box[0])}
-          height={Math.abs(box[3] - box[1])}
+          x={box.x}
+          y={box.y}
+          width={box.width}
+          height={box.height}
           fill="#3178c6"
           fillOpacity="0.12"
           stroke="#3178c6"
@@ -82,5 +104,30 @@ export default function LinkRectangle({
         />
       )}
     </g>
+  );
+}
+
+export default function LinkRectangle({
+  view,
+  onComplete,
+}: {
+  view: PageViewport;
+  onComplete: (rect: PageLink["rect"]) => void;
+}) {
+  return (
+    <PaperRectangle
+      view={view}
+      label="Draw PDF link rectangle"
+      onComplete={({ x, y, width, height }) => {
+        const [left, top] = view.convertToPdfPoint(x, y);
+        const [right, bottom] = view.convertToPdfPoint(x + width, y + height);
+        onComplete([
+          Math.min(left, right),
+          Math.min(top, bottom),
+          Math.max(left, right),
+          Math.max(top, bottom),
+        ]);
+      }}
+    />
   );
 }
