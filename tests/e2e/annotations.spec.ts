@@ -96,6 +96,9 @@ test("exports every markup kind as native annotations and reopens editable witho
       page: 0,
       kind,
       points,
+      ...(kind === "wall-area" && {
+        wall: { heightMeters: 2.5, closed: false, openings: [] },
+      }),
       color: "#d94841",
       width: 2,
       text: kind === "text" ? "Check Ω — café" : kind,
@@ -118,35 +121,36 @@ test("exports every markup kind as native annotations and reopens editable witho
   const exported = await PDFDocument.load(output);
   const annots = exported.getPage(0).node.Annots()!;
   expect(annots.size()).toBe(kinds.length + 1);
-  const expected = [
-    "Highlight",
-    "Underline",
-    "StrikeOut",
-    "Squiggly",
-    "Line",
-    "Line",
-    "Square",
-    "Circle",
-    "Square",
-    "Ink",
-    "Square",
-    "FreeText",
-    "Line",
-    "PolyLine",
-    "Polygon",
-    "PolyLine",
-    "PolyLine",
-    "Stamp",
-    "Polygon",
-    "Polygon",
-    "PolyLine",
-    "Line",
-    "Line",
-  ];
+  const expected: Record<Markup["kind"], string> = {
+    "text-highlight": "Highlight",
+    underline: "Underline",
+    strikeout: "StrikeOut",
+    squiggle: "Squiggly",
+    line: "Line",
+    arrow: "Line",
+    rectangle: "Square",
+    ellipse: "Circle",
+    cloud: "Square",
+    pen: "Ink",
+    highlight: "Square",
+    text: "FreeText",
+    length: "Line",
+    polyline: "PolyLine",
+    area: "Polygon",
+    perimeter: "PolyLine",
+    angle: "PolyLine",
+    count: "Stamp",
+    volume: "Polygon",
+    "wall-area": "Stamp",
+    polygon: "Polygon",
+    path: "PolyLine",
+    radius: "Line",
+    diameter: "Line",
+  };
   for (let i = 0; i < kinds.length; i++) {
     const dict = exported.context.lookup(annots.get(i + 1), PDFDict);
     expect(dict.lookup(PDFName.of("Subtype"), PDFName).asString()).toBe(
-      "/" + expected[i],
+      "/" + expected[kinds[i]],
     );
     const ap = dict
       .lookup(PDFName.of("AP"), PDFDict)
