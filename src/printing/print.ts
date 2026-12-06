@@ -11,7 +11,11 @@ import {
   type PrintResolution,
   type PrintResult,
 } from "../../electron/print-contract.mjs";
-import { appearanceBounds, overlaySVG } from "../appearance";
+import {
+  appearanceBounds,
+  overlaySVG,
+  prepareMarkupAppearance,
+} from "../appearance";
 import {
   appearanceStyle,
   orderedPages,
@@ -121,6 +125,8 @@ export async function printDocumentSheets(
   for (const markup of project.markups)
     if (!hiddenLayers.has(markup.layer))
       markupsByPage.get(markup.page)?.push(markup);
+  await prepareMarkupAppearance([...markupsByPage.values()].flat());
+  signal?.throwIfAborted();
   const canvas = document.createElement("canvas");
   const sheets: PrintRequest["sheets"] = [];
   let bytes = 0;

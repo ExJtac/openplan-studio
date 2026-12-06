@@ -1,6 +1,6 @@
 import type { PageViewport } from "pdfjs-dist";
 import { appearanceStyle } from "../model";
-import { overlaySVG } from "../appearance";
+import { overlaySVG, prepareMarkupAppearance } from "../appearance";
 import type { ReviewDocument } from "../documents/session";
 import { rasterSize, type Paper } from "./geometry";
 
@@ -40,6 +40,7 @@ async function drawMarkups(
       m.page === source.page &&
       !source.document.project.hiddenLayers.includes(m.layer),
   );
+  await prepareMarkupAppearance(marks);
   for (const mark of marks) {
     check(signal);
     const url = URL.createObjectURL(

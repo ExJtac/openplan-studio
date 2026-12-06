@@ -6,6 +6,7 @@ import {
   hasAdvancedCutoutGeometry,
   hasEllipseCutoutGeometry,
   hasSegmentArcField,
+  hasCalloutGeometry,
   isDedicatedArc,
   usesWallArea,
   hasRiseDropField,
@@ -27,6 +28,9 @@ import {
   placePaperMarkups,
   type Frame,
 } from "./markup-editing";
+export function drawingOnlyToolKind(kind: Markup["kind"]) {
+  return kind === "callout" || isTextMarkupKind(kind);
+}
 export const savedToolSchema = z
   .object({
     id: z.string().min(1),
@@ -39,12 +43,12 @@ export const savedToolSchema = z
       tool.mode === "properties" &&
       (tool.markups.length !== 1 ||
         tool.markups[0].groupPath ||
-        isTextMarkupKind(tool.markups[0].kind))
+        drawingOnlyToolKind(tool.markups[0].kind))
     )
       ctx.addIssue({
         code: "custom",
         message:
-          "Groups, collections and text annotations require drawing mode.",
+          "Groups, collections, text annotations and callouts require drawing mode.",
       });
     if (
       tool.markups.some((m) => m.page !== 0) ||
@@ -95,11 +99,20 @@ export const toolLibrarySchema = z
       z.literal(8),
       z.literal(9),
       z.literal(10),
+      z.literal(11),
     ]),
     sets: z.array(toolSetSchema).min(1),
   })
   .superRefine((library, ctx) => {
     const tools = library.sets.flatMap((s) => s.tools);
+    if (
+      library.version < 11 &&
+      tools.some((tool) => tool.markups.some(hasCalloutGeometry))
+    )
+      ctx.addIssue({
+        code: "custom",
+        message: "Callout markups require tool library version 11.",
+      });
     if (
       library.version < 10 &&
       tools.some((tool) => tool.markups.some(isDedicatedArc))
@@ -181,13 +194,13 @@ export const toolLibrarySchema = z
     if (new Set(tools.map((t) => t.id)).size !== tools.length)
       ctx.addIssue({ code: "custom", message: "Tool IDs must be unique." });
   })
-  .transform((library) => ({ ...library, version: 10 as const }));
+  .transform((library) => ({ ...library, version: 11 as const }));
 export type ToolLibrary = z.infer<typeof toolLibrarySchema>;
 export const toolLibraryKey = "openplan.tool-library.v1";
 export function emptyToolLibrary(): ToolLibrary {
   return {
     format: "openplan-tools",
-    version: 10,
+    version: 11,
     sets: [
       {
         id: crypto.randomUUID(),
@@ -259,7 +272,7 @@ export function saveTool(
     mode:
       marks.length === 1 &&
       !marks[0].groupPath &&
-      !isTextMarkupKind(marks[0].kind)
+      !drawingOnlyToolKind(marks[0].kind)
         ? "properties"
         : "drawing",
     markups: captureMarkups(project, marks, frame),

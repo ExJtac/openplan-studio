@@ -1,0 +1,34 @@
+.callout-modal {
+  width: min(430px, calc(100vw - 42px));
+  max-height: calc(100vh - 42px);
+  overflow: auto;
+}
+.callout-fields,
+.callout-properties {
+  display: grid;
+  gap: 8px;
+  min-inline-size: 0;
+}
+.callout-fields {
+  padding: 0;
+  border: 0;
+}
+.callout-fields label {
+  min-width: 0;
+}
+.callout-fields textarea {
+  width: 100%;
+}
+.callout-fields button,
+.callout-properties button {
+  justify-self: start;
+}
+.callout-properties p,
+.callout-fields p {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.callout-dialog-error,
+.callout-properties p {
+  color: #b33730;
+}

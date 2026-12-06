@@ -11,6 +11,8 @@ import RiseDropProperties from "./viewing/RiseDropProperties";
 import CutoutProperties from "./viewing/CutoutProperties";
 import CurvedPolylengthProperties from "./viewing/CurvedPolylengthProperties";
 import { fitArcThroughPoint } from "./viewing/arc-segment";
+import CalloutDialog, { CalloutProperties } from "./callout/CalloutDialog";
+import { calloutFromCorners, resolveCallout } from "./callout/geometry";
 import WallDimensionsDialog, {
   WallAreaProperties,
 } from "./viewing/WallDimensionsDialog";
@@ -102,6 +104,7 @@ import {
   Pencil,
   Highlighter,
   Type,
+  MessageSquareText,
   Ruler,
   Radius,
   Diameter,
@@ -171,6 +174,7 @@ import {
   type Unit,
   type CropBox,
   type WallDimensions,
+  type CalloutStyle,
 } from "./model";
 import { demoPDF, openPDF, exportPDF } from "./pdf";
 import {
@@ -229,6 +233,7 @@ const tools = [
   ["pen", "Pen", Pencil],
   ["highlight", "Highlight", Highlighter],
   ["text", "Text", Type],
+  ["callout", "Callout", MessageSquareText],
   ["polygon", "Polygon", Pentagon],
   ["path", "Path", Spline],
   ["length", "Length", Ruler],
@@ -247,6 +252,13 @@ const arcPlacementSteps = [
   "Choose a point on the arc",
   "Choose the end point",
 ];
+const calloutPlacementSteps = [
+  "Choose the leader tip",
+  "Choose the first text box corner",
+  "Choose the opposite text box corner",
+];
+const fixedPlacement = (tool: Tool) => tool === "arc" || tool === "callout";
+type StyledCallout = Markup & { callout: CalloutStyle };
 
 function fitArcPlacement(draft: Markup, end: Point): Markup | null {
   if (draft.points.length !== 2) return null;
@@ -291,6 +303,12 @@ export default function App({
     markupId: string;
     page: number;
     base: DocumentSnapshot;
+  } | null>(null);
+  const [calloutSession, setCalloutSession] = useState<{
+    markup: StyledCallout;
+    view: PageViewport;
+    base: DocumentSnapshot;
+    creating: boolean;
   } | null>(null);
   const [organizerOpen, setOrganizerOpen] = useState(false);
   const [sourcesOpen, setSourcesOpen] = useState(false);
@@ -344,7 +362,7 @@ export default function App({
     [groupName, setGroupName] = useState("");
   const [draft, setDraft] = useState<Markup | null>(null),
     draftRef = useRef<Markup | null>(null);
-  const [arcPlacementError, setArcPlacementError] = useState("");
+  const [placementError, setPlacementError] = useState("");
   const [cutoutDraft, setCutoutDraft] = useState<
     | (CutoutDrawing & {
         parent: string;
@@ -532,6 +550,11 @@ export default function App({
     open: !!wallSession,
     ready: !busy,
   });
+  const rememberCalloutInvoker = useModalInvoker({
+    active: modalSessionActive,
+    open: !!calloutSession,
+    ready: !busy,
+  });
   const [captionSelection, setCaptionSelection] = useState<{
     id: string;
     target: CaptionTarget;
@@ -543,6 +566,12 @@ export default function App({
     view: PageViewport;
   } | null>(null);
   const pageRotation = project.rotations[page] ?? 0;
+  const paperView =
+    captionViewport?.doc === doc &&
+    captionViewport.page === page &&
+    captionViewport.rotation === pageRotation
+      ? captionViewport.view
+      : undefined;
   // usePageCanvas supplies a scale-1 paper view at every zoom. Crop and
   // source edits replace the PDF proxy, which invalidates this binding.
   const onViewReady = useCallback(
@@ -575,7 +604,7 @@ export default function App({
   };
   const setWorkingDraft = (m: Markup | null) => {
     setHoverPoint(null);
-    if (!m || m.kind === "arc") setArcPlacementError("");
+    if (!m || fixedPlacement(m.kind)) setPlacementError("");
     if (!m) setSnapGuide(null);
     draftRef.current = m;
     setDraft(m);
@@ -1108,6 +1137,57 @@ export default function App({
   );
   const selectedMarkup =
     selectedMarkups.length === 1 ? selectedMarkups[0] : undefined;
+  const selectedCallout =
+    selectedMarkup?.kind === "callout" && selectedMarkup.callout
+      ? { ...selectedMarkup, callout: selectedMarkup.callout }
+      : undefined;
+  const currentCalloutSession =
+    calloutSession &&
+    active &&
+    !blocked &&
+    calloutSession.markup.page === page &&
+    isCurrentSnapshot(calloutSession.base) &&
+    (calloutSession.creating
+      ? tool === "callout"
+      : selectedCallout?.id === calloutSession.markup.id)
+      ? calloutSession
+      : null;
+  useLayoutEffect(() => {
+    if (calloutSession && !currentCalloutSession) setCalloutSession(null);
+  }, [calloutSession, currentCalloutSession]);
+  const openCalloutDialog = (markup: StyledCallout, creating: boolean) => {
+    if (busyRef.current || !paperView || !active || blocked) return;
+    rememberCalloutInvoker();
+    setCalloutSession({ markup, creating, view: paperView, base: capture() });
+  };
+  const applyCallout = (markup: StyledCallout) => {
+    if (busyRef.current || !currentCalloutSession) return;
+    const initial = currentCalloutSession.markup;
+    if (currentCalloutSession.creating) {
+      const checked = markupSchema.safeParse(markup);
+      if (!checked.success) {
+        reportError(new Error(checked.error.issues[0].message));
+        return;
+      }
+      appendMarkups([checked.data]);
+      setTool("select");
+    } else if (
+      markup.text !== initial.text ||
+      markup.points !== initial.points ||
+      markup.callout.fontSize !== initial.callout.fontSize ||
+      markup.callout.alignment !== initial.callout.alignment
+    ) {
+      if (
+        !editMarkup(initial.id, {
+          text: markup.text,
+          points: markup.points,
+          callout: markup.callout,
+        })
+      )
+        return;
+    }
+    setCalloutSession(null);
+  };
   const wallSessionCurrent =
     !!wallSession &&
     active &&
@@ -1783,13 +1863,43 @@ export default function App({
     }
   };
   const start = (p: Point) => {
+    if (tool === "callout") {
+      const current = draftRef.current;
+      if (!current) {
+        setWorkingDraft({
+          ...createMarkup(p),
+          text: "",
+          callout: { fontSize: 12, alignment: "left" },
+        });
+      } else if (current.points.length === 1) {
+        setWorkingDraft({ ...current, points: [...current.points, p] });
+      } else if (paperView && current.callout) {
+        const points = calloutFromCorners(
+          current.points[0],
+          current.points[1],
+          p,
+          paperView,
+        );
+        const geometry = resolveCallout(points);
+        if (!geometry.ok) {
+          setPlacementError(geometry.message);
+          return;
+        }
+        openCalloutDialog(
+          { ...current, points, callout: current.callout },
+          true,
+        );
+        setWorkingDraft(null);
+      }
+      return;
+    }
     if (tool === "arc") {
       const current = draftRef.current;
       if (!current) {
         setWorkingDraft(createMarkup(p));
       } else if (current.points.length === 1) {
         if (distance(current.points[0], p) < 1e-8) {
-          setArcPlacementError(
+          setPlacementError(
             "Choose a through point different from the start point.",
           );
           return;
@@ -1798,14 +1908,14 @@ export default function App({
       } else {
         const fitted = fitArcPlacement(current, p);
         if (!fitted) {
-          setArcPlacementError(
+          setPlacementError(
             "Choose a distinct end point off the line through the first two points.",
           );
           return;
         }
         const parsed = markupSchema.safeParse(fitted);
         if (!parsed.success) {
-          setArcPlacementError(parsed.error.issues[0].message);
+          setPlacementError(parsed.error.issues[0].message);
           return;
         }
         commit(parsed.data);
@@ -1841,7 +1951,7 @@ export default function App({
   };
   const finish = () => {
     const current = draftRef.current;
-    if (!current || current.kind === "arc") return;
+    if (!current || fixedPlacement(current.kind)) return;
     const parsed = markupSchema.safeParse(current);
     if (!parsed.success) {
       setNotice(parsed.error.issues[0].message);
@@ -1993,7 +2103,7 @@ export default function App({
     if (
       e.key === "Shift" &&
       snapToMarkup &&
-      ((draftRef.current && tool !== "arc") ||
+      ((draftRef.current && !fixedPlacement(tool)) ||
         (activeCutoutDraft?.kind === "polygon" &&
           activeCutoutDraft.points.length))
     ) {
@@ -2114,7 +2224,7 @@ export default function App({
       }
       return;
     }
-    if (e.key === "Enter" && draftRef.current && tool !== "arc") {
+    if (e.key === "Enter" && draftRef.current && !fixedPlacement(tool)) {
       e.preventDefault();
       finish();
     }
@@ -2219,9 +2329,21 @@ export default function App({
       ? hoverPoint
         ? fitArcPlacement(draft, hoverPoint)
         : null
-      : draft && hoverPoint && vertexTools.has(tool)
-        ? withCalibration({ ...draft, points: [...draft.points, hoverPoint] })
-        : draft;
+      : draft?.kind === "callout"
+        ? hoverPoint && draft.points.length === 2 && paperView
+          ? {
+              ...draft,
+              points: calloutFromCorners(
+                draft.points[0],
+                draft.points[1],
+                hoverPoint,
+                paperView,
+              ),
+            }
+          : null
+        : draft && hoverPoint && vertexTools.has(tool)
+          ? withCalibration({ ...draft, points: [...draft.points, hoverPoint] })
+          : draft;
   const cutoutPreview = activeCutoutDraft && {
     kind: activeCutoutDraft.kind,
     points:
@@ -2935,8 +3057,8 @@ export default function App({
                 }
                 tool={tool}
                 draft={drawingPreview}
-                arcPlacementPoints={
-                  draft?.kind === "arc" ? draft.points : undefined
+                stagedPlacementPoints={
+                  draft && fixedPlacement(draft.kind) ? draft.points : undefined
                 }
                 cutoutDraft={cutoutPreview ?? undefined}
                 selectedCutout={selectedCutout}
@@ -3150,21 +3272,21 @@ export default function App({
                 : (tools.find((t) => t[0] === tool)?.[1] ?? "Calibrate")}
             </span>
           </div>
-          {doc && tool === "arc" && (
+          {doc && fixedPlacement(tool) && (
             <output
-              aria-label="Arc placement"
-              className="properties arc-placement"
+              aria-label={
+                tool === "arc" ? "Arc placement" : "Callout placement"
+              }
+              className="properties staged-placement"
             >
               <strong>
                 {
-                  arcPlacementSteps[
-                    draft?.kind === "arc" ? draft.points.length : 0
+                  (tool === "arc" ? arcPlacementSteps : calloutPlacementSteps)[
+                    draft?.kind === tool ? draft.points.length : 0
                   ]
                 }
               </strong>
-              {arcPlacementError && (
-                <span role="alert">{arcPlacementError}</span>
-              )}
+              {placementError && <span role="alert">{placementError}</span>}
             </output>
           )}
           {selectedMarkups.length > 1 ? (
@@ -3240,29 +3362,34 @@ export default function App({
                   }}
                 />
               </label>
-              <label>
-                Label / comment
-                <textarea
-                  aria-label="Label / comment"
-                  value={selectedMarkup?.text ?? comment}
-                  onChange={(e) => {
-                    setComment(e.target.value);
-                    edit({ text: e.target.value });
-                  }}
-                  rows={3}
+              {selectedCallout ? (
+                <CalloutProperties
+                  markup={selectedCallout}
+                  view={paperView}
+                  disabled={!!busy || !paperView}
+                  onEdit={() => openCalloutDialog(selectedCallout, false)}
                 />
-              </label>
+              ) : (
+                tool !== "callout" && (
+                  <label>
+                    Label / comment
+                    <textarea
+                      aria-label="Label / comment"
+                      value={selectedMarkup?.text ?? comment}
+                      onChange={(e) => {
+                        setComment(e.target.value);
+                        edit({ text: e.target.value });
+                      }}
+                      rows={3}
+                    />
+                  </label>
+                )
+              )}
               {selectedMarkup &&
                 hasMeasurementCaptions(selectedMarkup.kind) && (
                   <MeasurementCaptionProperties
                     markup={selectedMarkup}
-                    view={
-                      captionViewport?.doc === doc &&
-                      captionViewport.page === page &&
-                      captionViewport.rotation === pageRotation
-                        ? captionViewport.view
-                        : undefined
-                    }
+                    view={paperView}
                     selection={
                       captionSelection?.id === selectedMarkup.id
                         ? captionSelection.target
@@ -3510,15 +3637,17 @@ export default function App({
                     : "Click opposite edges through the center. Shift constrains the direction. Press Escape to cancel."
                   : tool === "arc"
                     ? "Click start, through, then end. Backspace removes the last point. Escape cancels."
-                    : vertexTools.has(tool)
-                      ? "Click each vertex; double-click, Enter or Finish completes it. Backspace removes the last point. Shift snaps to 45°. Hold Space or the middle mouse button to pan. Escape cancels."
-                      : tool === "hand"
-                        ? "Drag to pan. H selects Hand; Space + drag or middle-button drag pans from other tools. Ctrl/Cmd toggles the mouse wheel mode."
-                        : tool === "text"
-                          ? "Enter your text in Label / comment, then click the drawing."
-                          : tool === "select"
-                            ? "Shift-click or drag a box to select multiple markups. Drag a selection to move it; use Delete to remove it."
-                            : "Click and drag on the drawing. Escape returns to Select."}
+                    : tool === "callout"
+                      ? "Click the tip and two opposite box corners. Backspace removes the last point. Escape cancels."
+                      : vertexTools.has(tool)
+                        ? "Click each vertex; double-click, Enter or Finish completes it. Backspace removes the last point. Shift snaps to 45°. Hold Space or the middle mouse button to pan. Escape cancels."
+                        : tool === "hand"
+                          ? "Drag to pan. H selects Hand; Space + drag or middle-button drag pans from other tools. Ctrl/Cmd toggles the mouse wheel mode."
+                          : tool === "text"
+                            ? "Enter your text in Label / comment, then click the drawing."
+                            : tool === "select"
+                              ? "Shift-click or drag a box to select multiple markups. Drag a selection to move it; use Delete to remove it."
+                              : "Click and drag on the drawing. Escape returns to Select."}
             </p>
             <label>
               Mouse wheel
@@ -3538,7 +3667,7 @@ export default function App({
             {draft &&
               vertexTools.has(tool) &&
               !radialTool &&
-              tool !== "arc" && (
+              !fixedPlacement(tool) && (
                 <button className="primary" onClick={finish}>
                   Finish markup <Check size={14} />
                 </button>
@@ -3731,6 +3860,17 @@ export default function App({
           busy={!!busy}
           onApply={applyWallDimensions}
           onClose={() => setWallSession(null)}
+        />
+      )}
+      {currentCalloutSession && (
+        <CalloutDialog
+          key={currentCalloutSession.markup.id}
+          markup={currentCalloutSession.markup}
+          creating={currentCalloutSession.creating}
+          view={currentCalloutSession.view}
+          busy={!!busy}
+          onApply={applyCallout}
+          onClose={() => setCalloutSession(null)}
         />
       )}
       {busy && <div className="busy-shield" aria-label={busy} />}

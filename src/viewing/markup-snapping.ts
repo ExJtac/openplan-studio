@@ -8,6 +8,7 @@ import {
 } from "../model";
 import { onCutoutMaterialBoundary } from "../polygon-geometry";
 import { vertexTools } from "./drawing-gestures";
+import { resolveCallout } from "../callout/geometry";
 
 export type SnapTarget = {
   markupId: string;
@@ -48,6 +49,7 @@ const strokePaths = new Set<Markup["kind"]>([
 ]);
 const filledBoundaries = new Set<Markup["kind"]>([
   "rectangle",
+  "callout",
   "highlight",
   "polygon",
   "area",
@@ -121,6 +123,16 @@ function targetsForMarkup(markup: Markup): SnapTarget[] {
       [a, { x: a.x, y: b.y }, b, { x: b.x, y: a.y }],
       true,
     );
+  }
+  if (kind === "callout") {
+    const callout = resolveCallout(points);
+    if (!callout.ok) return [];
+    return [
+      ...pathTargets(id, callout.corners, true),
+      ...(style.width > 0
+        ? pathTargets(id, [callout.controls[0], callout.attach], false)
+        : []),
+    ];
   }
   if (kind === "pen") {
     // The pen stores intermediate samples, not authored segment boundaries.

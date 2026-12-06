@@ -22,6 +22,7 @@ import {
   resolveArc,
   type SegmentArc,
 } from "./viewing/arc-segment";
+import { resolveCallout } from "./callout/geometry";
 export const pointSchema = z.object({
   x: z.number().finite(),
   y: z.number().finite(),
@@ -38,6 +39,7 @@ export const kinds = [
   "pen",
   "highlight",
   "text",
+  "callout",
   "length",
   "polyline",
   "area",
@@ -74,6 +76,13 @@ export function isDedicatedArc(markup: unknown): boolean {
 }
 export function hasSegmentArcField(markup: unknown): boolean {
   return !!markup && typeof markup === "object" && "segmentArcs" in markup;
+}
+export function hasCalloutGeometry(markup: unknown): boolean {
+  return (
+    !!markup &&
+    typeof markup === "object" &&
+    ("callout" in markup || ("kind" in markup && markup.kind === "callout"))
+  );
 }
 export function hasCutoutField(markup: unknown): boolean {
   return !!markup && typeof markup === "object" && "cutouts" in markup;
@@ -210,12 +219,18 @@ const captionPlacementSchema = z.object({
   alignment: z.enum(["start", "middle"]),
 });
 export type CaptionPlacement = z.infer<typeof captionPlacementSchema>;
+const calloutStyleSchema = z.object({
+  fontSize: z.number().positive().finite(),
+  alignment: z.enum(["left", "center", "right"]),
+});
+export type CalloutStyle = z.infer<typeof calloutStyleSchema>;
 export const markupSchema = z
   .object({
     id: z.string().min(1),
     page: z.number().int().nonnegative(),
     kind: z.enum(kinds),
     points: z.array(pointSchema).min(1),
+    callout: calloutStyleSchema.optional(),
     wall: wallDimensionsSchema.optional(),
     cutouts: cuttersSchema.optional(),
     segmentArcs: z
@@ -270,6 +285,12 @@ export const markupSchema = z
       .optional(),
   })
   .superRefine((m, ctx) => {
+    if (m.kind === "callout" ? !m.callout : "callout" in m)
+      ctx.addIssue({
+        code: "custom",
+        path: ["callout"],
+        message: "Text box styling belongs to Callout and is required for it.",
+      });
     if (m.kind === "wall-area" ? !m.wall : "wall" in m)
       ctx.addIssue({
         code: "custom",
@@ -366,6 +387,16 @@ export const markupSchema = z
       }
       return;
     }
+    if (m.kind === "callout") {
+      const geometry = resolveCallout(m.points);
+      if (!geometry.ok)
+        ctx.addIssue({
+          code: "custom",
+          path: ["points"],
+          message: geometry.message,
+        });
+      return;
+    }
     const min = ["area", "perimeter", "angle", "volume", "polygon"].includes(
       m.kind,
     )
@@ -421,6 +452,12 @@ export function withSegmentArc(
   return Object.keys(arcs).length ? arcs : undefined;
 }
 export function markupGeometryPoints(markup: Markup) {
+  if (markup.kind === "callout") {
+    const geometry = resolveCallout(markup.points);
+    return geometry.ok
+      ? [geometry.controls[0], ...geometry.corners]
+      : markup.points;
+  }
   if (!markup.segmentArcs) return markup.points;
   return [
     ...markup.points,
@@ -488,7 +525,7 @@ const sourceDocumentSchema = z.object({
   digest: z.string().regex(/^[a-f0-9]{64}$/),
   pageCount: z.number().int().positive(),
 });
-const currentProjectVersion = 19;
+const currentProjectVersion = 20;
 const currentProjectSchema = z
   .object({
     format: z.literal("openplan-studio"),
@@ -754,6 +791,16 @@ export const projectSchema = z
       if (value.version === currentProjectVersion) return value;
       const markups =
         "markups" in value && Array.isArray(value.markups) ? value.markups : [];
+      if (markups.some(hasCalloutGeometry)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["markups"],
+          message: "Callout markups require project format 20.",
+        });
+        return z.NEVER;
+      }
+      if (value.version === 19)
+        return { ...value, version: currentProjectVersion };
       if (markups.some(isDedicatedArc)) {
         ctx.addIssue({
           code: "custom",
@@ -1663,6 +1710,11 @@ export function calibrationForMarkup(
   }
   const closed = closesMarkupPath(markup);
   const filled = enclosesMarkupArea(markup.kind);
+  const callout =
+    markup.kind === "callout" && markup.points.length > 1
+      ? resolveCallout(markup.points)
+      : null;
+  if (callout && !callout.ok) throw new Error(callout.message);
   const material = cutoutMaterial(markup);
   if (material && !material.ok) throw new Error(material.message);
   const remaining = material?.remaining;
@@ -1688,6 +1740,12 @@ export function calibrationForMarkup(
     if (!r.bounds) return true;
     const bounds = localBounds(r.bounds);
     const corner = { x: bounds.x, y: bounds.y };
+    if (callout)
+      return (
+        segmentTouchesRegion(callout.controls[0], callout.attach, bounds) ||
+        boundaryTouchesRegion(callout.corners, bounds, true) ||
+        polygonContains(callout.corners, corner)
+      );
     if (remaining)
       return remaining.some(
         ([shell, ...holes]) =>
@@ -1728,7 +1786,11 @@ export function calibrationForMarkup(
       regionIds: touching.map((r) => r.id),
     };
   const region = touching[0].region!;
-  const vertices = remaining ? remaining.flat(2) : markup.points;
+  const vertices = remaining
+    ? remaining.flat(2)
+    : callout
+      ? [callout.controls[0], ...callout.corners]
+      : markup.points;
   const bounds = localBounds(region.bounds);
   return vertices.every((p) => pointInRegion(p, bounds)) &&
     (!arcs || arcs.every((arc) => !arc || arcInsideBox(arc, bounds)))

@@ -22,7 +22,12 @@ import {
   type Markup,
   type Scale,
 } from "./model";
-import { appearanceBounds, overlaySVG, svgPNG } from "./appearance";
+import {
+  appearanceBounds,
+  overlaySVG,
+  prepareMarkupAppearance,
+  svgPNG,
+} from "./appearance";
 import { setAnnotationMetadata } from "./annotation-data";
 // PDF 1.7, section 8.4: annotations and appearance streams.
 // https://opensource.adobe.com/dc-acrobat-sdk-docs/pdfstandards/pdfreference1.7old.pdf
@@ -43,6 +48,7 @@ const subtypes: Record<Markup["kind"], string> = {
   arc: "Stamp",
   pen: "Ink",
   text: "FreeText",
+  callout: "Stamp",
   polyline: "PolyLine",
   area: "Polygon",
   perimeter: "PolyLine",
@@ -61,6 +67,7 @@ export async function appendAnnotations(
   userUnit: number,
   pageScale?: Scale,
 ) {
+  await prepareMarkupAppearance(marks);
   const context = pdf.context;
   const font = marks.some((m) => m.kind === "text")
     ? await pdf.embedFont(StandardFonts.Helvetica)
@@ -131,8 +138,10 @@ export async function appendAnnotations(
     const withCutouts = !!m.cutouts?.length;
     const wall = wallAreaLabels(m, scale);
     const arc = m.kind === "arc";
+    const callout = m.kind === "callout";
     const curvedPolylength = m.kind === "polyline" && !!m.segmentArcs;
-    const appearanceStamp = withCutouts || !!wall || arc || curvedPolylength;
+    const appearanceStamp =
+      withCutouts || !!wall || arc || curvedPolylength || callout;
     const subtype = appearanceStamp ? "Stamp" : subtypes[m.kind];
     let valuesText: string[] = [];
     if (withCutouts) {
@@ -246,6 +255,7 @@ export async function appendAnnotations(
     if (withCutouts) dict.set(PDFName.of("Name"), PDFName.of("OpenPlanCutout"));
     if (wall) dict.set(PDFName.of("Name"), PDFName.of("OpenPlanWallArea"));
     if (arc) dict.set(PDFName.of("Name"), PDFName.of("OpenPlanArc"));
+    if (callout) dict.set(PDFName.of("Name"), PDFName.of("OpenPlanCallout"));
     if (curvedPolylength)
       dict.set(PDFName.of("Name"), PDFName.of("OpenPlanCurvedPolylength"));
     if (m.kind === "text")

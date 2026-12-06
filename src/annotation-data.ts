@@ -22,6 +22,7 @@ import {
   hasAdvancedCutoutGeometry,
   hasEllipseCutoutGeometry,
   hasSegmentArcField,
+  hasCalloutGeometry,
   isDedicatedArc,
   usesWallArea,
   hasRiseDropField,
@@ -34,7 +35,11 @@ import {
   markupScale,
 } from "./model";
 const metadataKey = PDFName.of("OpenPlan");
-const metadataV11Markup = markupSchema.refine(
+const metadataV12Markup = markupSchema.refine(
+  (m) => !hasCalloutGeometry(m),
+  "Callout markups require metadata version 13.",
+);
+const metadataV11Markup = metadataV12Markup.refine(
   (m) => !isDedicatedArc(m),
   "Arc markups require metadata version 12.",
 );
@@ -83,16 +88,23 @@ const metadataV1 = z
       v.markup.calibration === undefined && v.markup.groupPath === undefined,
     "Version 1 annotations cannot contain calibration snapshots or groups.",
   );
-const metadataV12 = z.object({
+const metadataV13 = z.object({
   format: z.literal("openplan-annotation"),
-  version: z.literal(12),
+  version: z.literal(13),
   markup: markupSchema.refine(
     (m) => m.calibration !== undefined,
     "Annotation calibration snapshot is required.",
   ),
   fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
 });
-const metadataV11 = metadataV12.extend({
+const metadataV12 = metadataV13.extend({
+  version: z.literal(12),
+  markup: metadataV12Markup.refine(
+    (m) => m.calibration !== undefined,
+    "Annotation calibration snapshot is required.",
+  ),
+});
+const metadataV11 = metadataV13.extend({
   version: z.literal(11),
   markup: metadataV11Markup.refine(
     (m) => m.calibration !== undefined,
@@ -174,7 +186,10 @@ const metadataSchema = z.union([
   metadataV10,
   metadataV11,
   metadataV12,
+  metadataV13,
 ]);
+const contributesScaleEvidence = (kind: Markup["kind"]) =>
+  kind !== "arc" && kind !== "callout";
 // Bind private editable data to the actual PDF fields and appearance. Reference numbers
 // are dereferenced, so ordinary object renumbering does not invalidate a document.
 export async function annotationFingerprint(
@@ -196,16 +211,15 @@ export async function setAnnotationMetadata(
     PDFHexString.fromText(
       JSON.stringify({
         format: "openplan-annotation",
-        version: 12,
+        version: 13,
         markup: {
           ...markup,
-          calibration:
-            markup.kind === "arc"
-              ? { kind: "imported", scale: null }
-              : (markup.calibration ?? {
-                  kind: "imported",
-                  scale: markupScale(markup, scale) ?? null,
-                }),
+          calibration: !contributesScaleEvidence(markup.kind)
+            ? { kind: "imported", scale: null }
+            : (markup.calibration ?? {
+                kind: "imported",
+                scale: markupScale(markup, scale) ?? null,
+              }),
         },
         fingerprint,
       }),
@@ -290,8 +304,9 @@ export async function inspectAnnotations(
         dict: entry.dict,
         ref: entry.ref,
         markup,
-        pageScaleEvidence:
-          markup.kind === "arc" ? undefined : (markupScale(markup) ?? null),
+        pageScaleEvidence: contributesScaleEvidence(markup.kind)
+          ? (markupScale(markup) ?? null)
+          : undefined,
         fingerprint,
       });
     } catch (error) {

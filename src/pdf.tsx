@@ -9,7 +9,12 @@ import worker from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 import { PDFDocument, StandardFonts, rgb, degrees, BlendMode } from "pdf-lib";
 import { orderedPages, appearanceStyle, type Project } from "./model";
 import { organizePDFPages } from "./page-export";
-import { overlaySVG, svgPNG, appearanceBounds } from "./appearance";
+import {
+  overlaySVG,
+  svgPNG,
+  appearanceBounds,
+  prepareMarkupAppearance,
+} from "./appearance";
 import { appendAnnotations } from "./annotation-export";
 import { removeImportedAnnotations } from "./annotation-data";
 import { applyPageCrops } from "./page-crop";
@@ -176,6 +181,7 @@ export async function exportPDF(
       );
       continue;
     }
+    await prepareMarkupAppearance(marks);
     // Composite each appearance in document order. Isolating highlights in one
     // page-wide transparent image would lose their blend with the underlying PDF.
     for (const markup of marks) {

@@ -1,4 +1,3 @@
-import { isTextMarkupKind } from "./text-markup";
 import { useState } from "react";
 import { MarkupShape } from "./MarkupShape";
 import { pointBounds } from "./markup-editing";
@@ -6,6 +5,7 @@ import { markupGeometryPoints } from "./model";
 import { visibleCustomCaptionAnchors } from "./viewing/measurement-captions";
 import {
   cloneTool,
+  drawingOnlyToolKind,
   type SavedTool,
   type ToolLibrary,
   type ToolSet,
@@ -156,7 +156,7 @@ export default function ToolChest({
                   disabled={
                     tool.markups.length !== 1 ||
                     !!tool.markups[0].groupPath ||
-                    isTextMarkupKind(tool.markups[0].kind)
+                    drawingOnlyToolKind(tool.markups[0].kind)
                   }
                 >
                   Appearance preset

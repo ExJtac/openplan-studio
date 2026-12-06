@@ -32,6 +32,11 @@ import type { Cutout } from "./polygon-geometry";
 import { pointBounds, sheetMarkups } from "./markup-editing";
 import { MarkupShape, markupSegmentCommand } from "./MarkupShape";
 import {
+  moveCalloutHandle,
+  resolveCallout,
+  type CalloutHandle,
+} from "./callout/geometry";
+import {
   nearestMarkupSnap,
   projectSnapTargets,
   snapClientPoint,
@@ -112,7 +117,7 @@ export default function DocumentView({
   snapping,
   tool,
   draft,
-  arcPlacementPoints,
+  stagedPlacementPoints,
   cutoutDraft,
   selectedCutout,
   selectedSegment,
@@ -153,7 +158,7 @@ export default function DocumentView({
   };
   tool: Tool;
   draft: Markup | null;
-  arcPlacementPoints?: Point[];
+  stagedPlacementPoints?: Point[];
   cutoutDraft?: CutoutDrawing;
   selectedCutout?: number;
   selectedSegment?: number;
@@ -194,6 +199,7 @@ export default function DocumentView({
     vertex?: number;
     cutout?: number;
     segment?: number;
+    calloutHandle?: CalloutHandle;
     control?: { point: Point; relative: boolean; markupId: string };
     caption?: { target: CaptionTarget; placement: CaptionPlacement };
   } | null>(null);
@@ -344,6 +350,7 @@ export default function DocumentView({
     const p = sample.pdf;
     if (
       tool !== "arc" &&
+      tool !== "callout" &&
       cutoutDraft?.kind !== "ellipse" &&
       e.shiftKey &&
       draftAnchor
@@ -365,8 +372,16 @@ export default function DocumentView({
   };
   const editAt = (e: React.PointerEvent) => {
     const current = edit.current!;
-    const { markups, start, vertex, cutout, caption, segment, control } =
-      current;
+    const {
+      markups,
+      start,
+      vertex,
+      cutout,
+      caption,
+      segment,
+      control,
+      calloutHandle,
+    } = current;
     const sample = pointerSample(e);
     let dx = sample.pdf.x - start.x,
       dy = sample.pdf.y - start.y;
@@ -405,6 +420,12 @@ export default function DocumentView({
           }),
         };
       const snappedControl = result.snapped && markup.id === control?.markupId;
+      if (calloutHandle) {
+        const callout = resolveCallout(markup.points);
+        return callout.ok
+          ? { ...markup, points: moveCalloutHandle(callout, calloutHandle, p) }
+          : markup;
+      }
       if (segment !== undefined) {
         const arc = markup.segmentArcs?.[segment];
         return arc
@@ -445,7 +466,8 @@ export default function DocumentView({
     handle?:
       | { vertex: number; cutout?: number }
       | { caption: CaptionTarget }
-      | { segment: number },
+      | { segment: number }
+      | { callout: CalloutHandle },
   ) => {
     if (e.button !== 0) return;
     e.preventDefault();
@@ -481,8 +503,23 @@ export default function DocumentView({
     const vertex = handle && "vertex" in handle ? handle.vertex : undefined;
     const cutout = handle && "vertex" in handle ? handle.cutout : undefined;
     const segment = handle && "segment" in handle ? handle.segment : undefined;
+    const calloutHandle =
+      handle && "callout" in handle ? handle.callout : undefined;
     let control: NonNullable<typeof edit.current>["control"];
-    if (segment !== undefined) {
+    if (calloutHandle) {
+      const callout = resolveCallout(m.points);
+      if (!callout.ok) return;
+      control = {
+        point:
+          calloutHandle === "tip"
+            ? callout.controls[0]
+            : calloutHandle === "box"
+              ? callout.center
+              : callout.corners[2],
+        relative: true,
+        markupId: m.id,
+      };
+    } else if (segment !== undefined) {
       const arc = m.segmentArcs?.[segment];
       if (arc)
         control = { point: arc.midpoint, relative: true, markupId: m.id };
@@ -509,6 +546,7 @@ export default function DocumentView({
       vertex,
       cutout,
       segment,
+      calloutHandle,
       control,
       caption,
     };
@@ -519,6 +557,19 @@ export default function DocumentView({
       ? (preview.find((m) => m.id === selected[0]) ??
         visibleMarkups.find((m) => m.id === selected[0]))
       : undefined;
+  const committedCallout =
+    selectedShape?.kind === "callout"
+      ? visibleMarkups.find((m) => m.id === selectedShape.id)
+      : undefined;
+  const previewCallout =
+    selectedShape?.kind === "callout"
+      ? resolveCallout(selectedShape.points)
+      : null;
+  const selectedCallout = previewCallout?.ok
+    ? previewCallout
+    : committedCallout
+      ? resolveCallout(committedCallout.points)
+      : null;
   const selectedCutter =
     selectedCutout === undefined
       ? undefined
@@ -623,7 +674,7 @@ export default function DocumentView({
               onHover(resolvePoint(pointerSample(e)).point);
             else if (
               cutoutDraft ||
-              (isClickTool && (draft || arcPlacementPoints?.length))
+              (isClickTool && (draft || stagedPlacementPoints?.length))
             )
               onHover(drawingPoint(e, !!cutoutDraft || snapsTool));
             else if (snapEnabled && onPlace) resolvePoint(pointerSample(e));
@@ -769,9 +820,15 @@ export default function DocumentView({
               Object.keys(candidate.segmentArcs).some(
                 (index) => !markupArc(candidate, Number(index)),
               );
+            const invalidCallout =
+              candidate?.kind === "callout" &&
+              !resolveCallout(candidate.points).ok;
             // Retain committed geometry during an invalid handle drag.
             const displayed =
-              candidate && (!material || material.ok) && !invalidArc
+              candidate &&
+              (!material || material.ok) &&
+              !invalidArc &&
+              !invalidCallout
                 ? candidate
                 : m;
             return (
@@ -792,6 +849,7 @@ export default function DocumentView({
           })}
           {selecting &&
             selectedShape &&
+            selectedShape.kind !== "callout" &&
             selectedShape.points.map((p, i) => {
               if (
                 selectedShape.kind === "pen" &&
@@ -813,6 +871,35 @@ export default function DocumentView({
                   style={{ cursor: "crosshair" }}
                   onPointerDown={(e) =>
                     startEdit(e, selectedShape, { vertex: i })
+                  }
+                />
+              );
+            })}
+          {selecting &&
+            committedCallout &&
+            selectedCallout?.ok &&
+            (
+              [
+                ["tip", "Move leader tip", selectedCallout.controls[0]],
+                ["box", "Move text box", selectedCallout.center],
+                ["corner", "Resize text box", selectedCallout.corners[2]],
+              ] as const
+            ).map(([handle, label, point]) => {
+              const position = projectPoint(point);
+              return (
+                <circle
+                  key={handle}
+                  data-testid={`callout-${handle}-handle`}
+                  aria-label={label}
+                  cx={position.x}
+                  cy={position.y}
+                  r={5 / zoom}
+                  fill="white"
+                  stroke="#2563eb"
+                  strokeWidth={1.5 / zoom}
+                  style={{ cursor: handle === "box" ? "move" : "crosshair" }}
+                  onPointerDown={(event) =>
+                    startEdit(event, committedCallout, { callout: handle })
                   }
                 />
               );
@@ -932,12 +1019,16 @@ export default function DocumentView({
                 />
               );
             })()}
-          {arcPlacementPoints?.map((point, index) => {
+          {stagedPlacementPoints?.map((point, index) => {
             const p = projectPoint(point);
             return (
               <circle
                 key={index}
-                data-testid="arc-placement-point"
+                data-testid={
+                  tool === "callout"
+                    ? "callout-placement-point"
+                    : "arc-placement-point"
+                }
                 cx={p.x}
                 cy={p.y}
                 r={4 / zoom}
@@ -952,6 +1043,7 @@ export default function DocumentView({
           {draft && (
             <MarkupShape
               markup={draft}
+              outlineOnly={draft.kind === "callout"}
               projectPoint={projectPoint}
               scale={project.scales[page]}
             />

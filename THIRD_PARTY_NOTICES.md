@@ -6,15 +6,41 @@ OpenPlan Studio uses the following open-source projects. Their respective licens
 - React and React DOM — MIT.
 - PDF.js / pdfjs-dist — Apache-2.0. Distributed assets include CMaps, standard fonts, ICC resources, and WebAssembly codecs; retain their included notices.
 - pdf-lib — MIT.
+- @pdf-lib/fontkit 1.1.1 — MIT. [Upstream project](https://github.com/Hopding/fontkit).
 - JSZip — MIT or GPL-3.0-or-later; used under MIT.
 - Zod — MIT.
 - polyclip-ts — MIT. Its dependencies BigNumber.js and splaytree-ts are distributed under MIT and BSD-3-Clause, respectively. Their bundled license texts follow below.
 - Lucide icons — ISC.
 - Noto Sans Regular — SIL Open Font License 1.1. The original font license is bundled at `public/fonts/OFL.txt` and in the built application's `fonts/OFL.txt`.
+- Noto Sans Symbols Regular 2.003 — SIL Open Font License 1.1. `public/fonts/NotoSansSymbols-Regular.ttf` is the unchanged `NotoSansSymbols/full/ttf/NotoSansSymbols-Regular.ttf` from the [upstream release](https://github.com/notofonts/symbols/releases/tag/NotoSansSymbols-v2.003) at commit `b61fa7f86fb7d4163ee11d46d0977393f98d4f7a`. Font SHA-256 `0088617baec0e8ac47e022cc1f38695f772301c9ef6d1f24a785abbef1e05d79`. The upstream license is bundled at `public/fonts/NotoSansSymbols-OFL.txt` and in the built application's `fonts/NotoSansSymbols-OFL.txt`.
 
 Development tooling includes Vite, TypeScript, Vitest, Playwright, Prettier, and electron-builder. See the installed packages for their license texts.
 
 Bluebeam and Revu are trademarks of their respective owners. This project is independent and does not distribute their proprietary code or assets.
+
+## @pdf-lib/fontkit
+
+MIT License
+
+Copyright (c) 2014-present Devon Govett
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 
 ## polyclip-ts
 

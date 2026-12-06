@@ -1956,7 +1956,7 @@ td:first-child {
   font-size: 12px;
   font-variant-numeric: tabular-nums;
 }
-.arc-placement {
+.staged-placement {
   position: sticky;
   top: 0;
   z-index: 1;
@@ -1965,7 +1965,7 @@ td:first-child {
   border-bottom: 1px solid #e2e7e3;
   overflow-wrap: anywhere;
 }
-.arc-placement [role="alert"] {
+.staged-placement [role="alert"] {
   color: #b33730;
 }
 .measurement-captions,

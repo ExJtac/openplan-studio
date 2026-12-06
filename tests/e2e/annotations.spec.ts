@@ -77,6 +77,13 @@ test("exports every markup kind as native annotations and reopens editable witho
         { x: x + 90, y: y - 25 },
       ];
     if (["text", "count"].includes(kind)) points = [p];
+    if (kind === "callout")
+      points = [
+        p,
+        { x: x + 20, y: y + 20 },
+        { x: x + 125, y: y + 20 },
+        { x: x + 20, y: y - 30 },
+      ];
     if (["area", "volume", "perimeter", "polygon"].includes(kind))
       points = [
         p,
@@ -104,6 +111,9 @@ test("exports every markup kind as native annotations and reopens editable witho
       ...(kind === "wall-area" && {
         wall: { heightMeters: 2.5, closed: false, openings: [] },
       }),
+      ...(kind === "callout" && {
+        callout: { fontSize: 12, alignment: "left" },
+      }),
       color: "#d94841",
       width: 2,
       text: kind === "text" ? "Check Ω — café" : kind,
@@ -121,6 +131,7 @@ test("exports every markup kind as native annotations and reopens editable witho
     buffer: Buffer.from(await saveProject(project, source)),
   });
   await expect(page.getByTestId("drawing-surface")).toBeVisible();
+  await expect(page.locator("[data-callout-ink]")).toBeVisible();
   const originalAppearance = await page.getByTestId("sheet").screenshot();
   const output = await exportFile(page, info.outputPath("native.pdf"));
   const exported = await PDFDocument.load(output);
@@ -140,6 +151,7 @@ test("exports every markup kind as native annotations and reopens editable witho
     pen: "Ink",
     highlight: "Square",
     text: "FreeText",
+    callout: "Stamp",
     length: "Line",
     polyline: "PolyLine",
     area: "Polygon",

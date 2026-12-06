@@ -21,6 +21,8 @@ import {
   polylengthLabels,
 } from "./model";
 import { arcSvgCommands } from "./viewing/arc-segment";
+import { resolveCallout } from "./callout/geometry";
+import { CalloutShape } from "./callout/CalloutShape";
 import {
   captionGeometry,
   captionPlacement,
@@ -46,6 +48,7 @@ export function MarkupShape({
   projectPoint,
   scale,
   selected = false,
+  outlineOnly = false,
   onSelect,
   onSelectCaption,
 }: {
@@ -53,6 +56,7 @@ export function MarkupShape({
   projectPoint: (p: Point) => Point;
   scale?: Scale;
   selected?: boolean;
+  outlineOnly?: boolean;
   onSelect?: (event: React.PointerEvent<SVGGElement>) => void;
   onSelectCaption?: (
     event: React.PointerEvent<SVGTextElement>,
@@ -76,8 +80,11 @@ export function MarkupShape({
     h = Math.abs(a.y - b.y);
   const path = p.map((v) => `${v.x},${v.y}`).join(" ");
   const selectionPoints =
-    selected && m.segmentArcs ? markupGeometryPoints(m).map(projectPoint) : p;
+    selected && (m.segmentArcs || m.kind === "callout")
+      ? markupGeometryPoints(m).map(projectPoint)
+      : p;
   let shape;
+  let hitShape;
   switch (m.kind) {
     case "text-highlight":
     case "underline":
@@ -197,6 +204,43 @@ export function MarkupShape({
         </text>
       );
       break;
+    case "callout": {
+      const callout = resolveCallout(m.points);
+      if (!callout.ok) break;
+      const tip = projectPoint(callout.controls[0]),
+        attach = projectPoint(callout.attach);
+      const angle = Math.atan2(tip.y - attach.y, tip.x - attach.x);
+      const size = Math.min(11, Math.hypot(tip.x - attach.x, tip.y - attach.y));
+      const box = callout.corners
+        .map(projectPoint)
+        .map(({ x, y }) => `${x},${y}`)
+        .join(" ");
+      const leader = <line x1={attach.x} y1={attach.y} x2={tip.x} y2={tip.y} />;
+      shape = (
+        <g data-callout="true">
+          {leader}
+          <path
+            d={`M ${tip.x - size * Math.cos(angle - 0.5)} ${tip.y - size * Math.sin(angle - 0.5)} L ${tip.x} ${tip.y} L ${tip.x - size * Math.cos(angle + 0.5)} ${tip.y - size * Math.sin(angle + 0.5)}`}
+            strokeDasharray="none"
+          />
+          <polygon
+            points={box}
+            fill={style.fill ?? "none"}
+            fillOpacity={style.fillOpacity}
+          />
+          {!outlineOnly && (
+            <CalloutShape markup={m} projectPoint={projectPoint} />
+          )}
+        </g>
+      );
+      hitShape = (
+        <>
+          {leader}
+          <polygon points={box} fill="transparent" pointerEvents="all" />
+        </>
+      );
+      break;
+    }
     case "count":
       shape = (
         <g>
@@ -400,7 +444,7 @@ export function MarkupShape({
                   pointerEvents="all"
                 />
               ))
-            : shape}
+            : (hitShape ?? shape)}
         </g>
       )}
       {shape}

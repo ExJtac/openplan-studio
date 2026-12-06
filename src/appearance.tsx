@@ -3,12 +3,18 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { PageViewport } from "pdfjs-dist";
 import { cutoutMaterial, type Markup, type Scale } from "./model";
 import { MarkupShape } from "./MarkupShape";
+import { calloutFontSnapshot, loadCalloutFonts } from "./callout/fonts";
+import { calloutPaperBox, resolveCallout } from "./callout/geometry";
+import { layoutCallout } from "./callout/layout";
 export type ViewBounds = {
   x: number;
   y: number;
   width: number;
   height: number;
 };
+export async function prepareMarkupAppearance(marks: readonly Markup[]) {
+  if (marks.some((mark) => mark.kind === "callout")) await loadCalloutFonts();
+}
 export function overlaySVG(
   marks: Markup[],
   view: PageViewport,
@@ -19,6 +25,40 @@ export function overlaySVG(
     const [x, y] = view.convertToViewportPoint(p.x, p.y);
     return { x, y };
   };
+  for (const mark of marks) {
+    if (mark.kind !== "callout") continue;
+    const fonts = calloutFontSnapshot();
+    if (fonts.state === "error") throw new Error(fonts.message);
+    if (fonts.state !== "ready")
+      throw new Error(
+        "Wait for the Callout fonts to load before exporting or printing.",
+      );
+    const geometry = resolveCallout(mark.points);
+    if (!geometry.ok) throw new Error(geometry.message);
+    if (!mark.callout)
+      throw new Error("A Callout is missing its text properties.");
+    const { width, height } = calloutPaperBox(geometry, projectPoint);
+    const { issue } = layoutCallout(
+      fonts.fonts,
+      mark.text,
+      mark.callout,
+      width,
+      height,
+    );
+    if (issue) {
+      const label = (
+        mark.subject?.trim() ||
+        mark.text
+          .split(/\r\n|\r|\n/u)
+          .find((line) => line.trim())
+          ?.trim() ||
+        mark.id
+      ).slice(0, 64);
+      throw new Error(
+        `Callout “${label}” on working PDF page ${mark.page + 1} needs attention. ${issue.message}`,
+      );
+    }
+  }
   return renderToStaticMarkup(
     <svg
       xmlns="http://www.w3.org/2000/svg"

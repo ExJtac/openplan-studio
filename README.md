@@ -34,7 +34,7 @@ For browser-based development, run `npm run dev` and open the local URL printed 
 - Local PDF opening, real page thumbnails, sheet navigation, zoom, fit, rotation, text search, and selectable/copyable embedded PDF text.
 - Native rectilinear PDF viewport import/export with source-order selection, independent X/Y units and preservation of unsupported viewport entries (added in v0.6.0-alpha.1).
 - Native PDF bookmark hierarchy with expand/collapse and navigation to included target sheets (added in v0.3.0-alpha.3); precise destination views are added in v0.21.0-alpha.1.
-- Lines, arrows, rectangles, ellipses, revision clouds, freehand pen, boxed highlights, and text labels. Selected embedded text supports highlights, underlines, strikeouts and squiggles. Drawing polygons and paths are also available.
+- Lines, arrows, rectangles, ellipses, revision clouds, freehand pen, boxed highlights, text labels, and multiline callouts. Selected embedded text supports highlights, underlines, strikeouts and squiggles. Drawing polygons and paths are also available.
 - Multi-markup selection, batch movement/properties/deletion, alignment/distribution and calibrated system clipboard transfer between sheets and documents (added in v0.7.0-alpha.1).
 - Persistent nested markup groups with group/ungroup, renaming, rigid movement/alignment, individual-member editing and independent copies (added in v0.7.0-alpha.2).
 - Reusable tool libraries with named sets, saved drawings and appearance presets, recent tools, numeric shortcuts, repeat placement, baseline scale matching and portable JSON import/export (added in v0.8.0-alpha.1).
@@ -69,7 +69,7 @@ In the system print dialog, choose matching paper and 100% scale for scale drawi
 
 ## File behavior and limitations
 
-Opening or marking a drawing does not modify the original file. `.ops` files are ZIP archives with `document.pdf` and versioned `project.json`. Before PDF insertion or sheet duplication, `document.pdf` is the original PDF. Projects with either operation store the working PDF there and retain each unchanged original under `sources/<id>.pdf`. The manifest maps every working sheet to its original file and page and records SHA-256 digests; missing or changed source files are rejected on reopening. Use **Source files** to download original PDFs. This version writes project format 19 for Arc markups and migrates formats 1–18 on opening. Older app versions reject format 19. Undo history stays in the current session.
+Opening or marking a drawing does not modify the original file. `.ops` files are ZIP archives with `document.pdf` and versioned `project.json`. Before PDF insertion or sheet duplication, `document.pdf` is the original PDF. Projects with either operation store the working PDF there and retain each unchanged original under `sources/<id>.pdf`. The manifest maps every working sheet to its original file and page and records SHA-256 digests; missing or changed source files are rejected on reopening. Use **Source files** to download original PDFs. This version writes project format 20 for Callout markups and migrates formats 1–19 on opening. Older app versions reject format 20. Undo history stays in the current session.
 
 Choose **Flattened** or **Editable annotations** beside Export PDF. Flattened exports paint visible OpenPlan markups into transparent image overlays. Annotation exports contain standard PDF geometry, comments and appearance streams, plus bound OpenPlan data for editing on reopen. Annotation appearances currently use raster images; other editors may regenerate their appearance differently. Boxed highlights are rectangular Square annotations; text highlights use Highlight with QuadPoints, and count marks are Stamps. Hidden OpenPlan layers remain in `.ops` projects and CSV registers but are omitted from PDF exports.
 
@@ -114,7 +114,7 @@ Sets can be created, renamed and deleted. Tools can be renamed, copied between s
 
 Libraries are stored on the current device, separately from `.ops` projects. **Export library** or **Export set** writes an `.optools.json` file; **Import library** adds independent sets/tools without replacing existing ones. Invalid imports do not modify the library. Unreadable stored data can be downloaded for recovery or backed up before reset; failed storage writes leave the displayed library unchanged. Recent tools retain the latest 20 placements during the current application session and can be saved permanently to a set. Recent history clears when the application is reloaded or closed. Revu `.btx` libraries, drag reordering, configurable recent limits, tool legends, custom actions and placement previews are not implemented yet.
 
-Projects store text annotation quadrilaterals, editable scale regions, individual measurement calibrations, native viewport source bindings and per-page selection rules. Native annotation export writes independent X/Y factors and dimension intents for length, straight polylength with zero rise/drop, perimeter, area without cutouts, radius and diameter. Perimeters use explicitly closed measured polylines. Exports include version 12 bound OpenPlan metadata. Unchanged exports reopen with each calibration intact, including mixed scales on the same page. OpenPlan also reads annotation metadata versions 1–11, clipboard versions 1–10 and tool library versions 1–9. New clipboard payloads use version 11 and tool libraries use version 10. The app reads existing device tool libraries with their saved contents.
+Projects store text annotation quadrilaterals, editable scale regions, individual measurement calibrations, native viewport source bindings and per-page selection rules. Native annotation export writes independent X/Y factors and dimension intents for length, straight polylength with zero rise/drop, perimeter, area without cutouts, radius and diameter. Perimeters use explicitly closed measured polylines. Exports include version 13 bound OpenPlan metadata. Unchanged exports reopen with each calibration intact, including mixed scales on the same page. OpenPlan also reads annotation metadata versions 1–12, clipboard versions 1–11 and tool library versions 1–10. New clipboard payloads use version 12 and tool libraries use version 11. The app reads existing device tool libraries with their saved contents.
 
 Native rectilinear PDF viewports (`VP`) are imported as editable regions. Under **Automatic region rule → PDF order and first point**, the last viewport containing the first measurement point supplies the calibration, even if the measurement crosses its boundary. Imported PDFs initially use that native rule. **Require one region** selects OpenPlan's stricter overlap/boundary checking; changing the rule does not recalculate existing measurements. Region edits retain their place in the viewport order.
 
@@ -264,6 +264,14 @@ Select an Arc to drag either endpoint or its midpoint handle. These handles resh
 
 Arc is an open stroke with an editable comment. It has no measurement quantity or caption. Editable PDF export uses a Stamp carrying the shared appearance and OpenPlan’s bound editable geometry. Other viewers can display the saved appearance and comment. A flattened PDF keeps the visible stroke, and an unchanged annotated PDF reopens with its Arc controls in OpenPlan.
 
+## Callout markup
+
+Choose **Callout**, click the arrow tip, then click two opposite corners of the text box. Enter the note, choose a whole-box text size and alignment, and select **Apply callout**. Blank lines and construction symbols such as `⌀`, `±`, and `°` are supported by the bundled font faces. Words wrap at ordinary spaces. **Fit height** expands the box around the wrapped lines. Each Apply adds one project undo step, and text Undo inside the editor applies to typing.
+
+Select a Callout to move its tip, move its box, or drag the far box corner to resize. Moving the whole markup moves the leader and text together. The register, clipboard and Tool Chest retain the editable note, and the box keeps its reading direction through supported page rotations and transfers. An overflowing resize leaves the visible text available for repair. Selected-sheet export, print, or comparison with markups reports text that needs repair before rendering an incomplete note.
+
+The editor uses plain multiline text in the supported left-to-right font coverage. It reports unsupported characters and preserves the underlying text for correction. Editable PDF output uses an appearance-backed Stamp with a comment and bound OpenPlan controls. The flattened export preserves the visible leader, box and lettering. Arbitrary Callout rotation, bent or multiple leaders, mixed text formatting and import of foreign FreeText callouts are outside this workflow.
+
 ## Radius and diameter
 
 Choose **Radius** and click the center, then an edge. For **Diameter**, click opposite edges through the center. The preview updates as you move the pointer, and Shift constrains the direction in 45° steps on the displayed sheet. Select the finished mark to edit its endpoints or move and rotate the caption. The register and quantity CSV record radius and diameter separately.
@@ -310,7 +318,7 @@ Properties shows the plan run, height, gross area, opening deduction, and net ar
 
 Editable PDF export uses an ordinary stamp with the wall appearance, the calculated components and named openings in its comment, and bound OpenPlan metadata for exact editing on reopen. OpenPlan preserves the native stamp if the metadata is missing. Third-party editing or appearance regeneration can change the presentation. Use flattened export for the visible drawing without editable wall data.
 
-Dedicated callout, image, snapshot and stamp-authoring tools remain unfinished. Text, cloud, arrow and reusable saved drawings cover parts of those workflows.
+Image, snapshot and stamp-authoring tools remain unfinished. Callout supports plain multiline notes with a straight leader; mixed formatting and additional leader styles remain open. Text, cloud, arrow and reusable saved drawings cover parts of the other workflows.
 
 ## Development and validation
 
