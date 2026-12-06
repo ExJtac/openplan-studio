@@ -88,6 +88,9 @@ export async function verifyImageMarkup(page, capture) {
     buffer: Buffer.from(bytes),
   });
   await expect(
+    page.getByRole("tab", { name: "Image detail sheet.pdf", exact: true }),
+  ).toHaveAttribute("aria-selected", "true");
+  await expect(
     page.getByText("Document opened locally", { exact: true }),
   ).toBeVisible();
   const surface = page.getByTestId("drawing-surface");
@@ -96,23 +99,67 @@ export async function verifyImageMarkup(page, capture) {
   const anchor = surface.getByTestId("image-placement-point");
   const fileInput = page.getByLabel("Choose local PNG or JPEG");
   const undo = process.platform === "darwin" ? "Meta+z" : "Control+z";
-  const xy = async ([x, y]) => {
-    const bounds = await surface.boundingBox();
-    return { x: (x * bounds.width) / 440, y: (y * bounds.height) / 500 };
+  const revealPaperPoints = (...points) =>
+    surface.evaluate(async (svg, points) => {
+      const viewport = svg.closest(".viewport");
+      const clip = viewport.getBoundingClientRect();
+      const left = clip.left + viewport.clientLeft;
+      const top = clip.top + viewport.clientTop;
+      const paper = svg.viewBox.baseVal;
+      const project = () => {
+        const rect = svg.getBoundingClientRect();
+        return points.map(([x, y]) => ({
+          x: rect.left + (x * rect.width) / paper.width,
+          y: rect.top + (y * rect.height) / paper.height,
+        }));
+      };
+      const margin = 12;
+      const offset = (values, start, length) => {
+        const low = Math.min(...values);
+        const high = Math.max(...values);
+        if (low < start + margin) return low - start - margin;
+        return Math.max(0, high - (start + length - margin));
+      };
+      const projected = project();
+      const dx = offset(
+        projected.map((point) => point.x),
+        left,
+        viewport.clientWidth,
+      );
+      const dy = offset(
+        projected.map((point) => point.y),
+        top,
+        viewport.clientHeight,
+      );
+      if (dx || dy) {
+        // Complete any scroll before the actual move, which supplies the
+        // fresh hover point after the editor invalidates it on scroll.
+        viewport.scrollBy(dx, dy);
+        await new Promise(requestAnimationFrame);
+      }
+      const visible = project();
+      for (const { x, y } of visible) {
+        if (!svg.contains(document.elementFromPoint(x, y)))
+          throw new Error(
+            `Image fixture paper point is clipped at client (${x}, ${y}).`,
+          );
+      }
+      return visible;
+    }, points);
+  const click = async (point) => {
+    const [client] = await revealPaperPoints(point);
+    await page.mouse.click(client.x, client.y);
   };
-  const click = async (point) => surface.click({ position: await xy(point) });
   const choose = async (file) => {
     await button("Image").press("Enter");
     await fileInput.setInputFiles(file);
     await expect(status).toHaveText("Choose the first image corner");
   };
   const drag = async (from, to) => {
-    const bounds = await surface.boundingBox();
-    const p = await xy(from),
-      q = await xy(to);
-    await page.mouse.move(bounds.x + p.x, bounds.y + p.y);
+    const [start, end] = await revealPaperPoints(from, to);
+    await page.mouse.move(start.x, start.y);
     await page.mouse.down();
-    await page.mouse.move(bounds.x + q.x, bounds.y + q.y, { steps: 3 });
+    await page.mouse.move(end.x, end.y, { steps: 3 });
     await page.mouse.up();
   };
 
@@ -132,7 +179,9 @@ export async function verifyImageMarkup(page, capture) {
 
   await choose(files[0]);
   await click(first);
-  await surface.hover({ position: await xy(opposite) });
+  await expect(anchor).toHaveCount(1);
+  const [preview] = await revealPaperPoints(opposite);
+  await page.mouse.move(preview.x, preview.y);
   await expect(surface.locator("[data-image-frame] image")).toHaveCount(1);
   await expect(page.locator("tbody tr")).toHaveCount(0);
   if (capture) await capture();
