@@ -6,6 +6,7 @@ import {
   hasAdvancedCutoutGeometry,
   hasEllipseCutoutGeometry,
   hasSegmentArcField,
+  isDedicatedArc,
   usesWallArea,
   hasRiseDropField,
   isRadialMeasurementKind,
@@ -93,11 +94,20 @@ export const toolLibrarySchema = z
       z.literal(7),
       z.literal(8),
       z.literal(9),
+      z.literal(10),
     ]),
     sets: z.array(toolSetSchema).min(1),
   })
   .superRefine((library, ctx) => {
     const tools = library.sets.flatMap((s) => s.tools);
+    if (
+      library.version < 10 &&
+      tools.some((tool) => tool.markups.some(isDedicatedArc))
+    )
+      ctx.addIssue({
+        code: "custom",
+        message: "Arc markups require tool library version 10.",
+      });
     if (
       library.version < 9 &&
       tools.some((tool) => tool.markups.some(hasSegmentArcField))
@@ -171,13 +181,13 @@ export const toolLibrarySchema = z
     if (new Set(tools.map((t) => t.id)).size !== tools.length)
       ctx.addIssue({ code: "custom", message: "Tool IDs must be unique." });
   })
-  .transform((library) => ({ ...library, version: 9 as const }));
+  .transform((library) => ({ ...library, version: 10 as const }));
 export type ToolLibrary = z.infer<typeof toolLibrarySchema>;
 export const toolLibraryKey = "openplan.tool-library.v1";
 export function emptyToolLibrary(): ToolLibrary {
   return {
     format: "openplan-tools",
-    version: 9,
+    version: 10,
     sets: [
       {
         id: crypto.randomUUID(),

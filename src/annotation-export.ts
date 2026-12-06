@@ -40,6 +40,7 @@ const subtypes: Record<Markup["kind"], string> = {
   cloud: "Square",
   highlight: "Square",
   ellipse: "Circle",
+  arc: "Stamp",
   pen: "Ink",
   text: "FreeText",
   polyline: "PolyLine",
@@ -129,8 +130,9 @@ export async function appendAnnotations(
     const withRise = m.kind === "polyline" && (m.riseDropMeters ?? 0) > 0;
     const withCutouts = !!m.cutouts?.length;
     const wall = wallAreaLabels(m, scale);
-    const withArcs = !!m.segmentArcs;
-    const appearanceStamp = withCutouts || !!wall || withArcs;
+    const arc = m.kind === "arc";
+    const curvedPolylength = m.kind === "polyline" && !!m.segmentArcs;
+    const appearanceStamp = withCutouts || !!wall || arc || curvedPolylength;
     const subtype = appearanceStamp ? "Stamp" : subtypes[m.kind];
     let valuesText: string[] = [];
     if (withCutouts) {
@@ -164,13 +166,13 @@ export async function appendAnnotations(
         ...wall.openings,
         `Net wall area ${wall.net}`,
       ];
-    } else if (withRise || withArcs) {
+    } else if (withRise || curvedPolylength) {
       const parts = polylengthLabels(m, scale);
       valuesText = [
         `Plan length ${parts.plan}`,
         `Rise/drop ${parts.riseDrop}`,
         `Total ${parts.total}`,
-        ...(withArcs && parts.curveBound
+        ...(curvedPolylength && parts.curveBound
           ? [
               `Curved Polylength tolerance ±${parts.curveBound} before numeric and display rounding.`,
             ]
@@ -243,7 +245,8 @@ export async function appendAnnotations(
       dict.set(PDFName.of("Name"), PDFName.of("OpenPlanCount"));
     if (withCutouts) dict.set(PDFName.of("Name"), PDFName.of("OpenPlanCutout"));
     if (wall) dict.set(PDFName.of("Name"), PDFName.of("OpenPlanWallArea"));
-    if (withArcs)
+    if (arc) dict.set(PDFName.of("Name"), PDFName.of("OpenPlanArc"));
+    if (curvedPolylength)
       dict.set(PDFName.of("Name"), PDFName.of("OpenPlanCurvedPolylength"));
     if (m.kind === "text")
       dict.set(

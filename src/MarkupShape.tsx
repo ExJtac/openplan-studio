@@ -257,10 +257,12 @@ export function MarkupShape({
         );
       break;
     }
+    case "arc":
     case "polyline":
       shape = m.segmentArcs ? (
         <path
-          data-curved-polylength=""
+          data-curved-polylength={m.kind === "polyline" ? "" : undefined}
+          data-arc-markup={m.kind === "arc" ? "" : undefined}
           fill="none"
           d={`M ${a.x},${a.y} ${p
             .slice(1)

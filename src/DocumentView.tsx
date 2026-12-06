@@ -112,6 +112,7 @@ export default function DocumentView({
   snapping,
   tool,
   draft,
+  arcPlacementPoints,
   cutoutDraft,
   selectedCutout,
   selectedSegment,
@@ -152,6 +153,7 @@ export default function DocumentView({
   };
   tool: Tool;
   draft: Markup | null;
+  arcPlacementPoints?: Point[];
   cutoutDraft?: CutoutDrawing;
   selectedCutout?: number;
   selectedSegment?: number;
@@ -340,7 +342,12 @@ export default function DocumentView({
   const drawingPoint = (e: React.PointerEvent, allowSnap: boolean) => {
     const sample = pointerSample(e);
     const p = sample.pdf;
-    if (cutoutDraft?.kind !== "ellipse" && e.shiftKey && draftAnchor) {
+    if (
+      tool !== "arc" &&
+      cutoutDraft?.kind !== "ellipse" &&
+      e.shiftKey &&
+      draftAnchor
+    ) {
       clearGuide();
       const a = projectPoint(draftAnchor),
         b = projectPoint(p);
@@ -614,7 +621,10 @@ export default function DocumentView({
               onDrag(snapsTool ? resolvePoint(sample).point : sample.pdf);
             } else if (drawingArc)
               onHover(resolvePoint(pointerSample(e)).point);
-            else if (cutoutDraft || (isClickTool && draft))
+            else if (
+              cutoutDraft ||
+              (isClickTool && (draft || arcPlacementPoints?.length))
+            )
               onHover(drawingPoint(e, !!cutoutDraft || snapsTool));
             else if (snapEnabled && onPlace) resolvePoint(pointerSample(e));
             else if (snapEnabled && snapsTool) drawingPoint(e, true);
@@ -922,6 +932,23 @@ export default function DocumentView({
                 />
               );
             })()}
+          {arcPlacementPoints?.map((point, index) => {
+            const p = projectPoint(point);
+            return (
+              <circle
+                key={index}
+                data-testid="arc-placement-point"
+                cx={p.x}
+                cy={p.y}
+                r={4 / zoom}
+                fill="white"
+                stroke="#2563eb"
+                strokeWidth={1.5 / zoom}
+                pointerEvents="none"
+                aria-hidden="true"
+              />
+            );
+          })}
           {draft && (
             <MarkupShape
               markup={draft}

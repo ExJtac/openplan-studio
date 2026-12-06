@@ -22,6 +22,7 @@ import {
   hasAdvancedCutoutGeometry,
   hasEllipseCutoutGeometry,
   hasSegmentArcField,
+  isDedicatedArc,
   usesWallArea,
   hasRiseDropField,
   isRadialMeasurementKind,
@@ -33,7 +34,11 @@ import {
   markupScale,
 } from "./model";
 const metadataKey = PDFName.of("OpenPlan");
-const metadataV10Markup = markupSchema.refine(
+const metadataV11Markup = markupSchema.refine(
+  (m) => !isDedicatedArc(m),
+  "Arc markups require metadata version 12.",
+);
+const metadataV10Markup = metadataV11Markup.refine(
   (m) => !hasSegmentArcField(m),
   "Curved Polylength requires metadata version 11.",
 );
@@ -78,58 +83,65 @@ const metadataV1 = z
       v.markup.calibration === undefined && v.markup.groupPath === undefined,
     "Version 1 annotations cannot contain calibration snapshots or groups.",
   );
-const metadataV11 = z.object({
+const metadataV12 = z.object({
   format: z.literal("openplan-annotation"),
-  version: z.literal(11),
+  version: z.literal(12),
   markup: markupSchema.refine(
     (m) => m.calibration !== undefined,
     "Annotation calibration snapshot is required.",
   ),
   fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
 });
-const metadataV10 = metadataV11.extend({
+const metadataV11 = metadataV12.extend({
+  version: z.literal(11),
+  markup: metadataV11Markup.refine(
+    (m) => m.calibration !== undefined,
+    "Annotation calibration snapshot is required.",
+  ),
+});
+const metadataV10 = metadataV12.extend({
   version: z.literal(10),
   markup: metadataV10Markup.refine(
     (m) => m.calibration !== undefined,
     "Annotation calibration snapshot is required.",
   ),
 });
-const metadataV9 = metadataV11.extend({
+const metadataV9 = metadataV12.extend({
   version: z.literal(9),
   markup: metadataV9Markup.refine(
     (m) => m.calibration !== undefined,
     "Annotation calibration snapshot is required.",
   ),
 });
-const metadataV8 = metadataV11.extend({
+const metadataV8 = metadataV12.extend({
   version: z.literal(8),
   markup: metadataV8Markup.refine(
     (m) => m.calibration !== undefined,
     "Annotation calibration snapshot is required.",
   ),
 });
-const metadataV7 = metadataV11.extend({
+const metadataV7 = metadataV12.extend({
   version: z.literal(7),
   markup: metadataV7Markup.refine(
     (m) => m.calibration !== undefined,
     "Annotation calibration snapshot is required.",
   ),
 });
-const metadataV6 = metadataV11.extend({
+const metadataV6 = metadataV12.extend({
   version: z.literal(6),
   markup: metadataV6Markup.refine(
     (m) => m.calibration !== undefined,
     "Annotation calibration snapshot is required.",
   ),
 });
-const metadataV5 = metadataV11.extend({
+const metadataV5 = metadataV12.extend({
   version: z.literal(5),
   markup: metadataV5Markup.refine(
     (m) => m.calibration !== undefined,
     "Annotation calibration snapshot is required.",
   ),
 });
-const metadataV4 = metadataV11.extend({
+const metadataV4 = metadataV12.extend({
   version: z.literal(4),
   markup: metadataV4Markup.refine(
     (m) => m.calibration !== undefined,
@@ -161,6 +173,7 @@ const metadataSchema = z.union([
   metadataV9,
   metadataV10,
   metadataV11,
+  metadataV12,
 ]);
 // Bind private editable data to the actual PDF fields and appearance. Reference numbers
 // are dereferenced, so ordinary object renumbering does not invalidate a document.
@@ -183,13 +196,16 @@ export async function setAnnotationMetadata(
     PDFHexString.fromText(
       JSON.stringify({
         format: "openplan-annotation",
-        version: 11,
+        version: 12,
         markup: {
           ...markup,
-          calibration: markup.calibration ?? {
-            kind: "imported",
-            scale: markupScale(markup, scale) ?? null,
-          },
+          calibration:
+            markup.kind === "arc"
+              ? { kind: "imported", scale: null }
+              : (markup.calibration ?? {
+                  kind: "imported",
+                  scale: markupScale(markup, scale) ?? null,
+                }),
         },
         fingerprint,
       }),
@@ -233,7 +249,7 @@ export async function inspectAnnotations(
     ref: PDFRef;
     dict: PDFDict;
     markup: Markup;
-    scale?: Scale;
+    pageScaleEvidence?: Scale | null;
     fingerprint: string;
   }[] = [];
   for (const entry of entries) {
@@ -274,7 +290,8 @@ export async function inspectAnnotations(
         dict: entry.dict,
         ref: entry.ref,
         markup,
-        scale: markupScale(markup),
+        pageScaleEvidence:
+          markup.kind === "arc" ? undefined : (markupScale(markup) ?? null),
         fingerprint,
       });
     } catch (error) {
@@ -288,8 +305,9 @@ export async function inspectAnnotations(
   }
   const scales = new Map<number, Set<string>>();
   for (const c of candidates) {
+    if (c.pageScaleEvidence === undefined) continue;
     const values = scales.get(c.page) ?? new Set();
-    values.add(JSON.stringify(c.scale ?? null));
+    values.add(JSON.stringify(c.pageScaleEvidence));
     scales.set(c.page, values);
   }
   const ids = new Set<string>();
@@ -307,8 +325,8 @@ export async function inspectAnnotations(
       ref: c.ref.toString(),
       digest: c.fingerprint,
     });
-    if (c.scale && scales.get(c.page)!.size === 1)
-      project.scales[c.page] = c.scale;
+    if (c.pageScaleEvidence && scales.get(c.page)?.size === 1)
+      project.scales[c.page] = c.pageScaleEvidence;
     coverage.editable++;
   }
   const groupIds = new Set<string>();

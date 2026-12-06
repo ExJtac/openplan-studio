@@ -224,6 +224,7 @@ const tools = [
   ["arrow", "Arrow", ArrowUpRight],
   ["rectangle", "Rectangle", Square],
   ["ellipse", "Ellipse", Circle],
+  ["arc", "Arc", Spline],
   ["cloud", "Cloud", Cloud],
   ["pen", "Pen", Pencil],
   ["highlight", "Highlight", Highlighter],
@@ -241,6 +242,21 @@ const tools = [
   ["volume", "Volume", Box],
   ["wall-area", "Wall area", BrickWall],
 ] as const;
+const arcPlacementSteps = [
+  "Choose the start point",
+  "Choose a point on the arc",
+  "Choose the end point",
+];
+
+function fitArcPlacement(draft: Markup, end: Point): Markup | null {
+  if (draft.points.length !== 2) return null;
+  const [start, through] = draft.points;
+  const arc = fitArcThroughPoint(start, through, end);
+  return arc
+    ? { ...draft, points: [start, end], segmentArcs: { 0: arc } }
+    : null;
+}
+
 const colors = [
   "#d94841",
   "#d9931c",
@@ -318,10 +334,9 @@ export default function App({
   const [hoverPoint, setHoverPoint] = useState<Point | null>(null);
   const [snapToMarkup, setSnapToMarkup] = useState(false);
   const [snapGuide, setSnapGuide] = useState<SnapTarget | null>(null);
-  useEffect(() => setHoverPoint(null), [zoom, tool, page]);
   useLayoutEffect(() => {
     setSnapGuide(null);
-    if (snapToMarkup) setHoverPoint(null);
+    setHoverPoint(null);
   }, [active, blocked, doc, page, zoom, tool, project, selected, snapToMarkup]);
   const textSelection = useRef<PDFTextSelection>(null);
   const [textState, setTextState] = useState(loadingText);
@@ -329,6 +344,7 @@ export default function App({
     [groupName, setGroupName] = useState("");
   const [draft, setDraft] = useState<Markup | null>(null),
     draftRef = useRef<Markup | null>(null);
+  const [arcPlacementError, setArcPlacementError] = useState("");
   const [cutoutDraft, setCutoutDraft] = useState<
     | (CutoutDrawing & {
         parent: string;
@@ -559,6 +575,7 @@ export default function App({
   };
   const setWorkingDraft = (m: Markup | null) => {
     setHoverPoint(null);
+    if (!m || m.kind === "arc") setArcPlacementError("");
     if (!m) setSnapGuide(null);
     draftRef.current = m;
     setDraft(m);
@@ -1162,12 +1179,15 @@ export default function App({
       setCutoutSelection(null);
   }, [cutoutDraft, activeCutoutDraft, cutoutSelection, selectedCutout]);
   const selectedSegment =
-    selectedMarkup?.kind === "polyline" &&
-    selectedMarkup.page === page &&
-    segmentSelection?.parent === selectedMarkup.id &&
-    segmentSelection.index < selectedMarkup.points.length - 1
-      ? segmentSelection.index
-      : undefined;
+    selectedMarkup?.page !== page
+      ? undefined
+      : selectedMarkup.kind === "arc"
+        ? 0
+        : selectedMarkup.kind === "polyline" &&
+            segmentSelection?.parent === selectedMarkup.id &&
+            segmentSelection.index < selectedMarkup.points.length - 1
+          ? segmentSelection.index
+          : undefined;
   const activeArcDraft =
     active &&
     !blocked &&
@@ -1184,9 +1204,19 @@ export default function App({
       setArcDraft(null);
       setHoverPoint(null);
     }
-    if (segmentSelection && selectedSegment === undefined)
+    if (
+      segmentSelection &&
+      (selectedSegment === undefined ||
+        segmentSelection.parent !== selectedMarkup?.id)
+    )
       setSegmentSelection(null);
-  }, [arcDraft, activeArcDraft, segmentSelection, selectedSegment]);
+  }, [
+    arcDraft,
+    activeArcDraft,
+    segmentSelection,
+    selectedSegment,
+    selectedMarkup?.id,
+  ]);
   const beginArc = () => {
     if (
       busyRef.current ||
@@ -1253,6 +1283,7 @@ export default function App({
     if (
       busyRef.current ||
       !selectedMarkup ||
+      selectedMarkup.kind !== "polyline" ||
       selectedSegment === undefined ||
       !selectedMarkup.segmentArcs?.[selectedSegment]
     )
@@ -1752,6 +1783,35 @@ export default function App({
     }
   };
   const start = (p: Point) => {
+    if (tool === "arc") {
+      const current = draftRef.current;
+      if (!current) {
+        setWorkingDraft(createMarkup(p));
+      } else if (current.points.length === 1) {
+        if (distance(current.points[0], p) < 1e-8) {
+          setArcPlacementError(
+            "Choose a through point different from the start point.",
+          );
+          return;
+        }
+        setWorkingDraft({ ...current, points: [...current.points, p] });
+      } else {
+        const fitted = fitArcPlacement(current, p);
+        if (!fitted) {
+          setArcPlacementError(
+            "Choose a distinct end point off the line through the first two points.",
+          );
+          return;
+        }
+        const parsed = markupSchema.safeParse(fitted);
+        if (!parsed.success) {
+          setArcPlacementError(parsed.error.issues[0].message);
+          return;
+        }
+        commit(parsed.data);
+      }
+      return;
+    }
     if (tool === "text" || tool === "count") {
       commit(createMarkup(p));
       return;
@@ -1781,7 +1841,7 @@ export default function App({
   };
   const finish = () => {
     const current = draftRef.current;
-    if (!current) return;
+    if (!current || current.kind === "arc") return;
     const parsed = markupSchema.safeParse(current);
     if (!parsed.success) {
       setNotice(parsed.error.issues[0].message);
@@ -1933,7 +1993,7 @@ export default function App({
     if (
       e.key === "Shift" &&
       snapToMarkup &&
-      (draftRef.current ||
+      ((draftRef.current && tool !== "arc") ||
         (activeCutoutDraft?.kind === "polygon" &&
           activeCutoutDraft.points.length))
     ) {
@@ -2054,7 +2114,7 @@ export default function App({
       }
       return;
     }
-    if (e.key === "Enter" && draftRef.current) {
+    if (e.key === "Enter" && draftRef.current && tool !== "arc") {
       e.preventDefault();
       finish();
     }
@@ -2155,9 +2215,13 @@ export default function App({
       .includes(filter.toLowerCase()),
   );
   const drawingPreview =
-    draft && hoverPoint && vertexTools.has(tool)
-      ? withCalibration({ ...draft, points: [...draft.points, hoverPoint] })
-      : draft;
+    draft?.kind === "arc"
+      ? hoverPoint
+        ? fitArcPlacement(draft, hoverPoint)
+        : null
+      : draft && hoverPoint && vertexTools.has(tool)
+        ? withCalibration({ ...draft, points: [...draft.points, hoverPoint] })
+        : draft;
   const cutoutPreview = activeCutoutDraft && {
     kind: activeCutoutDraft.kind,
     points:
@@ -2594,12 +2658,12 @@ export default function App({
           )}
           <div className="drawing-toolbar">
             <div className="tools">
-              {tools.map(([id, name, Icon], i) => (
+              {tools.map(([id, name, Icon]) => (
                 <button
                   key={id}
                   className={
                     (tool === id ? "active " : "") +
-                    (i === 10 ? "tool-divider" : "")
+                    (id === "text" ? "tool-divider" : "")
                   }
                   title={name}
                   aria-label={name}
@@ -2771,6 +2835,20 @@ export default function App({
               )}
             </div>
           )}
+          {doc && tool === "arc" && (
+            <output aria-label="Arc placement" className="live-measurement">
+              <strong>
+                {
+                  arcPlacementSteps[
+                    draft?.kind === "arc" ? draft.points.length : 0
+                  ]
+                }
+              </strong>
+              {arcPlacementError && (
+                <span role="alert">{arcPlacementError}</span>
+              )}
+            </output>
+          )}
           {draft &&
             vertexTools.has(tool) &&
             measurementKinds.has(draft.kind) &&
@@ -2827,7 +2905,7 @@ export default function App({
             onPointerDownCapture={(event) => {
               handNavigation.onPointerDownCapture(event);
               if (event.isPropagationStopped()) {
-                if (activeArcDraft || snapToMarkup) setHoverPoint(null);
+                setHoverPoint(null);
                 setSnapGuide(null);
               }
             }}
@@ -2871,6 +2949,9 @@ export default function App({
                 }
                 tool={tool}
                 draft={drawingPreview}
+                arcPlacementPoints={
+                  draft?.kind === "arc" ? draft.points : undefined
+                }
                 cutoutDraft={cutoutPreview ?? undefined}
                 selectedCutout={selectedCutout}
                 selectedSegment={selectedSegment}
@@ -3190,7 +3271,8 @@ export default function App({
                     onEdit={edit}
                   />
                 )}
-              {selectedMarkup?.kind === "polyline" && (
+              {(selectedMarkup?.kind === "polyline" ||
+                selectedMarkup?.kind === "arc") && (
                 <CurvedPolylengthProperties
                   key={`segments-${selectedMarkup.id}`}
                   surface={drawingSurface}
@@ -3423,15 +3505,17 @@ export default function App({
                   ? tool === "radius"
                     ? "Click the center, then the edge. Shift constrains the direction. Press Escape to cancel."
                     : "Click opposite edges through the center. Shift constrains the direction. Press Escape to cancel."
-                  : vertexTools.has(tool)
-                    ? "Click each vertex; double-click, Enter or Finish completes it. Backspace removes the last point. Shift snaps to 45°. Hold Space or the middle mouse button to pan. Escape cancels."
-                    : tool === "hand"
-                      ? "Drag to pan. H selects Hand; Space + drag or middle-button drag pans from other tools. Ctrl/Cmd toggles the mouse wheel mode."
-                      : tool === "text"
-                        ? "Enter your text in Label / comment, then click the drawing."
-                        : tool === "select"
-                          ? "Shift-click or drag a box to select multiple markups. Drag a selection to move it; use Delete to remove it."
-                          : "Click and drag on the drawing. Escape returns to Select."}
+                  : tool === "arc"
+                    ? "Click start, through, then end. Backspace removes the last point. Escape cancels."
+                    : vertexTools.has(tool)
+                      ? "Click each vertex; double-click, Enter or Finish completes it. Backspace removes the last point. Shift snaps to 45°. Hold Space or the middle mouse button to pan. Escape cancels."
+                      : tool === "hand"
+                        ? "Drag to pan. H selects Hand; Space + drag or middle-button drag pans from other tools. Ctrl/Cmd toggles the mouse wheel mode."
+                        : tool === "text"
+                          ? "Enter your text in Label / comment, then click the drawing."
+                          : tool === "select"
+                            ? "Shift-click or drag a box to select multiple markups. Drag a selection to move it; use Delete to remove it."
+                            : "Click and drag on the drawing. Escape returns to Select."}
             </p>
             <label>
               Mouse wheel
@@ -3448,11 +3532,14 @@ export default function App({
                 <option value="scroll">Scroll drawing</option>
               </select>
             </label>
-            {draft && vertexTools.has(tool) && !radialTool && (
-              <button className="primary" onClick={finish}>
-                Finish markup <Check size={14} />
-              </button>
-            )}
+            {draft &&
+              vertexTools.has(tool) &&
+              !radialTool &&
+              tool !== "arc" && (
+                <button className="primary" onClick={finish}>
+                  Finish markup <Check size={14} />
+                </button>
+              )}
           </div>
         </aside>
       </div>
@@ -3538,7 +3625,11 @@ export default function App({
                       style={{ background: m.color }}
                     />
                     {m.subject ||
-                      (m.kind === "wall-area" ? "Wall area" : m.kind)}
+                      (m.kind === "wall-area"
+                        ? "Wall area"
+                        : m.kind === "arc"
+                          ? "Arc"
+                          : m.kind)}
                     {m.groupPath && (
                       <small className="group-label">
                         {m.groupPath.map((g) => g.name).join(" / ")}

@@ -66,7 +66,7 @@ test("exports every markup kind as native annotations and reopens editable witho
   project.scales[0] = ratioScale(48, "ft");
   project.markups = kinds.map((kind, i) => {
     const x = 70 + (i % 3) * 280,
-      y = 1020 - Math.floor(i / 3) * 145;
+      y = 1020 - Math.floor(i / 3) * 112;
     const p = { x, y };
     let points = [p, { x: x + 90, y: y - 45 }];
     if (isTextMarkupKind(kind))
@@ -96,6 +96,11 @@ test("exports every markup kind as native annotations and reopens editable witho
       page: 0,
       kind,
       points,
+      ...(kind === "arc" && {
+        segmentArcs: {
+          0: { midpoint: { x: x + 45, y: y + 10 }, halfSweep: Math.PI / 2 },
+        },
+      }),
       ...(kind === "wall-area" && {
         wall: { heightMeters: 2.5, closed: false, openings: [] },
       }),
@@ -130,6 +135,7 @@ test("exports every markup kind as native annotations and reopens editable witho
     arrow: "Line",
     rectangle: "Square",
     ellipse: "Circle",
+    arc: "Stamp",
     cloud: "Square",
     pen: "Ink",
     highlight: "Square",

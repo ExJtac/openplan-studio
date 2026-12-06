@@ -10,6 +10,7 @@ export const vertexTools = new Set<Tool>([
   "perimeter",
   "polyline",
   "angle",
+  "arc",
   "volume",
   "wall-area",
   "radius",
@@ -18,6 +19,7 @@ export const vertexTools = new Set<Tool>([
 
 export const fixedVertexCounts: Partial<Record<Tool, number>> = {
   angle: 3,
+  arc: 3,
   radius: 2,
   diameter: 2,
 };

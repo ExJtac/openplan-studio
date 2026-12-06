@@ -69,7 +69,7 @@ In the system print dialog, choose matching paper and 100% scale for scale drawi
 
 ## File behavior and limitations
 
-Opening or marking a drawing does not modify the original file. `.ops` files are ZIP archives with `document.pdf` and versioned `project.json`. Before PDF insertion or sheet duplication, `document.pdf` is the original PDF. Projects with either operation store the working PDF there and retain each unchanged original under `sources/<id>.pdf`. The manifest maps every working sheet to its original file and page and records SHA-256 digests; missing or changed source files are rejected on reopening. Use **Source files** to download original PDFs. This version writes project format 18 for curved Polylength and migrates formats 1–17 on opening. Older app versions reject format 18. Undo history stays in the current session.
+Opening or marking a drawing does not modify the original file. `.ops` files are ZIP archives with `document.pdf` and versioned `project.json`. Before PDF insertion or sheet duplication, `document.pdf` is the original PDF. Projects with either operation store the working PDF there and retain each unchanged original under `sources/<id>.pdf`. The manifest maps every working sheet to its original file and page and records SHA-256 digests; missing or changed source files are rejected on reopening. Use **Source files** to download original PDFs. This version writes project format 19 for Arc markups and migrates formats 1–18 on opening. Older app versions reject format 19. Undo history stays in the current session.
 
 Choose **Flattened** or **Editable annotations** beside Export PDF. Flattened exports paint visible OpenPlan markups into transparent image overlays. Annotation exports contain standard PDF geometry, comments and appearance streams, plus bound OpenPlan data for editing on reopen. Annotation appearances currently use raster images; other editors may regenerate their appearance differently. Boxed highlights are rectangular Square annotations; text highlights use Highlight with QuadPoints, and count marks are Stamps. Hidden OpenPlan layers remain in `.ops` projects and CSV registers but are omitted from PDF exports.
 
@@ -114,7 +114,7 @@ Sets can be created, renamed and deleted. Tools can be renamed, copied between s
 
 Libraries are stored on the current device, separately from `.ops` projects. **Export library** or **Export set** writes an `.optools.json` file; **Import library** adds independent sets/tools without replacing existing ones. Invalid imports do not modify the library. Unreadable stored data can be downloaded for recovery or backed up before reset; failed storage writes leave the displayed library unchanged. Recent tools retain the latest 20 placements during the current application session and can be saved permanently to a set. Recent history clears when the application is reloaded or closed. Revu `.btx` libraries, drag reordering, configurable recent limits, tool legends, custom actions and placement previews are not implemented yet.
 
-Projects store text annotation quadrilaterals, editable scale regions, individual measurement calibrations, native viewport source bindings and per-page selection rules. Native annotation export writes independent X/Y factors and dimension intents for length, straight polylength with zero rise/drop, perimeter, area without cutouts, radius and diameter. Perimeters use explicitly closed measured polylines. Exports include version 11 bound OpenPlan metadata. Unchanged exports reopen with each calibration intact, including mixed scales on the same page. OpenPlan also reads annotation metadata versions 1–10, clipboard versions 1–9 and tool library versions 1–8. New clipboard payloads use version 10 and tool libraries use version 9. The app reads existing device tool libraries with their saved contents.
+Projects store text annotation quadrilaterals, editable scale regions, individual measurement calibrations, native viewport source bindings and per-page selection rules. Native annotation export writes independent X/Y factors and dimension intents for length, straight polylength with zero rise/drop, perimeter, area without cutouts, radius and diameter. Perimeters use explicitly closed measured polylines. Exports include version 12 bound OpenPlan metadata. Unchanged exports reopen with each calibration intact, including mixed scales on the same page. OpenPlan also reads annotation metadata versions 1–11, clipboard versions 1–10 and tool library versions 1–9. New clipboard payloads use version 11 and tool libraries use version 10. The app reads existing device tool libraries with their saved contents.
 
 Native rectilinear PDF viewports (`VP`) are imported as editable regions. Under **Automatic region rule → PDF order and first point**, the last viewport containing the first measurement point supplies the calibration, even if the measurement crosses its boundary. Imported PDFs initially use that native rule. **Require one region** selects OpenPlan's stricter overlap/boundary checking; changing the rule does not recalculate existing measurements. Region edits retain their place in the viewport order.
 
@@ -252,9 +252,17 @@ The workspace, flattened PDF and native PDF annotation appearance share the capt
 
 Enable **Snap to Markup** below the drawing to align geometric drawing points and edit handles with visible marks on the current sheet. OpenPlan highlights the nearest eligible endpoint or midpoint within eight CSS pixels. The distance stays the same as you zoom. Existing Shift angle constraints take priority when they apply.
 
-Targets include straight markup edges, rectangle and area outlines, the visible portions of authored polygon cutouts, and the stored midpoint of a curved Polylength leg. Pen strokes supply only their two endpoints. Snapping applies to drawing points, saved drawing placement, and explicit controls such as vertices and arc or cutout handles. Freehand pen input, body and group moves, captions, and PDF content are outside this snap mode.
+Targets include straight markup edges, rectangle and area outlines, the visible portions of authored polygon cutouts, and endpoints and stored curve midpoints of Arcs and curved Polylength legs. Pen strokes supply only their two endpoints. Snapping applies to drawing points, saved drawing placement, and explicit controls such as vertices and arc or cutout handles. Freehand pen input, body and group moves, captions, and PDF content are outside this snap mode.
 
 Snap starts off in each document session. Changing the setting does not edit the project. A placed point or completed edit saves its resulting PDF coordinate and uses ordinary undo.
+
+## Arc markup
+
+Choose **Arc** and click the start point, a point the arc passes through, then the end point. The live preview shows the circle segment through those three positions. A valid third click commits the Arc. Backspace removes the last staged point, and Escape cancels. Snap to Markup works at all three positions.
+
+Select an Arc to drag either endpoint or its midpoint handle. These handles reshape the curve while preserving its sweep. Choose **Refit through point** in **Arc geometry** to fit a new circle through the same endpoints and a new through point. Use **Apply curve** or **Cancel curve**. Each committed geometry change supports undo and redo.
+
+Arc is an open stroke with an editable comment. It has no measurement quantity or caption. Editable PDF export uses a Stamp carrying the shared appearance and OpenPlan’s bound editable geometry. Other viewers can display the saved appearance and comment. A flattened PDF keeps the visible stroke, and an unchanged annotated PDF reopens with its Arc controls in OpenPlan.
 
 ## Radius and diameter
 
@@ -302,7 +310,7 @@ Properties shows the plan run, height, gross area, opening deduction, and net ar
 
 Editable PDF export uses an ordinary stamp with the wall appearance, the calculated components and named openings in its comment, and bound OpenPlan metadata for exact editing on reopen. OpenPlan preserves the native stamp if the metadata is missing. Third-party editing or appearance regeneration can change the presentation. Use flattened export for the visible drawing without editable wall data.
 
-Dedicated arc, callout, image, snapshot and stamp-authoring tools also remain unfinished. Text, cloud, arrow and reusable saved drawings cover parts of those workflows.
+Dedicated callout, image, snapshot and stamp-authoring tools remain unfinished. Text, cloud, arrow and reusable saved drawings cover parts of those workflows.
 
 ## Development and validation
 

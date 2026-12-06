@@ -33,6 +33,7 @@ export const kinds = [
   "arrow",
   "rectangle",
   "ellipse",
+  "arc",
   "cloud",
   "pen",
   "highlight",
@@ -63,6 +64,14 @@ export function hasRiseDropField(markup: unknown): boolean {
 }
 const invalidArcGeometryMessage =
   "An arc needs distinct endpoints, a midpoint off their line, and an outline within the PDF coordinate range.";
+export function isDedicatedArc(markup: unknown): boolean {
+  return (
+    !!markup &&
+    typeof markup === "object" &&
+    "kind" in markup &&
+    markup.kind === "arc"
+  );
+}
 export function hasSegmentArcField(markup: unknown): boolean {
   return !!markup && typeof markup === "object" && "segmentArcs" in markup;
 }
@@ -297,9 +306,18 @@ export const markupSchema = z
       const message = material.ok ? null : material.message;
       if (message) ctx.addIssue({ code: "custom", path: ["cutouts"], message });
     }
+    if (
+      m.kind === "arc" &&
+      (!m.segmentArcs?.[0] || Object.keys(m.segmentArcs).length !== 1)
+    )
+      ctx.addIssue({
+        code: "custom",
+        path: ["segmentArcs"],
+        message: "An Arc markup requires exactly one curved segment.",
+      });
     if (m.segmentArcs) {
       const entries = Object.entries(m.segmentArcs);
-      if (m.kind !== "polyline" || !entries.length)
+      if (m.kind !== "arc" && (m.kind !== "polyline" || !entries.length))
         ctx.addIssue({
           code: "custom",
           path: ["segmentArcs"],
@@ -470,7 +488,7 @@ const sourceDocumentSchema = z.object({
   digest: z.string().regex(/^[a-f0-9]{64}$/),
   pageCount: z.number().int().positive(),
 });
-const currentProjectVersion = 18;
+const currentProjectVersion = 19;
 const currentProjectSchema = z
   .object({
     format: z.literal("openplan-studio"),
@@ -736,6 +754,16 @@ export const projectSchema = z
       if (value.version === currentProjectVersion) return value;
       const markups =
         "markups" in value && Array.isArray(value.markups) ? value.markups : [];
+      if (markups.some(isDedicatedArc)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["markups"],
+          message: "Arc markups require project format 19.",
+        });
+        return z.NEVER;
+      }
+      if (value.version === 18)
+        return { ...value, version: currentProjectVersion };
       if (markups.some(hasSegmentArcField)) {
         ctx.addIssue({
           code: "custom",

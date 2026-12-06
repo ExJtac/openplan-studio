@@ -35,6 +35,7 @@ const strokePaths = new Set<Markup["kind"]>([
   "arrow",
   "length",
   "polyline",
+  "arc",
   "angle",
   "radius",
   "diameter",

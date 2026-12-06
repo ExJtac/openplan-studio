@@ -269,7 +269,7 @@ test("wall schema and versioned transfers preserve the dimensions without leakin
   expect(projectSchema.safeParse({ ...project, version: 14 }).success).toBe(
     false,
   );
-  expect(projectSchema.parse(project).version).toBe(18);
+  expect(projectSchema.parse(project).version).toBe(19);
   const from = {
     transform: [1.5, 0, 0, -1.5, -20, 380],
     width: 600,
@@ -277,7 +277,7 @@ test("wall schema and versioned transfers preserve the dimensions without leakin
   };
   const to = { transform: [0, 2, 2, 0, -60, -30], width: 500, height: 800 };
   const clipboard = JSON.parse(copyMarkups(project, [mark], from));
-  expect(clipboard.version).toBe(10);
+  expect(clipboard.version).toBe(11);
   expect(() =>
     pasteMarkups(JSON.stringify({ ...clipboard, version: 6 }), to, 1),
   ).toThrow(/invalid/);
@@ -286,7 +286,7 @@ test("wall schema and versioned transfers preserve the dimensions without leakin
   const tool = saveTool("West walls", project, [mark], from);
   expect(toolProperties(tool)).not.toHaveProperty("wall");
   const library = emptyToolLibrary();
-  expect(library.version).toBe(9);
+  expect(library.version).toBe(10);
   library.sets[0].baseline = transformScale(scale, from.transform);
   library.sets[0].scaleEnabled = true;
   library.sets[0].tools = [{ ...tool, mode: "drawing" }];
@@ -347,7 +347,7 @@ test("bound wall stamps keep exact schedules and legacy or unbound stamps remain
   await setAnnotationMetadata(dict, pdf.context, mark);
   const key = PDFName.of("OpenPlan");
   const data = JSON.parse(dict.lookup(key, PDFHexString).decodeText());
-  expect(data.version).toBe(11);
+  expect(data.version).toBe(12);
   expect(
     (await inspectAnnotations(await pdf.save(), "wall.pdf")).project.markups,
   ).toEqual([mark]);

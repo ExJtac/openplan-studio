@@ -300,7 +300,7 @@ test("validation, capsule bounds, captions, and paper transfers preserve the arc
   };
   const toFrame = { transform: [0, 2, 2, 0, 64, 30], width: 500, height: 800 };
   const clipboard = JSON.parse(copyMarkups(project, [mark], fromFrame));
-  expect(clipboard.version).toBe(10);
+  expect(clipboard.version).toBe(11);
   expect(() =>
     pasteMarkups(JSON.stringify({ ...clipboard, version: 9 }), toFrame, 1),
   ).toThrow(/invalid/);
@@ -316,7 +316,7 @@ test("validation, capsule bounds, captions, and paper transfers preserve the arc
   set.tools.push({ ...tool, mode: "drawing" });
   set.baseline = transformScale(scale, fromFrame.transform);
   set.scaleEnabled = true;
-  expect(library.version).toBe(9);
+  expect(library.version).toBe(10);
   expect(() =>
     parseToolLibrary(JSON.stringify({ ...library, version: 8 })),
   ).toThrow(/supported/);
@@ -342,7 +342,7 @@ test("validation, capsule bounds, captions, and paper transfers preserve the arc
   await setAnnotationMetadata(dict, pdf.context, mark);
   const key = PDFName.of("OpenPlan");
   const metadata = JSON.parse(dict.lookup(key, PDFHexString).decodeText());
-  expect(metadata.version).toBe(11);
+  expect(metadata.version).toBe(12);
   expect(
     (await inspectAnnotations(await pdf.save(), "curves.pdf")).project.markups,
   ).toEqual([mark]);
