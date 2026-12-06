@@ -6,6 +6,7 @@ import {
   polygonContains,
   polygonCutoutIssue,
 } from "./polygon-geometry";
+import { closesMarkupPath, enclosesMarkupArea } from "./measurement-geometry";
 import {
   hasMeasurementCaptions,
   segmentCaptionCount,
@@ -33,6 +34,7 @@ export const kinds = [
   "angle",
   "count",
   "volume",
+  "wall-area",
   "polygon",
   "path",
   "radius",
@@ -52,11 +54,51 @@ export function hasRiseDropField(markup: unknown): boolean {
 export function hasCutoutField(markup: unknown): boolean {
   return !!markup && typeof markup === "object" && "cutouts" in markup;
 }
+export function usesWallArea(markup: unknown): boolean {
+  return (
+    !!markup &&
+    typeof markup === "object" &&
+    ("wall" in markup || ("kind" in markup && markup.kind === "wall-area"))
+  );
+}
 export function supportsCutouts(kind: Kind) {
   return kind === "area" || kind === "volume";
 }
 export const units = { ft: 0.3048, in: 0.0254, m: 1, mm: 0.001 };
 export type Unit = keyof typeof units;
+const positiveDistance = z.number().positive().finite();
+const wallOpeningSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().trim().min(1),
+  widthMeters: positiveDistance,
+  heightMeters: positiveDistance,
+  count: z.number().int().positive(),
+});
+const wallOpeningArea = (opening: z.infer<typeof wallOpeningSchema>) =>
+  opening.widthMeters * opening.heightMeters * opening.count;
+const totalOpeningArea = (openings: z.infer<typeof wallOpeningSchema>[]) =>
+  openings.reduce((sum, opening) => sum + wallOpeningArea(opening), 0);
+export const wallDimensionsSchema = z
+  .object({
+    heightMeters: positiveDistance.nullable(),
+    closed: z.boolean(),
+    openings: z.array(wallOpeningSchema),
+  })
+  .superRefine(({ openings }, ctx) => {
+    if (new Set(openings.map((opening) => opening.id)).size !== openings.length)
+      ctx.addIssue({
+        code: "custom",
+        path: ["openings"],
+        message: "Wall opening IDs must be unique.",
+      });
+    if (!Number.isFinite(totalOpeningArea(openings)))
+      ctx.addIssue({
+        code: "custom",
+        path: ["openings"],
+        message: "The total opening area must be finite.",
+      });
+  });
+export type WallDimensions = z.infer<typeof wallDimensionsSchema>;
 // Remove binary conversion noise from editable text without changing metres.
 export function physicalDistanceText(meters: number, unit: Unit) {
   return String(Number((meters / units[unit]).toPrecision(15)));
@@ -113,6 +155,7 @@ export const markupSchema = z
     page: z.number().int().nonnegative(),
     kind: z.enum(kinds),
     points: z.array(pointSchema).min(1),
+    wall: wallDimensionsSchema.optional(),
     cutouts: z.array(z.array(pointSchema).min(3)).min(1).optional(),
     color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
     width: z.number().nonnegative().finite(),
@@ -157,6 +200,32 @@ export const markupSchema = z
       .optional(),
   })
   .superRefine((m, ctx) => {
+    if (m.kind === "wall-area" ? !m.wall : "wall" in m)
+      ctx.addIssue({
+        code: "custom",
+        path: ["wall"],
+        message:
+          "Wall dimensions belong to a Wall area measurement and are required for it.",
+      });
+    if (m.wall?.closed && !canCloseWall(m.points))
+      ctx.addIssue({
+        code: "custom",
+        path: ["wall", "closed"],
+        message:
+          "A closed wall needs three distinct corners and separate first and last points.",
+      });
+    if (
+      m.kind === "wall-area" &&
+      m.points.some(
+        (p, i) =>
+          i > 0 && p.x === m.points[i - 1].x && p.y === m.points[i - 1].y,
+      )
+    )
+      ctx.addIssue({
+        code: "custom",
+        path: ["points"],
+        message: "Choose distinct points for each wall segment.",
+      });
     if (m.cutouts) {
       const message = supportsCutouts(m.kind)
         ? polygonCutoutIssue(m.points, m.cutouts)
@@ -206,6 +275,7 @@ export const markupSchema = z
       "area",
       "perimeter",
       "volume",
+      "wall-area",
       "polygon",
       "path",
     ].includes(m.kind);
@@ -280,7 +350,7 @@ const sourceDocumentSchema = z.object({
   digest: z.string().regex(/^[a-f0-9]{64}$/),
   pageCount: z.number().int().positive(),
 });
-const currentProjectVersion = 14;
+const currentProjectVersion = 15;
 const currentProjectSchema = z
   .object({
     format: z.literal("openplan-studio"),
@@ -546,6 +616,16 @@ export const projectSchema = z
       if (value.version === currentProjectVersion) return value;
       const markups =
         "markups" in value && Array.isArray(value.markups) ? value.markups : [];
+      if (markups.some(usesWallArea)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["markups"],
+          message: "Wall area measurements require project format 15.",
+        });
+        return z.NEVER;
+      }
+      if (value.version === 14)
+        return { ...value, version: currentProjectVersion };
       if (markups.some(hasCutoutField)) {
         ctx.addIssue({
           code: "custom",
@@ -736,6 +816,15 @@ export function includedMarkups(project: Project) {
 }
 export const distance = (a: Point, b: Point) =>
   Math.hypot(a.x - b.x, a.y - b.y);
+export function canCloseWall(points: Point[]) {
+  if (points.length < 3) return false;
+  const first = points[0],
+    last = points.at(-1)!;
+  return (
+    (first.x !== last.x || first.y !== last.y) &&
+    new Set(points.map((point) => JSON.stringify([point.x, point.y]))).size >= 3
+  );
+}
 export function pathLength(points: Point[], closed = false) {
   let v = 0;
   for (let i = 1; i < points.length; i++)
@@ -770,6 +859,7 @@ export const measurementKinds = new Set<Kind>([
   "angle",
   "count",
   "volume",
+  "wall-area",
   "radius",
   "diameter",
 ]);
@@ -821,10 +911,108 @@ export function polylengthBreakdown(m: Markup, pageScale?: Scale) {
     scale,
   };
 }
-export function measurement(
-  m: Markup,
-  scale?: Scale,
-): { value: number; unit: string } | null {
+type Quantity = { value: number; unit: string };
+type QuantityIssue = {
+  kind:
+    | "calibration"
+    | "wall-height"
+    | "wall-deduction"
+    | "wall-opening-size"
+    | "wall-range";
+  label: string;
+  reason: string;
+};
+function missingScale(m: Markup, scale?: Scale): QuantityIssue {
+  return {
+    kind: "calibration",
+    label:
+      m.calibration?.kind === "unresolved"
+        ? "Choose measurement scale"
+        : m.calibration?.kind === "imported"
+          ? "Assign measurement scale"
+          : "Set page scale",
+    reason: calibrationDescription(m, scale),
+  };
+}
+export function wallAreaBreakdown(m: Markup, pageScale?: Scale) {
+  if (m.kind !== "wall-area" || !m.wall) return null;
+  const { heightMeters, openings } = m.wall;
+  const scale = markupScale(m, pageScale);
+  const runMeters = scale
+    ? pathLength(pointsInMeters(m.points, scale), closesMarkupPath(m))
+    : null;
+  const gross =
+    runMeters !== null && heightMeters !== null
+      ? runMeters * heightMeters
+      : null;
+  const deduction = totalOpeningArea(openings);
+  let net = gross === null ? null : gross - deduction;
+  // Independent products of the same entered dimensions can differ by a few
+  // binary rounding units when the deductions exactly equal the wall area.
+  if (
+    gross !== null &&
+    net !== null &&
+    Number.isFinite(net) &&
+    Math.abs(net) <= 4 * Number.EPSILON * Math.max(gross, deduction)
+  )
+    net = 0;
+  let issue: QuantityIssue | undefined;
+  const areaUnit = units[scale?.unit ?? "m"] ** 2;
+  const cannotFit = openings.find(
+    (opening) =>
+      (heightMeters !== null &&
+        exceedsDistance(opening.heightMeters, heightMeters)) ||
+      (runMeters !== null && exceedsDistance(opening.widthMeters, runMeters)),
+  );
+  if (cannotFit)
+    issue = {
+      kind: "wall-opening-size",
+      label: "An opening exceeds the wall dimensions",
+      reason: `Opening "${cannotFit.name}" exceeds the wall height or plan run. Edit its dimensions or review the measurement scale.`,
+    };
+  else if (!scale) issue = missingScale(m, pageScale);
+  else if (heightMeters === null)
+    issue = {
+      kind: "wall-height",
+      label: "Set wall height",
+      reason: "Wall height has not been set.",
+    };
+  else if (
+    (gross !== null && !Number.isFinite(gross / areaUnit)) ||
+    !Number.isFinite(deduction / areaUnit)
+  )
+    issue = {
+      kind: "wall-range",
+      label: "Wall area is out of range",
+      reason:
+        "Wall area is outside the numeric range. Review the wall dimensions and measurement scale.",
+    };
+  else if (net !== null && net < 0)
+    issue = {
+      kind: "wall-deduction",
+      label: "Openings exceed gross wall area",
+      reason:
+        "Openings exceed gross wall area. Edit the wall dimensions or review the measurement scale.",
+    };
+  return {
+    scale,
+    runMeters,
+    heightMeters,
+    grossMetersSquared: gross,
+    deductionMetersSquared: deduction,
+    netMetersSquared: issue ? null : net,
+    issue,
+  };
+}
+function exceedsDistance(value: number, limit: number) {
+  return value - limit > 4 * Number.EPSILON * Math.max(value, limit);
+}
+export function wallDimensionsError(issue?: QuantityIssue) {
+  return issue && issue.kind !== "calibration" && issue.kind !== "wall-height"
+    ? issue.reason
+    : undefined;
+}
+function otherMeasurement(m: Markup, scale?: Scale): Quantity | null {
   if (m.kind === "count") return { value: 1, unit: "count" };
   if (m.calibration?.kind === "unresolved") return null;
   if (m.kind === "polyline") {
@@ -849,6 +1037,34 @@ export function measurement(
     value: pathLength(scaledPoints, m.kind === "perimeter") * factor,
     unit: scale.unit,
   };
+}
+function resolveMeasurement(
+  m: Markup,
+  pageScale?: Scale,
+): { quantity: Quantity | null; issue?: QuantityIssue } {
+  const wall = wallAreaBreakdown(m, pageScale);
+  if (wall) {
+    if (!wall.scale || wall.netMetersSquared === null)
+      return { quantity: null, issue: wall.issue };
+    const unit = wall.scale.unit;
+    return {
+      quantity: {
+        value: wall.netMetersSquared / units[unit] ** 2,
+        unit: unit + "²",
+      },
+    };
+  }
+  const quantity = otherMeasurement(m, pageScale);
+  return {
+    quantity,
+    issue:
+      !quantity && measurementKinds.has(m.kind)
+        ? missingScale(m, pageScale)
+        : undefined,
+  };
+}
+export function measurement(m: Markup, scale?: Scale) {
+  return resolveMeasurement(m, scale).quantity;
 }
 // Display rounding never changes the stored geometry or numeric takeoff quantity.
 export function formatMeasurement(
@@ -876,17 +1092,10 @@ export function formatMeasurement(
   return `${result.value.toLocaleString("en-US", { maximumFractionDigits: scale?.decimalPlaces ?? 2 })} ${result.unit}`;
 }
 export function label(m: Markup, scale?: Scale) {
-  const result = measurement(m, scale);
-  scale = markupScale(m, scale);
-  return result
-    ? formatMeasurement(result, scale)
-    : measurementKinds.has(m.kind)
-      ? m.calibration?.kind === "unresolved"
-        ? "Choose measurement scale"
-        : m.calibration?.kind === "imported"
-          ? "Assign measurement scale"
-          : "Set page scale"
-      : m.text;
+  const result = resolveMeasurement(m, scale);
+  return result.quantity
+    ? formatMeasurement(result.quantity, markupScale(m, scale))
+    : (result.issue?.label ?? m.text);
 }
 export function dimensionLabel(m: Markup, scale?: Scale) {
   const value = label(m, scale);
@@ -940,6 +1149,36 @@ export function areaBreakdownLabels(m: Markup, pageScale?: Scale) {
             },
             parts.scale,
           ),
+  };
+}
+export function wallAreaLabels(m: Markup, pageScale?: Scale) {
+  const parts = wallAreaBreakdown(m, pageScale);
+  if (!parts) return null;
+  const unit = parts.scale?.unit ?? "m";
+  const format = (value: number | null, area: boolean) =>
+    value === null || !Number.isFinite(value / units[unit] ** (area ? 2 : 1))
+      ? (parts.issue?.label ?? "Unavailable")
+      : formatMeasurement(
+          {
+            value: value / units[unit] ** (area ? 2 : 1),
+            unit: unit + (area ? "²" : ""),
+          },
+          parts.scale,
+        );
+  return {
+    run: format(parts.runMeters, false),
+    height:
+      parts.heightMeters === null
+        ? "Set wall height"
+        : format(parts.heightMeters, false),
+    gross: format(parts.grossMetersSquared, true),
+    deduction: format(parts.deductionMetersSquared, true),
+    net: format(parts.netMetersSquared, true),
+    openings: (m.wall?.openings ?? []).map(
+      (opening) =>
+        `${opening.name}: ${format(opening.widthMeters, false)} × ${format(opening.heightMeters, false)} × ${opening.count}`,
+    ),
+    issue: parts.issue,
   };
 }
 export function calibrate(a: Point, b: Point, real: number, unit: Unit): Scale {
@@ -1087,9 +1326,8 @@ export function calibrationForMarkup(
         : { kind: "unresolved", reason: "unsupported", regionIds: [chosen.id] }
       : { kind: "page", scale: project.scales[markup.page] ?? null };
   }
-  const closed = ["area", "volume", "perimeter", "polygon"].includes(
-    markup.kind,
-  );
+  const closed = closesMarkupPath(markup);
+  const filled = enclosesMarkupArea(markup.kind);
   const touching = candidates.filter((r) => {
     if (!r.bounds) return true;
     const bounds = r.bounds;
@@ -1097,7 +1335,7 @@ export function calibrationForMarkup(
     if (boundaryTouchesRegion(markup.points, bounds, closed)) return true;
     const cutouts = markup.cutouts ?? [];
     return (
-      closed &&
+      filled &&
       markup.points.length > 2 &&
       (cutouts.some((ring) => boundaryTouchesRegion(ring, bounds, true)) ||
         (polygonContains(markup.points, corner) &&
@@ -1299,9 +1537,13 @@ export function markupCSV(project: Project): string {
       "Created",
       "Subject",
       "Calibration",
+      "Quantity status",
     ],
     ...includedMarkups(project).map((m) => {
-      const v = measurement(m, project.scales[m.page]);
+      const { quantity: v, issue } = resolveMeasurement(
+        m,
+        project.scales[m.page],
+      );
       return [
         pageNumber(project, m.page),
         m.kind,
@@ -1316,6 +1558,7 @@ export function markupCSV(project: Project): string {
         measurementKinds.has(m.kind) && m.kind !== "count"
           ? calibrationDescription(m, project.scales[m.page])
           : "",
+        issue?.reason ?? (v ? "Measured" : ""),
       ];
     }),
   ];
@@ -1331,15 +1574,27 @@ export type QuantityTotal = {
 };
 export function quantitySummary(project: Project, markups = project.markups) {
   const groups = new Map<string, QuantityTotal>();
-  const unscaled: string[] = [];
+  const excluded: {
+    id: string;
+    kind: Kind;
+    layer: string;
+    issue: QuantityIssue;
+  }[] = [];
   for (const markup of markups) {
     if (!includesPage(project, markup.page)) continue;
     if (!measurementKinds.has(markup.kind) || markup.kind === "angle") continue;
-    const result = measurement(markup, project.scales[markup.page]);
-    if (!result) {
-      unscaled.push(markup.id);
-      continue;
-    }
+    const { quantity: result, issue } = resolveMeasurement(
+      markup,
+      project.scales[markup.page],
+    );
+    if (issue)
+      excluded.push({
+        id: markup.id,
+        kind: markup.kind,
+        layer: markup.layer,
+        issue,
+      });
+    if (!result) continue;
     const key = JSON.stringify([markup.kind, markup.layer, result.unit]);
     const existing = groups.get(key);
     if (existing) {
@@ -1353,7 +1608,7 @@ export function quantitySummary(project: Project, markups = project.markups) {
         markupIds: [markup.id],
       });
   }
-  return { totals: [...groups.values()], unscaled };
+  return { totals: [...groups.values()], excluded };
 }
 export function quantityCSV(project: Project, markups = project.markups) {
   const summary = quantitySummary(project, markups);
@@ -1376,18 +1631,15 @@ export function quantityCSV(project: Project, markups = project.markups) {
       row.markupIds.join(";"),
       "Measured",
     ]),
-    ...summary.unscaled.map((id) => {
-      const m = markups.find((m) => m.id === id)!;
-      return [
-        m.kind,
-        m.layer,
-        "",
-        "",
-        1,
-        id,
-        calibrationDescription(m, project.scales[m.page]),
-      ];
-    }),
+    ...summary.excluded.map(({ id, kind, layer, issue }) => [
+      kind,
+      layer,
+      "",
+      "",
+      1,
+      id,
+      issue.reason,
+    ]),
   ]);
 }
 

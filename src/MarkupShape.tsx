@@ -1,4 +1,5 @@
 import { useId } from "react";
+import { closesMarkupPath } from "./measurement-geometry";
 import {
   isTextMarkupKind,
   textQuads,
@@ -208,6 +209,13 @@ export function MarkupShape({
         />
       );
       break;
+    case "wall-area":
+      shape = closesMarkupPath(m) ? (
+        <polygon points={path} fill="none" />
+      ) : (
+        <polyline points={path} fill="none" />
+      );
+      break;
     case "arrow": {
       const angle = Math.atan2(b.y - a.y, b.x - a.x),
         size = 11;
@@ -255,7 +263,9 @@ export function MarkupShape({
   }
   return (
     <g
-      data-measurement-kind={radial ? m.kind : undefined}
+      data-measurement-kind={
+        radial || m.kind === "wall-area" ? m.kind : undefined
+      }
       fontFamily="sans-serif"
       stroke={m.color}
       strokeWidth={style.width}

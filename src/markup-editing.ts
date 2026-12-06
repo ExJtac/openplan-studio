@@ -1,4 +1,5 @@
 import { isTextMarkupKind } from "./text-markup";
+import { withCaptionPlacement } from "./viewing/measurement-captions";
 import {
   groupIssues,
   markupUnits,
@@ -9,6 +10,7 @@ import { z } from "zod";
 import {
   markupSchema,
   hasCutoutField,
+  usesWallArea,
   hasRiseDropField,
   isRadialMeasurementKind,
   requiresCalibrationSnapshot,
@@ -45,14 +47,22 @@ export function applyMarkupEdits(
     markups: project.markups.map((m) => {
       const update = updates.get(m.id);
       if (!update) return m;
-      const parsed = markupSchema.safeParse({
-        ...(update.points || "cutouts" in update
+      const next = {
+        ...(update.points ||
+        "cutouts" in update ||
+        (update.wall && update.wall.closed !== m.wall?.closed)
           ? freezeCalibration(m, project)
           : m),
         ...update,
         id: m.id,
         page: m.page,
-      });
+      };
+      if (m.wall?.closed && next.wall && !next.wall.closed)
+        next.captionPlacements = withCaptionPlacement(
+          next,
+          m.points.length - 1,
+        );
+      const parsed = markupSchema.safeParse(next);
       if (!parsed.success) throw new Error(parsed.error.issues[0].message);
       return parsed.data;
     }),
@@ -68,10 +78,16 @@ const clipboardSchema = z
       z.literal(4),
       z.literal(5),
       z.literal(6),
+      z.literal(7),
     ]),
     markups: z.array(markupSchema).min(1),
   })
   .superRefine((data, ctx) => {
+    if (data.version < 7 && data.markups.some(usesWallArea))
+      ctx.addIssue({
+        code: "custom",
+        message: "Wall area measurements require clipboard version 7.",
+      });
     if (data.version < 6 && data.markups.some(hasCutoutField))
       ctx.addIssue({
         code: "custom",
@@ -129,7 +145,7 @@ export function copyMarkups(project: Project, marks: Markup[], frame: Frame) {
   return JSON.stringify(
     clipboardSchema.parse({
       format: "openplan-markups",
-      version: 6,
+      version: 7,
       markups: captureMarkups(project, marks, frame),
     }),
   );

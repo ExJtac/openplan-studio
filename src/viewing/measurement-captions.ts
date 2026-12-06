@@ -1,5 +1,6 @@
 import type { PageViewport } from "pdfjs-dist";
 import type { CaptionPlacement, Kind, Markup, Point } from "../model";
+import { closesMarkupPath } from "../measurement-geometry";
 
 export type CaptionTarget = "total" | number;
 
@@ -11,13 +12,17 @@ export function hasMeasurementCaptions(kind: Kind) {
 }
 
 export function hasSegmentCaptions(kind: Kind) {
-  return ["polyline", "perimeter", "area", "volume"].includes(kind);
+  return ["polyline", "perimeter", "area", "volume", "wall-area"].includes(
+    kind,
+  );
 }
 
-export function segmentCaptionCount(markup: Pick<Markup, "kind" | "points">) {
+export function segmentCaptionCount(
+  markup: Pick<Markup, "kind" | "points" | "wall">,
+) {
   if (!hasSegmentCaptions(markup.kind)) return 0;
   const count = markup.points.length;
-  return markup.kind === "polyline" || count < 3 ? count - 1 : count;
+  return count >= 3 && closesMarkupPath(markup) ? count : count - 1;
 }
 
 export function visibleCaptionTargets(markup: Markup): CaptionTarget[] {

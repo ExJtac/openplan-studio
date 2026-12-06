@@ -12,6 +12,12 @@ export default function QuantitySummary({
   onExport: () => void;
 }) {
   const summary = quantitySummary(project, markups);
+  const exclusions = [
+    ...new Set(summary.excluded.map(({ issue }) => issue.reason)),
+  ];
+  const wallExcluded = summary.excluded.some(
+    ({ issue }) => issue.kind !== "calibration",
+  );
   return (
     <div className="modal-backdrop">
       <section
@@ -30,12 +36,18 @@ export default function QuantitySummary({
           Different units and measurement types stay separate. Angles are not
           totaled.
         </p>
-        {summary.unscaled.length > 0 && (
-          <p className="coverage-warning">
-            {summary.unscaled.length} measurement(s) excluded: calibration is
-            missing or unresolved. The CSV identifies each excluded markup and
-            its reason.
-          </p>
+        {exclusions.length > 0 && (
+          <div className="coverage-warning">
+            <p>
+              {summary.excluded.length} measurement(s) excluded from totals. The
+              CSV identifies each excluded markup.
+            </p>
+            <ul>
+              {exclusions.map((reason) => (
+                <li key={reason}>{reason}</li>
+              ))}
+            </ul>
+          </div>
         )}
         <div className="quantity-table">
           <table>
@@ -50,7 +62,7 @@ export default function QuantitySummary({
             <tbody>
               {summary.totals.map((row) => (
                 <tr key={JSON.stringify([row.kind, row.layer, row.unit])}>
-                  <td>{row.kind}</td>
+                  <td>{row.kind === "wall-area" ? "Wall area" : row.kind}</td>
                   <td>{row.layer}</td>
                   <td>
                     {row.value.toLocaleString("en-US", {
@@ -64,7 +76,11 @@ export default function QuantitySummary({
             </tbody>
           </table>
           {!summary.totals.length && (
-            <p>No calibrated quantities in this view.</p>
+            <p>
+              {wallExcluded
+                ? "No reportable quantities in this view."
+                : "No calibrated quantities in this view."}
+            </p>
           )}
         </div>
         <button className="primary" onClick={onExport}>

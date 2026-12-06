@@ -19,6 +19,7 @@ import {
   emptyProject,
   markupSchema,
   hasCutoutField,
+  usesWallArea,
   hasRiseDropField,
   isRadialMeasurementKind,
   scaleSchema,
@@ -29,7 +30,11 @@ import {
   markupScale,
 } from "./model";
 const metadataKey = PDFName.of("OpenPlan");
-const metadataV6Markup = markupSchema.refine(
+const metadataV7Markup = markupSchema.refine(
+  (m) => !usesWallArea(m),
+  "Wall area measurements require metadata version 8.",
+);
+const metadataV6Markup = metadataV7Markup.refine(
   (m) => !hasCutoutField(m),
   "Measurement cutouts require metadata version 7.",
 );
@@ -58,30 +63,37 @@ const metadataV1 = z
       v.markup.calibration === undefined && v.markup.groupPath === undefined,
     "Version 1 annotations cannot contain calibration snapshots or groups.",
   );
-const metadataV7 = z.object({
+const metadataV8 = z.object({
   format: z.literal("openplan-annotation"),
-  version: z.literal(7),
+  version: z.literal(8),
   markup: markupSchema.refine(
     (m) => m.calibration !== undefined,
     "Annotation calibration snapshot is required.",
   ),
   fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
 });
-const metadataV6 = metadataV7.extend({
+const metadataV7 = metadataV8.extend({
+  version: z.literal(7),
+  markup: metadataV7Markup.refine(
+    (m) => m.calibration !== undefined,
+    "Annotation calibration snapshot is required.",
+  ),
+});
+const metadataV6 = metadataV8.extend({
   version: z.literal(6),
   markup: metadataV6Markup.refine(
     (m) => m.calibration !== undefined,
     "Annotation calibration snapshot is required.",
   ),
 });
-const metadataV5 = metadataV7.extend({
+const metadataV5 = metadataV8.extend({
   version: z.literal(5),
   markup: metadataV5Markup.refine(
     (m) => m.calibration !== undefined,
     "Annotation calibration snapshot is required.",
   ),
 });
-const metadataV4 = metadataV7.extend({
+const metadataV4 = metadataV8.extend({
   version: z.literal(4),
   markup: metadataV4Markup.refine(
     (m) => m.calibration !== undefined,
@@ -109,6 +121,7 @@ const metadataSchema = z.union([
   metadataV5,
   metadataV6,
   metadataV7,
+  metadataV8,
 ]);
 // Bind private editable data to the actual PDF fields and appearance. Reference numbers
 // are dereferenced, so ordinary object renumbering does not invalidate a document.
@@ -131,7 +144,7 @@ export async function setAnnotationMetadata(
     PDFHexString.fromText(
       JSON.stringify({
         format: "openplan-annotation",
-        version: 7,
+        version: 8,
         markup: {
           ...markup,
           calibration: markup.calibration ?? {

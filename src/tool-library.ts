@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   markupSchema,
   hasCutoutField,
+  usesWallArea,
   hasRiseDropField,
   isRadialMeasurementKind,
   requiresCalibrationSnapshot,
@@ -84,11 +85,20 @@ export const toolLibrarySchema = z
       z.literal(3),
       z.literal(4),
       z.literal(5),
+      z.literal(6),
     ]),
     sets: z.array(toolSetSchema).min(1),
   })
   .superRefine((library, ctx) => {
     const tools = library.sets.flatMap((s) => s.tools);
+    if (
+      library.version < 6 &&
+      tools.some((tool) => tool.markups.some(usesWallArea))
+    )
+      ctx.addIssue({
+        code: "custom",
+        message: "Wall area measurements require tool library version 6.",
+      });
     if (
       library.version < 5 &&
       tools.some((tool) => tool.markups.some(hasCutoutField))
@@ -128,13 +138,13 @@ export const toolLibrarySchema = z
     if (new Set(tools.map((t) => t.id)).size !== tools.length)
       ctx.addIssue({ code: "custom", message: "Tool IDs must be unique." });
   })
-  .transform((library) => ({ ...library, version: 5 as const }));
+  .transform((library) => ({ ...library, version: 6 as const }));
 export type ToolLibrary = z.infer<typeof toolLibrarySchema>;
 export const toolLibraryKey = "openplan.tool-library.v1";
 export function emptyToolLibrary(): ToolLibrary {
   return {
     format: "openplan-tools",
-    version: 5,
+    version: 6,
     sets: [
       {
         id: crypto.randomUUID(),

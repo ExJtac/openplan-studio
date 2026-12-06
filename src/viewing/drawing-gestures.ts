@@ -8,6 +8,7 @@ export const vertexTools = new Set<Tool>([
   "polyline",
   "angle",
   "volume",
+  "wall-area",
   "radius",
   "diameter",
 ]);

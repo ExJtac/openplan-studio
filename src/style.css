@@ -1117,8 +1117,9 @@ td:first-child {
   color: #84917f;
 }
 .quantity-modal {
-  width: 650px;
+  width: min(650px, calc(100vw - 32px));
   max-height: 80vh;
+  overflow: auto;
 }
 .quantity-table {
   overflow: auto;
@@ -1135,6 +1136,13 @@ td:first-child {
   color: #947139;
   padding: 10px;
   border-radius: 5px;
+}
+.quantity-modal .coverage-warning ul {
+  margin: 0;
+  padding-left: 20px;
+  max-height: 24vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
 }
 .export-mode {
   width: 142px;
@@ -1950,7 +1958,8 @@ td:first-child {
 }
 .measurement-captions,
 .rise-drop-properties,
-.cutout-properties {
+.cutout-properties,
+.wall-area-properties {
   border: 1px solid #ccd3dc;
   border-radius: 6px;
   padding: 8px;
@@ -1961,23 +1970,27 @@ td:first-child {
   justify-self: start;
 }
 .rise-drop-properties,
-.cutout-properties {
+.cutout-properties,
+.wall-area-properties {
   min-inline-size: 0;
 }
 .rise-drop-properties,
 .cutout-properties,
+.wall-area-properties,
 .rise-drop-editor {
   grid-template-columns: minmax(0, 1fr);
 }
 .rise-drop-values,
-.cutout-values {
+.cutout-values,
+.wall-area-values {
   display: grid;
   grid-template-columns: 1fr minmax(0, 1fr);
   gap: 4px 8px;
   margin: 0;
 }
 .rise-drop-values dd,
-.cutout-values dd {
+.cutout-values dd,
+.wall-area-values dd {
   margin: 0;
   text-align: right;
   overflow-wrap: anywhere;
@@ -2000,4 +2013,49 @@ td:first-child {
 }
 .cutout-instructions {
   margin: 0;
+}
+.wall-area-properties > button {
+  justify-self: start;
+  white-space: normal;
+}
+.wall-dimensions-modal {
+  width: min(560px, calc(100vw - 32px));
+  max-height: calc(100vh - 48px);
+  overflow: auto;
+}
+.wall-dimensions-fields {
+  min-inline-size: 0;
+  border: 0;
+  padding: 0;
+  margin: 0;
+}
+.wall-measurement-inputs,
+.wall-opening-inputs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.wall-opening-inputs {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+.wall-close-path {
+  margin-top: 10px;
+}
+.wall-close-path input {
+  width: auto;
+  margin-right: 6px;
+}
+.wall-opening {
+  min-inline-size: 0;
+  border: 1px solid #ccd3dc;
+  border-radius: 6px;
+  margin: 0 0 10px;
+  padding: 8px;
+}
+.wall-opening-inputs,
+.wall-opening > button {
+  margin-top: 8px;
+}
+.wall-add-opening {
+  margin-bottom: 10px;
 }

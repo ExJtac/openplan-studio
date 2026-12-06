@@ -53,7 +53,9 @@ it("aggregates comparable quantities and reports uncalibrated coverage", () => {
   expect(r.totals).toHaveLength(3);
   expect(r.totals.find((t) => t.unit === "ft")?.value).toBeCloseTo(16);
   expect(r.totals.find((t) => t.unit === "ft")?.markupIds).toEqual(["a", "b"]);
-  expect(r.unscaled).toEqual(["d"]);
+  expect(r.excluded).toMatchObject([
+    { id: "d", issue: { kind: "calibration" } },
+  ]);
   expect(quantityCSV(p)).toContain("Missing page scale");
   expect(quantitySummary(p, [p.markups[0]]).totals[0].markupIds).toEqual(["a"]);
 });

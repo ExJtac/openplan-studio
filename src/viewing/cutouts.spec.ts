@@ -67,7 +67,7 @@ test("editable Area and Volume cutouts retain transparent holes, geometry, and n
   const archive = await download(page, "Save project", projectPath);
   const snapshot = await loadProject(Uint8Array.from(archive).buffer);
   expect(snapshot.pdf).toEqual(original);
-  expect(snapshot.project.version).toBe(14);
+  expect(snapshot.project.version).toBe(15);
   const [, area, volume] = snapshot.project.markups;
   expect(area.cutouts).toHaveLength(1);
   expect(areaBreakdown(area)?.deduction).toBeCloseTo(10);
@@ -162,7 +162,7 @@ test("editable Area and Volume cutouts retain transparent holes, geometry, and n
     const key = PDFName.of("OpenPlan");
     const metadata = JSON.parse(dict.lookup(key, PDFHexString).decodeText());
     expect(metadata).toMatchObject({
-      version: 7,
+      version: 8,
       markup: { cutouts: mark.cutouts },
     });
     const components = dict

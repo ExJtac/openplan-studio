@@ -15,6 +15,10 @@ import {
   expectCutoutQuantities,
   verifyCutouts,
 } from "../src/viewing/cutout-check.mjs";
+import {
+  expectWallArea,
+  verifyWallArea,
+} from "../src/viewing/wall-area-check.mjs";
 import { verifyDesktopNavigationEditing } from "../src/navigation/desktop-check.mjs";
 import { verifyDesktopDocuments } from "../src/documents/desktop-check.mjs";
 import { verifyDesktopPrinting } from "../src/printing/desktop-check.mjs";
@@ -1045,7 +1049,7 @@ try {
     await duplicateZip.file("project.json").async("string"),
   );
   assert.deepEqual(duplicateProject.pageOrder, [0, 2, 1]);
-  assert.equal(duplicateProject.version, 14);
+  assert.equal(duplicateProject.version, 15);
   assert.equal(duplicateProject.markups.length, 4);
   assert.equal(new Set(duplicateProject.markups.map((m) => m.id)).size, 4);
   assert.deepEqual(
@@ -1328,7 +1332,7 @@ try {
   const storedRise = JSON.parse(
     await riseArchive.file("project.json").async("string"),
   );
-  assert.equal(storedRise.version, 14);
+  assert.equal(storedRise.version, 15);
   assert.equal(storedRise.markups[0].riseDropMeters, 6 * 0.3048);
   await page.getByLabel("Open PDF or project").setInputFiles(riseProject);
   await page.getByText("Document opened locally", { exact: true }).waitFor();
@@ -1383,7 +1387,7 @@ try {
   const storedCutouts = JSON.parse(
     await cutoutArchive.file("project.json").async("string"),
   );
-  assert.equal(storedCutouts.version, 14);
+  assert.equal(storedCutouts.version, 15);
   await page.getByLabel("Open PDF or project").setInputFiles(cutoutProject);
   await page.getByText("Document opened locally", { exact: true }).waitFor();
   await expectCutoutQuantities(page);
@@ -1411,7 +1415,7 @@ try {
     const metadata = JSON.parse(
       annotation.lookup(PDFName.of("OpenPlan"), PDFHexString).decodeText(),
     );
-    assert.equal(metadata.version, 7);
+    assert.equal(metadata.version, 8);
     assert.deepEqual(
       metadata.markup.cutouts,
       storedCutouts.markups[index].cutouts,
@@ -1431,6 +1435,73 @@ try {
   await expectCutoutQuantities(page);
   console.log(
     "Area and Volume cutouts passed with net quantities, vertex edits, invalid-edit rejection, undo, preserved originals, native project and annotation reopen, and flattened export.",
+  );
+  console.log("Checking wall area, opening deductions and both PDF exports.");
+  const wallOriginal = await verifyWallArea(page, {
+    nativeEdit: (command) =>
+      app.evaluate(
+        ({ Menu }, id) => Menu.getApplicationMenu().getMenuItemById(id).click(),
+        command,
+      ),
+  });
+  const wallProject = await saveMeasurementFile(
+    "west-walls.ops",
+    "Save project",
+    "Editable project saved",
+  );
+  const wallArchive = await JSZip.loadAsync(await fs.readFile(wallProject));
+  assert.deepEqual(
+    await wallArchive.file("document.pdf").async("uint8array"),
+    wallOriginal,
+  );
+  const storedWall = JSON.parse(
+    await wallArchive.file("project.json").async("string"),
+  );
+  assert.equal(storedWall.version, 15);
+  assert.equal(storedWall.markups[0].wall.heightMeters, 8 * 0.3048);
+  assert.equal(storedWall.markups[0].wall.openings.length, 2);
+  await page.getByLabel("Open PDF or project").setInputFiles(wallProject);
+  await page.getByText("Document opened locally", { exact: true }).waitFor();
+  await expectWallArea(page);
+  await page.getByLabel("PDF export mode").selectOption("annotations");
+  const wallNative = await saveMeasurementFile(
+    "west-walls-annotated.pdf",
+    "Export PDF",
+    /^PDF exported with editable annotation objects/,
+  );
+  const wallPDF = await PDFDocument.load(await fs.readFile(wallNative));
+  const wallAnnotations = wallPDF.getPage(0).node.Annots();
+  assert.equal(wallAnnotations.size(), 1);
+  const wallStamp = wallPDF.context.lookup(wallAnnotations.get(0), PDFDict);
+  assert.equal(
+    wallStamp.lookup(PDFName.of("Subtype"), PDFName).asString(),
+    "/Stamp",
+  );
+  assert.equal(wallStamp.has(PDFName.of("AP")), true);
+  for (const field of ["IT", "Measure", "Vertices", "IC", "BS"])
+    assert.equal(wallStamp.has(PDFName.of(field)), false);
+  const wallMetadata = JSON.parse(
+    wallStamp.lookup(PDFName.of("OpenPlan"), PDFHexString).decodeText(),
+  );
+  assert.equal(wallMetadata.version, 8);
+  assert.deepEqual(wallMetadata.markup.wall, storedWall.markups[0].wall);
+  assert.match(
+    wallStamp.lookup(PDFName.of("Contents"), PDFHexString).decodeText(),
+    /Opening deductions 25 ft²\nDoors: .*\nWindows: .*\nNet wall area 71 ft²/,
+  );
+  await page.getByLabel("PDF export mode").selectOption("flattened");
+  const wallFlat = await saveMeasurementFile(
+    "west-walls-flattened.pdf",
+    "Export PDF",
+    /^PDF exported with visible markups flattened/,
+  );
+  const flatWallPDF = await PDFDocument.load(await fs.readFile(wallFlat));
+  assert.equal(flatWallPDF.getPage(0).node.Annots()?.size() ?? 0, 0);
+  await page.getByLabel("Open PDF or project").setInputFiles(wallNative);
+  await page.getByText("Document opened locally", { exact: true }).waitFor();
+  await expectWallArea(page);
+  console.log(
+    "Wall area passed with exact height and openings, modal keyboard and native Undo isolation, closure and caption Undo, unavailable recalculation, project and Stamp reopen, and flattened export.",
   );
   console.log("Checking desktop printing and print-window cleanup.");
   await verifyDesktopPrinting(app, page);

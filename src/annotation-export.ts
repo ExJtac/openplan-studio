@@ -16,6 +16,7 @@ import {
   appearanceStyle,
   isRadialMeasurementKind,
   polylengthLabels,
+  wallAreaLabels,
   measurementKinds,
   markupScale,
   type Markup,
@@ -47,6 +48,7 @@ const subtypes: Record<Markup["kind"], string> = {
   angle: "PolyLine",
   count: "Stamp",
   volume: "Polygon",
+  "wall-area": "Stamp",
   polygon: "Polygon",
   path: "PolyLine",
 };
@@ -126,6 +128,8 @@ export async function appendAnnotations(
     );
     const withRise = m.kind === "polyline" && (m.riseDropMeters ?? 0) > 0;
     const withCutouts = !!m.cutouts?.length;
+    const wall = wallAreaLabels(m, scale);
+    const appearanceStamp = withCutouts || !!wall;
     const subtype = withCutouts ? "Stamp" : subtypes[m.kind];
     let valuesText: string[] = [];
     if (withCutouts) {
@@ -135,6 +139,15 @@ export async function appendAnnotations(
         `Cutout area ${parts.deduction}`,
         `Net area ${parts.net}`,
         ...(parts.netVolume ? [`Net volume ${parts.netVolume}`] : []),
+      ];
+    } else if (wall) {
+      valuesText = [
+        `Plan run ${wall.run}`,
+        `Wall height ${wall.height}`,
+        `Gross wall area ${wall.gross}`,
+        `Opening deductions ${wall.deduction}`,
+        ...wall.openings,
+        `Net wall area ${wall.net}`,
       ];
     } else if (withRise) {
       const parts = polylengthLabels(m, scale);
@@ -152,7 +165,7 @@ export async function appendAnnotations(
       Rect: rect,
       F: 4,
       C: color,
-      ...(!withCutouts && {
+      ...(!appearanceStamp && {
         BS: {
           Type: "Border",
           W: m.width / userUnit,
@@ -199,7 +212,7 @@ export async function appendAnnotations(
       dict.set(PDFName.of("LE"), context.obj(["None", "OpenArrow"]));
     if (m.kind === "cloud")
       dict.set(PDFName.of("BE"), context.obj({ S: "C", I: 1 }));
-    if (!withCutouts && style.fill && style.fillOpacity > 0)
+    if (!appearanceStamp && style.fill && style.fillOpacity > 0)
       dict.set(
         PDFName.of("IC"),
         context.obj(
@@ -209,6 +222,7 @@ export async function appendAnnotations(
     if (m.kind === "count")
       dict.set(PDFName.of("Name"), PDFName.of("OpenPlanCount"));
     if (withCutouts) dict.set(PDFName.of("Name"), PDFName.of("OpenPlanCutout"));
+    if (wall) dict.set(PDFName.of("Name"), PDFName.of("OpenPlanWallArea"));
     if (m.kind === "text")
       dict.set(
         PDFName.of("DA"),
@@ -230,7 +244,7 @@ export async function appendAnnotations(
     const lineDimension =
       m.kind === "length" || isRadialMeasurementKind(m.kind);
     const intent =
-      withRise || withCutouts
+      withRise || appearanceStamp
         ? undefined
         : lineDimension
           ? "LineDimension"

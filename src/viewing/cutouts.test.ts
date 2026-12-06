@@ -247,9 +247,9 @@ test("transfers move all rings, preserve quantities, and prevent legacy format c
   expect(
     projectSchema.parse({ ...base, version: 13, markups: [unmodified] })
       .version,
-  ).toBe(14);
+  ).toBe(15);
   const payload = JSON.parse(copyMarkups(base, [mark], from));
-  expect(payload.version).toBe(6);
+  expect(payload.version).toBe(7);
   expect(() =>
     pasteMarkups(JSON.stringify({ ...payload, version: 5 }), to, 1),
   ).toThrow(/invalid/);
@@ -258,7 +258,7 @@ test("transfers move all rings, preserve quantities, and prevent legacy format c
   const tool = saveTool("Floor slab", base, [mark], from);
   expect(toolProperties(tool)).not.toHaveProperty("cutouts");
   const library = emptyToolLibrary();
-  expect(library.version).toBe(5);
+  expect(library.version).toBe(6);
   library.sets[0].baseline = transformScale(scale, from.transform);
   library.sets[0].scaleEnabled = true;
   library.sets[0].tools = [{ ...tool, mode: "drawing" }];
@@ -346,7 +346,7 @@ test("bound cutout stamps reopen with exact rings and unsupported foreign stamps
   await setAnnotationMetadata(dict, pdf.context, mark);
   const key = PDFName.of("OpenPlan");
   const data = JSON.parse(dict.lookup(key, PDFHexString).decodeText());
-  expect(data.version).toBe(7);
+  expect(data.version).toBe(8);
   expect(
     (await inspectAnnotations(await pdf.save(), "floor.pdf")).project.markups,
   ).toEqual([mark]);

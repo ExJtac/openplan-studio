@@ -176,7 +176,7 @@ test("source viewport bindings cannot claim unsupported entries, and migration r
       viewportSources: undefined,
       regionSelection: undefined,
     }),
-  ).toMatchObject({ version: 14, viewportSources: {}, regionSelection: {} });
+  ).toMatchObject({ version: 15, viewportSources: {}, regionSelection: {} });
 });
 test("measure parsing checks dimensional conversion factors and supports compound and alternate area units", async () => {
   const pdf = await PDFDocument.create();

@@ -199,9 +199,9 @@ test("automatic regions examine actual geometry and flag crossing, overlap and e
     reason: "overlap",
   });
   expect(measurement(crossing, p.scales[0])).toBeNull();
-  expect(quantitySummary({ ...p, markups: [crossing] }).unscaled).toEqual([
-    crossing.id,
-  ]);
+  expect(
+    quantitySummary({ ...p, markups: [crossing] }).excluded.map(({ id }) => id),
+  ).toEqual([crossing.id]);
   expect(quantityCSV({ ...p, markups: [crossing] })).toContain(
     "Measurement touches multiple scale regions",
   );
@@ -287,7 +287,7 @@ test("project archives retain source-scoped regions and calibration snapshots th
     scaleRegions: undefined,
   };
   expect(projectSchema.parse(legacy)).toMatchObject({
-    version: 14,
+    version: 15,
     scaleRegions: [],
   });
 });

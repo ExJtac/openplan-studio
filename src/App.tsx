@@ -3,6 +3,9 @@ import { fixedVertexCounts, vertexTools } from "./viewing/drawing-gestures";
 import MeasurementCaptionProperties from "./viewing/MeasurementCaptionProperties";
 import RiseDropProperties from "./viewing/RiseDropProperties";
 import CutoutProperties from "./viewing/CutoutProperties";
+import WallDimensionsDialog, {
+  WallAreaProperties,
+} from "./viewing/WallDimensionsDialog";
 import { isSimplePolygon } from "./polygon-geometry";
 import {
   hasMeasurementCaptions,
@@ -98,6 +101,7 @@ import {
   ScanLine,
   Hash,
   Box,
+  BrickWall,
   Triangle,
   FolderOpen,
   Download,
@@ -144,6 +148,9 @@ import {
   measurementKinds,
   isRadialMeasurementKind,
   supportsCutouts,
+  wallAreaBreakdown,
+  wallAreaLabels,
+  wallDimensionsError,
   requiresCalibrationSnapshot,
   distance,
   units,
@@ -153,6 +160,7 @@ import {
   type Point,
   type Unit,
   type CropBox,
+  type WallDimensions,
 } from "./model";
 import { demoPDF, openPDF, exportPDF } from "./pdf";
 import {
@@ -221,6 +229,7 @@ const tools = [
   ["diameter", "Diameter", Diameter],
   ["count", "Count", Hash],
   ["volume", "Volume", Box],
+  ["wall-area", "Wall area", BrickWall],
 ] as const;
 const colors = [
   "#d94841",
@@ -252,6 +261,11 @@ export default function App({
     useState<AnnotationCoverage | null>(null);
   const [summaryOpen, setSummaryOpen] = useState(false);
   const [printOpen, setPrintOpen] = useState(false);
+  const [wallSession, setWallSession] = useState<{
+    markupId: string;
+    page: number;
+    base: DocumentSnapshot;
+  } | null>(null);
   const [organizerOpen, setOrganizerOpen] = useState(false);
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [batchCropSession, setBatchCropSession] =
@@ -465,6 +479,11 @@ export default function App({
   const rememberPrintInvoker = useModalInvoker({
     active: modalSessionActive,
     open: printOpen,
+    ready: !busy,
+  });
+  const rememberWallInvoker = useModalInvoker({
+    active: modalSessionActive,
+    open: !!wallSession,
     ready: !busy,
   });
   const [captionSelection, setCaptionSelection] = useState<{
@@ -1041,6 +1060,53 @@ export default function App({
   );
   const selectedMarkup =
     selectedMarkups.length === 1 ? selectedMarkups[0] : undefined;
+  const wallSessionCurrent =
+    !!wallSession &&
+    active &&
+    !blocked &&
+    wallSession.page === page &&
+    wallSession.markupId === selectedMarkup?.id &&
+    isCurrentSnapshot(wallSession.base) &&
+    selectedMarkup.kind === "wall-area" &&
+    !!selectedMarkup.wall;
+  const wallMarkup =
+    wallSessionCurrent && selectedMarkup?.wall
+      ? { ...selectedMarkup, wall: selectedMarkup.wall }
+      : null;
+  useLayoutEffect(() => {
+    if (wallSession && !wallSessionCurrent) setWallSession(null);
+  }, [wallSession, wallSessionCurrent]);
+  const openWallDimensions = () => {
+    if (
+      !doc ||
+      !active ||
+      blocked ||
+      busyRef.current ||
+      draftRef.current ||
+      selectedMarkup?.kind !== "wall-area"
+    )
+      return;
+    rememberWallInvoker();
+    setWallSession({ markupId: selectedMarkup.id, page, base: capture() });
+  };
+  const applyWallDimensions = (wall: WallDimensions) => {
+    if (
+      busyRef.current ||
+      !wallSession ||
+      !wallMarkup ||
+      !isCurrentSnapshot(wallSession.base)
+    )
+      return;
+    const next = { ...wallMarkup, wall };
+    if (
+      wallDimensionsError(wallAreaBreakdown(next, project.scales[page])?.issue)
+    )
+      return;
+    if (JSON.stringify(wall) !== JSON.stringify(wallMarkup.wall)) {
+      if (!editMarkup(wallSession.markupId, { wall })) return;
+    }
+    setWallSession(null);
+  };
   const activeCutoutDraft =
     active &&
     !blocked &&
@@ -1519,6 +1585,9 @@ export default function App({
             ? "rectangle"
             : tool,
     points: [p],
+    ...(tool === "wall-area" && {
+      wall: { heightMeters: null, closed: false, openings: [] },
+    }),
     color,
     width,
     text: comment,
@@ -1695,13 +1764,26 @@ export default function App({
     Parameters<NonNullable<Window["desktop"]>["onEditCommand"]>[0]
   >((command) => {
     if (busy) return;
+    const focus = document.activeElement;
+    const textInput =
+      focus instanceof HTMLTextAreaElement ||
+      (focus instanceof HTMLInputElement &&
+        /^(text|search|number|email|password|tel|url)$/.test(focus.type));
+    if (
+      textInput ||
+      (focus instanceof HTMLElement && focus.isContentEditable)
+    ) {
+      if (!textInput || !focus.readOnly || command === "select-all")
+        void window.desktop?.editText(command).catch(reportError);
+      return;
+    }
     if (
       !doc ||
       document.querySelector('[role="dialog"]') ||
-      document.activeElement?.closest("input,textarea,select,[contenteditable]")
-    ) {
-      void window.desktop?.editText(command).catch(reportError);
-    } else if (command === "select-all") selectContent();
+      focus?.closest("input,select,[contenteditable]")
+    )
+      return;
+    if (command === "select-all") selectContent();
     else if (command === "undo") undo();
     else if (command === "redo") redo();
   });
@@ -1710,7 +1792,11 @@ export default function App({
       e.target instanceof Element &&
       e.target.closest("input,textarea,select,[contenteditable]");
     if (document.querySelector('[role="dialog"]')) {
-      if ((e.metaKey || e.ctrlKey) && ["s", "z"].includes(e.key.toLowerCase()))
+      const key = e.key.toLowerCase();
+      if (
+        (e.metaKey || e.ctrlKey) &&
+        (key === "s" || (!input && (key === "z" || key === "y")))
+      )
         e.preventDefault();
       if (e.key === "Escape" && !busy) {
         setNavigationSession(null);
@@ -2523,7 +2609,9 @@ export default function App({
                         ? "Radius"
                         : tool === "diameter"
                           ? "Diameter"
-                          : "Measurement"}
+                          : tool === "wall-area"
+                            ? "Wall area"
+                            : "Measurement"}
                     {": "}
                     {radialTool && preview.points.length === 1
                       ? tool === "radius"
@@ -2531,6 +2619,12 @@ export default function App({
                         : "Choose the opposite edge"
                       : label(preview, project.scales[page])}
                   </strong>
+                  {preview.kind === "wall-area" && (
+                    <span>
+                      Plan run{" "}
+                      {wallAreaLabels(preview, project.scales[page])?.run}
+                    </span>
+                  )}
                   {!radialTool && preview.points.length > 1 && (
                     <span>
                       Segment:{" "}
@@ -2885,6 +2979,14 @@ export default function App({
                   }}
                 />
               )}
+              {selectedMarkup?.kind === "wall-area" && (
+                <WallAreaProperties
+                  markup={selectedMarkup}
+                  pageScale={project.scales[page]}
+                  disabled={!!busy || !!draft}
+                  onEdit={openWallDimensions}
+                />
+              )}
               {selectedMarkup && supportsCutouts(selectedMarkup.kind) && (
                 <CutoutProperties
                   key={selectedMarkup.id}
@@ -3180,7 +3282,8 @@ export default function App({
                       className="markup-dot"
                       style={{ background: m.color }}
                     />
-                    {m.subject || m.kind}
+                    {m.subject ||
+                      (m.kind === "wall-area" ? "Wall area" : m.kind)}
                     {m.groupPath && (
                       <small className="group-label">
                         {m.groupPath.map((g) => g.name).join(" / ")}
@@ -3269,6 +3372,16 @@ export default function App({
           currentPage={page}
           onClose={() => setPrintOpen(false)}
           onPrint={printSheets}
+        />
+      )}
+      {wallMarkup && (
+        <WallDimensionsDialog
+          key={wallMarkup.id}
+          markup={wallMarkup}
+          pageScale={project.scales[page]}
+          busy={!!busy}
+          onApply={applyWallDimensions}
+          onClose={() => setWallSession(null)}
         />
       )}
       {busy && <div className="busy-shield" aria-label={busy} />}
