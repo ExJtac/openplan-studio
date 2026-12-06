@@ -1,4 +1,5 @@
 import { useHandNavigation } from "./viewing/useHandNavigation";
+import type { SnapTarget } from "./viewing/markup-snapping";
 import {
   fixedVertexCounts,
   vertexTools,
@@ -315,7 +316,13 @@ export default function App({
     [tool, setTool] = useState<Tool>("select"),
     [selected, setSelected] = useState<string[]>([]);
   const [hoverPoint, setHoverPoint] = useState<Point | null>(null);
+  const [snapToMarkup, setSnapToMarkup] = useState(false);
+  const [snapGuide, setSnapGuide] = useState<SnapTarget | null>(null);
   useEffect(() => setHoverPoint(null), [zoom, tool, page]);
+  useLayoutEffect(() => {
+    setSnapGuide(null);
+    if (snapToMarkup) setHoverPoint(null);
+  }, [active, blocked, doc, page, zoom, tool, project, selected, snapToMarkup]);
   const textSelection = useRef<PDFTextSelection>(null);
   const [textState, setTextState] = useState(loadingText);
   const [groupMembers, setGroupMembers] = useState(false),
@@ -552,6 +559,7 @@ export default function App({
   };
   const setWorkingDraft = (m: Markup | null) => {
     setHoverPoint(null);
+    if (!m) setSnapGuide(null);
     draftRef.current = m;
     setDraft(m);
   };
@@ -1204,6 +1212,7 @@ export default function App({
   const cancelArc = () => {
     setArcDraft(null);
     setHoverPoint(null);
+    setSnapGuide(null);
   };
   const pinArc = (point: Point) => {
     if (busyRef.current || !activeArcDraft) return;
@@ -1273,6 +1282,7 @@ export default function App({
   const cancelCutout = () => {
     setCutoutDraft(null);
     setHoverPoint(null);
+    setSnapGuide(null);
     setError("");
   };
   const addCutoutPoint = (point: Point) => {
@@ -1919,6 +1929,17 @@ export default function App({
     else if (command === "redo") redo();
   });
   const handleEditorKey = useEffectEvent((e: KeyboardEvent) => {
+    if (e.key === "Escape") setSnapGuide(null);
+    if (
+      e.key === "Shift" &&
+      snapToMarkup &&
+      (draftRef.current ||
+        (activeCutoutDraft?.kind === "polygon" &&
+          activeCutoutDraft.points.length))
+    ) {
+      setSnapGuide(null);
+      setHoverPoint(null);
+    }
     const input =
       e.target instanceof Element &&
       e.target.closest("input,textarea,select,[contenteditable]");
@@ -2805,8 +2826,10 @@ export default function App({
             ref={workspace}
             onPointerDownCapture={(event) => {
               handNavigation.onPointerDownCapture(event);
-              if (activeArcDraft && event.isPropagationStopped())
-                setHoverPoint(null);
+              if (event.isPropagationStopped()) {
+                if (activeArcDraft || snapToMarkup) setHoverPoint(null);
+                setSnapGuide(null);
+              }
             }}
             onPointerMoveCapture={handNavigation.onPointerMoveCapture}
             onPointerUpCapture={handNavigation.onPointerUpCapture}
@@ -2816,6 +2839,7 @@ export default function App({
             onScroll={() => {
               navigation.onScroll();
               setHoverPoint(null);
+              setSnapGuide(null);
             }}
           >
             {doc ? (
@@ -2834,6 +2858,17 @@ export default function App({
                 rotation={pageRotation}
                 zoom={zoom}
                 project={project}
+                snapping={
+                  snapToMarkup
+                    ? {
+                        workspace,
+                        guide: snapGuide,
+                        onGuide: setSnapGuide,
+                        parentId:
+                          activeArcDraft?.parent ?? activeCutoutDraft?.parent,
+                      }
+                    : undefined
+                }
                 tool={tool}
                 draft={drawingPreview}
                 cutoutDraft={cutoutPreview ?? undefined}
@@ -2978,6 +3013,17 @@ export default function App({
                     onChange={(e) => setFollowLinks(e.target.checked)}
                   />
                   Follow PDF links
+                </label>
+                <label title="Snap drawing points and handles to visible markup endpoints or midpoints">
+                  <input
+                    type="checkbox"
+                    checked={snapToMarkup}
+                    onChange={(event) => {
+                      setSnapToMarkup(event.currentTarget.checked);
+                      setHoverPoint(null);
+                    }}
+                  />
+                  Snap to Markup
                 </label>
               </div>
               <div>

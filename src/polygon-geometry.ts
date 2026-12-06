@@ -137,6 +137,25 @@ type ResolvedCutouts =
     }
   | { ok: false; message: string };
 
+export function onCutoutMaterialBoundary(
+  material: Extract<ResolvedCutouts, { ok: true }>,
+  point: Point,
+) {
+  const p = material.origin
+    ? { x: point.x - material.origin.x, y: point.y - material.origin.y }
+    : point;
+  return material.remaining.some((polygon) =>
+    polygon.some((ring) =>
+      ring.some((from, index) => {
+        const to = ring[(index + 1) % ring.length];
+        return (
+          withinSegmentBounds(from, to, p) && orientation(from, to, p) === 0
+        );
+      }),
+    ),
+  );
+}
+
 const toRing = (ring: Point[], origin?: Point): [number, number][] =>
   ring.map(({ x, y }) => (origin ? [x - origin.x, y - origin.y] : [x, y]));
 function fromClippedGeometry(

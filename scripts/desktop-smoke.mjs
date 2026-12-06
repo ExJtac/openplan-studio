@@ -24,6 +24,11 @@ import {
   verifyCurvedPolylength,
 } from "../src/viewing/curved-polylength-check.mjs";
 import {
+  expectedSnapMarkups,
+  snapMarkupsAfterReopen,
+  verifyMarkupSnapping,
+} from "../src/viewing/markup-snapping-check.mjs";
+import {
   expectWallArea,
   verifyWallArea,
 } from "../src/viewing/wall-area-check.mjs";
@@ -1691,6 +1696,40 @@ try {
   await expectCurvedPolylength(page);
   console.log(
     "Curved Polylength passed with pinned curves, native keyboard and pointer edits, independent X/Y scale, preserved rise/drop, bounds, and both PDF exports.",
+  );
+  console.log(
+    "Checking visible markup snapping, interrupted drags and saved coordinates.",
+  );
+  const snapOriginal = await verifyMarkupSnapping(page);
+  const snapProject = await saveMeasurementFile(
+    "snap-verified.ops",
+    "Save project",
+    "Editable project saved",
+  );
+  const snapArchive = await JSZip.loadAsync(await fs.readFile(snapProject));
+  assert.deepEqual(
+    await snapArchive.file("document.pdf").async("uint8array"),
+    snapOriginal,
+  );
+  const storedSnap = JSON.parse(
+    await snapArchive.file("project.json").async("string"),
+  );
+  assert.equal(storedSnap.version, 18);
+  assert.equal(Object.hasOwn(storedSnap, "snapToMarkup"), false);
+  assert.equal(Object.hasOwn(storedSnap, "snapGuide"), false);
+  assert.deepEqual(
+    snapMarkupsAfterReopen(storedSnap.markups),
+    expectedSnapMarkups,
+  );
+  await page.getByLabel("Open PDF or project").setInputFiles(snapProject);
+  await page.getByText("Document opened locally", { exact: true }).waitFor();
+  await expect(
+    page.getByRole("checkbox", { name: "Snap to Markup", exact: true }),
+  ).not.toBeChecked();
+  await expect(page.getByTestId("markup-snap-guide")).toHaveCount(0);
+  await expect(page.locator("tbody tr")).toHaveCount(storedSnap.markups.length);
+  console.log(
+    "Snap to Markup passed with fixed CSS radius, visible features, Shift, capture cancellation, vertex and arc edits, Undo, and exact saved PDF points.",
   );
   console.log("Checking wall area, opening deductions and both PDF exports.");
   const wallOriginal = await verifyWallArea(page, {

@@ -248,6 +248,14 @@ Select a measurement to toggle **Show caption**, **Include label**, and (for pol
 
 The workspace, flattened PDF and native PDF annotation appearance share the caption layout. Editable projects and unchanged OpenPlan annotations preserve custom placements. Versions before v0.25 can discard the custom placements from v0.25 files when resaving. Third-party caption editing and appearance regeneration remain unverified.
 
+## Snap to Markup
+
+Enable **Snap to Markup** below the drawing to align geometric drawing points and edit handles with visible marks on the current sheet. OpenPlan highlights the nearest eligible endpoint or midpoint within eight CSS pixels. The distance stays the same as you zoom. Existing Shift angle constraints take priority when they apply.
+
+Targets include straight markup edges, rectangle and area outlines, the visible portions of authored polygon cutouts, and the stored midpoint of a curved Polylength leg. Pen strokes supply only their two endpoints. Snapping applies to drawing points, saved drawing placement, and explicit controls such as vertices and arc or cutout handles. Freehand pen input, body and group moves, captions, and PDF content are outside this snap mode.
+
+Snap starts off in each document session. Changing the setting does not edit the project. A placed point or completed edit saves its resulting PDF coordinate and uses ordinary undo.
+
 ## Radius and diameter
 
 Choose **Radius** and click the center, then an edge. For **Diameter**, click opposite edges through the center. The preview updates as you move the pointer, and Shift constrains the direction in 45° steps on the displayed sheet. Select the finished mark to edit its endpoints or move and rotate the caption. The register and quantity CSV record radius and diameter separately.

@@ -10,6 +10,7 @@ import PDFTextLayer, {
 import { selectableUnits, selectMarkup } from "./markup-groups";
 import {
   useEffect,
+  useEffectEvent,
   useLayoutEffect,
   useMemo,
   useRef,
@@ -21,7 +22,6 @@ import type { PageViewport, PDFDocumentProxy } from "pdfjs-dist";
 import type { CaptionPlacement, Markup, Point, Project, Tool } from "./model";
 import {
   cutoutMaterial,
-  mapCutoutPoints,
   mapMarkupPoints,
   markupArc,
   markupGeometryPoints,
@@ -31,6 +31,14 @@ import { ellipseFromCorners, type EllipseCutout } from "./ellipse-geometry";
 import type { Cutout } from "./polygon-geometry";
 import { pointBounds, sheetMarkups } from "./markup-editing";
 import { MarkupShape, markupSegmentCommand } from "./MarkupShape";
+import {
+  nearestMarkupSnap,
+  projectSnapTargets,
+  snapClientPoint,
+  snapsDrawingTool,
+  type SnapTarget,
+  type SnapFrame,
+} from "./viewing/markup-snapping";
 import {
   fixedVertexCounts,
   vertexTools,
@@ -78,14 +86,19 @@ function moveCutoutHandle(
   point: Point,
   dx: number,
   dy: number,
+  snapped: boolean,
 ) {
   if (Array.isArray(cutout))
     return cutout.map((entry, index) => (index === vertex ? point : entry));
-  if (vertex === 0)
-    return mapCutoutPoints(cutout, (entry) => ({
-      x: entry.x + dx,
-      y: entry.y + dy,
-    }));
+  if (vertex === 0) {
+    const move = (entry: Point) => ({ x: entry.x + dx, y: entry.y + dy });
+    return {
+      ...cutout,
+      center: snapped ? point : move(cutout.center),
+      axisA: move(cutout.axisA),
+      axisB: move(cutout.axisB),
+    };
+  }
   return { ...cutout, [vertex === 1 ? "axisA" : "axisB"]: point };
 }
 
@@ -96,6 +109,7 @@ export default function DocumentView({
   rotation,
   zoom,
   project,
+  snapping,
   tool,
   draft,
   cutoutDraft,
@@ -130,6 +144,12 @@ export default function DocumentView({
   rotation: number;
   zoom: number;
   project: Project;
+  snapping?: {
+    workspace: RefObject<HTMLDivElement | null>;
+    guide: SnapTarget | null;
+    onGuide: (target: SnapTarget | null) => void;
+    parentId?: string;
+  };
   tool: Tool;
   draft: Markup | null;
   cutoutDraft?: CutoutDrawing;
@@ -172,6 +192,7 @@ export default function DocumentView({
     vertex?: number;
     cutout?: number;
     segment?: number;
+    control?: { point: Point; relative: boolean; markupId: string };
     caption?: { target: CaptionTarget; placement: CaptionPlacement };
   } | null>(null);
   const previewRef = useRef<Markup[]>([]);
@@ -187,6 +208,24 @@ export default function DocumentView({
   } | null>(null);
   const drawingCutout = cutoutDraft !== undefined;
   const drawingArc = arcEditing !== undefined;
+  const snapEnabled = snapping !== undefined;
+  const visibleMarkups = useMemo(
+    () => sheetMarkups(project, page),
+    [project, page],
+  );
+  const snapCandidates = useMemo(() => {
+    if (!snapEnabled || !view || !ready) return [];
+    return projectSnapTargets(
+      visibleMarkups,
+      (point) => {
+        const [x, y] = view.convertToViewportPoint(point.x, point.y);
+        return { x, y };
+      },
+      view.width,
+      view.height,
+    );
+  }, [snapEnabled, view, ready, visibleMarkups]);
+  const clearGuide = () => snapping?.onGuide(null);
   const resetEdit = () => {
     edit.current = null;
     previewRef.current = [];
@@ -194,9 +233,15 @@ export default function DocumentView({
     marquee.current = null;
     setSelectionBox(null);
   };
+  const cancelInterruptedDrag = () => {
+    if (!dragging.current) return;
+    dragging.current = false;
+    onCancel();
+  };
+  const cancelDragAfterViewChange = useEffectEvent(cancelInterruptedDrag);
   useEffect(() => {
     resetEdit();
-    dragging.current = false;
+    cancelDragAfterViewChange();
   }, [
     tool,
     page,
@@ -209,7 +254,9 @@ export default function DocumentView({
     selectedSegment,
     drawingCutout,
     drawingArc,
+    snapEnabled,
   ]);
+  useEffect(() => () => cancelDragAfterViewChange(), []);
   useEffect(() => {
     if (
       edit.current &&
@@ -238,29 +285,152 @@ export default function DocumentView({
     const [x, y] = view!.convertToViewportPoint(p.x, p.y);
     return { x, y };
   };
-  const point = (e: { clientX: number; clientY: number }) => {
-    const r = surface.current!.getBoundingClientRect();
+  const pointerSample = (e: { clientX: number; clientY: number }) => {
+    const rect = surface.current!.getBoundingClientRect();
+    const scaleX = rect.width / view!.width;
+    const scaleY = rect.height / view!.height;
     const [x, y] = view!.convertToPdfPoint(
-      ((e.clientX - r.left) * view!.width) / r.width,
-      ((e.clientY - r.top) * view!.height) / r.height,
+      ((e.clientX - rect.left) * view!.width) / rect.width,
+      ((e.clientY - rect.top) * view!.height) / rect.height,
     );
-    return { x, y };
+    return {
+      pdf: { x, y },
+      client: { x: e.clientX, y: e.clientY },
+      frame: { left: rect.left, top: rect.top, scaleX, scaleY },
+    };
   };
-  const drawingPoint = (e: React.PointerEvent) => {
-    const p = point(e);
-    if (cutoutDraft?.kind === "ellipse") return p;
-    if (!e.shiftKey || !draftAnchor) return p;
-    const a = projectPoint(draftAnchor),
-      b = projectPoint(p);
-    const angle =
-      (Math.round(Math.atan2(b.y - a.y, b.x - a.x) / (Math.PI / 4)) * Math.PI) /
-      4;
-    const distance = Math.hypot(b.x - a.x, b.y - a.y);
-    const [x, y] = view!.convertToPdfPoint(
-      a.x + distance * Math.cos(angle),
-      a.y + distance * Math.sin(angle),
-    );
-    return { x, y };
+  const point = (e: { clientX: number; clientY: number }) =>
+    pointerSample(e).pdf;
+  const resolvePoint = (
+    sample: ReturnType<typeof pointerSample>,
+    aimed = sample.pdf,
+    excluded = snapping?.parentId ? [snapping.parentId] : [],
+  ) => {
+    const workspace = snapping?.workspace.current;
+    if (!snapping) return { point: aimed, snapped: false };
+    let target: SnapTarget | null = null;
+    if (workspace && snapCandidates.length) {
+      const rect = workspace.getBoundingClientRect();
+      const left = rect.left + workspace.clientLeft;
+      const top = rect.top + workspace.clientTop;
+      const clip = {
+        left,
+        top,
+        right: left + workspace.clientWidth,
+        bottom: top + workspace.clientHeight,
+      };
+      const frame: SnapFrame = { ...sample.frame, clip };
+      const { x, y } = sample.client;
+      if (
+        x >= clip.left &&
+        x <= clip.right &&
+        y >= clip.top &&
+        y <= clip.bottom
+      ) {
+        const client =
+          aimed === sample.pdf
+            ? sample.client
+            : snapClientPoint(projectPoint(aimed), frame);
+        target = nearestMarkupSnap(client, snapCandidates, frame, excluded);
+      }
+    }
+    snapping.onGuide(target);
+    return { point: target?.point ?? aimed, snapped: target !== null };
+  };
+  const drawingPoint = (e: React.PointerEvent, allowSnap: boolean) => {
+    const sample = pointerSample(e);
+    const p = sample.pdf;
+    if (cutoutDraft?.kind !== "ellipse" && e.shiftKey && draftAnchor) {
+      clearGuide();
+      const a = projectPoint(draftAnchor),
+        b = projectPoint(p);
+      const angle =
+        Math.round(Math.atan2(b.y - a.y, b.x - a.x) / (Math.PI / 4)) *
+        (Math.PI / 4);
+      const distance = Math.hypot(b.x - a.x, b.y - a.y);
+      const [x, y] = view!.convertToPdfPoint(
+        a.x + distance * Math.cos(angle),
+        a.y + distance * Math.sin(angle),
+      );
+      return { x, y };
+    }
+    return allowSnap ? resolvePoint(sample).point : p;
+  };
+  const editAt = (e: React.PointerEvent) => {
+    const current = edit.current!;
+    const { markups, start, vertex, cutout, caption, segment, control } =
+      current;
+    const sample = pointerSample(e);
+    let dx = sample.pdf.x - start.x,
+      dy = sample.pdf.y - start.y;
+    if (dx === 0 && dy === 0) {
+      clearGuide();
+      return [];
+    }
+    const aimed = control?.relative
+      ? { x: control.point.x + dx, y: control.point.y + dy }
+      : sample.pdf;
+    const result = control
+      ? resolvePoint(
+          sample,
+          aimed,
+          markups.map((markup) => markup.id),
+        )
+      : { point: aimed, snapped: false };
+    const p = result.point;
+    if (result.snapped && control) {
+      if (p.x === control.point.x && p.y === control.point.y) return [];
+      if (control.relative) {
+        dx = p.x - control.point.x;
+        dy = p.y - control.point.y;
+      }
+    }
+    return markups.map((markup) => {
+      if (caption)
+        return {
+          ...markup,
+          captionPlacements: withCaptionPlacement(markup, caption.target, {
+            ...caption.placement,
+            offset: {
+              x: caption.placement.offset.x + dx,
+              y: caption.placement.offset.y + dy,
+            },
+          }),
+        };
+      const snappedControl = result.snapped && markup.id === control?.markupId;
+      if (segment !== undefined) {
+        const arc = markup.segmentArcs?.[segment];
+        return arc
+          ? {
+              ...markup,
+              segmentArcs: withSegmentArc(markup, segment, {
+                ...arc,
+                midpoint: snappedControl
+                  ? p
+                  : { x: arc.midpoint.x + dx, y: arc.midpoint.y + dy },
+              }),
+            }
+          : markup;
+      }
+      if (vertex === undefined)
+        return {
+          ...markup,
+          ...mapMarkupPoints(markup, (v) => ({ x: v.x + dx, y: v.y + dy })),
+        };
+      if (cutout !== undefined)
+        return {
+          ...markup,
+          cutouts: markup.cutouts?.map((cutter, i) =>
+            i === cutout
+              ? moveCutoutHandle(cutter, vertex, p, dx, dy, snappedControl)
+              : cutter,
+          ),
+        };
+      return {
+        ...markup,
+        points: markup.points.map((v, i) => (i === vertex ? p : v)),
+      };
+    });
   };
   const startEdit = (
     e: React.PointerEvent<SVGElement>,
@@ -274,6 +444,7 @@ export default function DocumentView({
     e.preventDefault();
     e.stopPropagation();
     surface.current?.focus({ preventScroll: true });
+    clearGuide();
     let ids: string[];
     try {
       ids = selectMarkup(project, m, selected, false, groupMembers);
@@ -300,12 +471,38 @@ export default function DocumentView({
       ids = selected;
     if (!selected.includes(m.id) || (caption && selected.length !== 1))
       onSelect(ids);
+    const vertex = handle && "vertex" in handle ? handle.vertex : undefined;
+    const cutout = handle && "vertex" in handle ? handle.cutout : undefined;
+    const segment = handle && "segment" in handle ? handle.segment : undefined;
+    let control: NonNullable<typeof edit.current>["control"];
+    if (segment !== undefined) {
+      const arc = m.segmentArcs?.[segment];
+      if (arc)
+        control = { point: arc.midpoint, relative: true, markupId: m.id };
+    } else if (vertex !== undefined) {
+      const cutter = cutout === undefined ? undefined : m.cutouts?.[cutout];
+      if (cutter && !Array.isArray(cutter)) {
+        const anchors = [cutter.center, cutter.axisA, cutter.axisB];
+        control = {
+          point: anchors[vertex],
+          relative: vertex === 0,
+          markupId: m.id,
+        };
+      } else {
+        control = {
+          point: (cutter ?? m.points)[vertex],
+          relative: false,
+          markupId: m.id,
+        };
+      }
+    }
     edit.current = {
-      markups: sheetMarkups(project, page).filter((v) => ids.includes(v.id)),
+      markups: visibleMarkups.filter((v) => ids.includes(v.id)),
       start: point(e),
-      vertex: handle && "vertex" in handle ? handle.vertex : undefined,
-      cutout: handle && "vertex" in handle ? handle.cutout : undefined,
-      segment: handle && "segment" in handle ? handle.segment : undefined,
+      vertex,
+      cutout,
+      segment,
+      control,
       caption,
     };
     surface.current!.setPointerCapture(e.pointerId);
@@ -313,7 +510,7 @@ export default function DocumentView({
   const selectedShape =
     selected.length === 1
       ? (preview.find((m) => m.id === selected[0]) ??
-        sheetMarkups(project, page).find((m) => m.id === selected[0]))
+        visibleMarkups.find((m) => m.id === selected[0]))
       : undefined;
   const selectedCutter =
     selectedCutout === undefined
@@ -349,6 +546,9 @@ export default function DocumentView({
   const midpointHandle = view && arcMidpoint && projectPoint(arcMidpoint);
   const through =
     view && arcEditing?.through && projectPoint(arcEditing.through);
+  const snapLocation =
+    view && snapping?.guide && projectPoint(snapping.guide.point);
+  const snapsTool = snapsDrawingTool(tool);
   return (
     <div
       className="sheet"
@@ -374,19 +574,20 @@ export default function DocumentView({
               return;
             e.preventDefault();
             if (cutoutDraft) {
-              onPoint(drawingPoint(e));
+              const p = drawingPoint(e, true);
+              clearGuide();
+              onPoint(p);
               return;
             }
             e.currentTarget.focus({ preventScroll: true });
-            if (drawingArc) {
-              onPoint(point(e));
-              return;
-            }
-            if (onPlace) {
-              onPlace(point(e));
+            if (drawingArc || onPlace) {
+              const p = resolvePoint(pointerSample(e)).point;
+              clearGuide();
+              (onPlace ?? onPoint)(p);
               return;
             }
             if (tool === "select") {
+              clearGuide();
               const p = point(e);
               const initial =
                 e.shiftKey || e.ctrlKey || e.metaKey ? selected : [];
@@ -397,83 +598,31 @@ export default function DocumentView({
             }
             e.currentTarget.setPointerCapture(e.pointerId);
             dragging.current = !isClickTool;
-            onPoint(drawingPoint(e));
+            const p = drawingPoint(e, snapsTool);
+            clearGuide();
+            onPoint(p);
           }}
           onPointerMove={(e) => {
             if (edit.current) {
-              const { markups, start, vertex, cutout, caption, segment } =
-                edit.current;
-              const p = point(e);
-              const dx = p.x - start.x,
-                dy = p.y - start.y;
-              previewRef.current =
-                dx === 0 && dy === 0
-                  ? []
-                  : markups.map((markup) => {
-                      if (caption)
-                        return {
-                          ...markup,
-                          captionPlacements: withCaptionPlacement(
-                            markup,
-                            caption.target,
-                            {
-                              ...caption.placement,
-                              offset: {
-                                x: caption.placement.offset.x + dx,
-                                y: caption.placement.offset.y + dy,
-                              },
-                            },
-                          ),
-                        };
-                      if (segment !== undefined) {
-                        const arc = markup.segmentArcs?.[segment];
-                        return arc
-                          ? {
-                              ...markup,
-                              segmentArcs: withSegmentArc(markup, segment, {
-                                ...arc,
-                                midpoint: {
-                                  x: arc.midpoint.x + dx,
-                                  y: arc.midpoint.y + dy,
-                                },
-                              }),
-                            }
-                          : markup;
-                      }
-                      if (vertex === undefined)
-                        return {
-                          ...markup,
-                          ...mapMarkupPoints(markup, (v) => ({
-                            x: v.x + dx,
-                            y: v.y + dy,
-                          })),
-                        };
-                      const replaceVertex = (v: Point, i: number) =>
-                        i === vertex ? p : v;
-                      if (cutout !== undefined)
-                        return {
-                          ...markup,
-                          cutouts: markup.cutouts?.map((cutter, i) =>
-                            i === cutout
-                              ? moveCutoutHandle(cutter, vertex, p, dx, dy)
-                              : cutter,
-                          ),
-                        };
-                      return {
-                        ...markup,
-                        points: markup.points.map(replaceVertex),
-                      };
-                    });
+              previewRef.current = editAt(e);
               setPreview(previewRef.current);
             } else if (marquee.current) {
               marquee.current.end = point(e);
               setSelectionBox({ ...marquee.current });
-            } else if (dragging.current) onDrag(point(e));
-            else if (drawingArc) onHover(point(e));
+            } else if (dragging.current) {
+              const sample = pointerSample(e);
+              onDrag(snapsTool ? resolvePoint(sample).point : sample.pdf);
+            } else if (drawingArc)
+              onHover(resolvePoint(pointerSample(e)).point);
             else if (cutoutDraft || (isClickTool && draft))
-              onHover(drawingPoint(e));
+              onHover(drawingPoint(e, !!cutoutDraft || snapsTool));
+            else if (snapEnabled && onPlace) resolvePoint(pointerSample(e));
+            else if (snapEnabled && snapsTool) drawingPoint(e, true);
           }}
-          onPointerLeave={() => onHover(null)}
+          onPointerLeave={() => {
+            clearGuide();
+            onHover(null);
+          }}
           onDoubleClick={(e) => {
             if (
               cutoutDraft ||
@@ -483,13 +632,16 @@ export default function DocumentView({
               onFinish();
             }
           }}
-          onPointerUp={() => {
+          onPointerUp={(e) => {
             if (edit.current) {
-              const { caption, cutout, vertex, segment } = edit.current;
-              if (previewRef.current.length)
+              const { caption, cutout, vertex, segment, control } =
+                edit.current;
+              const final =
+                snapEnabled && control ? editAt(e) : previewRef.current;
+              if (final.length)
                 onEdit(
                   new Map(
-                    previewRef.current.map((m) => [
+                    final.map((m) => [
                       m.id,
                       caption
                         ? { captionPlacements: m.captionPlacements }
@@ -535,13 +687,19 @@ export default function DocumentView({
             }
             if (dragging.current) {
               dragging.current = false;
+              if (snapEnabled && snapsTool)
+                onDrag(resolvePoint(pointerSample(e)).point);
               onFinish();
             }
+            clearGuide();
           }}
           onLostPointerCapture={() => {
+            clearGuide();
+            cancelInterruptedDrag();
             if (edit.current || marquee.current) resetEdit();
           }}
           onPointerCancel={() => {
+            clearGuide();
             dragging.current = false;
             resetEdit();
             onCancel();
@@ -589,43 +747,39 @@ export default function DocumentView({
               onNavigate={onNavigate}
             />
           )}
-          {project.markups
-            .filter(
-              (m) => m.page === page && !project.hiddenLayers.includes(m.layer),
-            )
-            .map((m) => {
-              const candidate =
-                preview.find((v) => v.id === m.id) ??
-                (arcEditing?.preview?.id === m.id
-                  ? arcEditing.preview
-                  : undefined);
-              const material = candidate && cutoutMaterial(candidate);
-              const invalidArc =
-                candidate?.segmentArcs &&
-                Object.keys(candidate.segmentArcs).some(
-                  (index) => !markupArc(candidate, Number(index)),
-                );
-              // Retain committed geometry during an invalid handle drag.
-              const displayed =
-                candidate && (!material || material.ok) && !invalidArc
-                  ? candidate
-                  : m;
-              return (
-                <MarkupShape
-                  key={m.id}
-                  markup={displayed}
-                  projectPoint={projectPoint}
-                  scale={project.scales[page]}
-                  selected={selected.includes(m.id)}
-                  onSelect={selecting ? (e) => startEdit(e, m) : undefined}
-                  onSelectCaption={
-                    selecting
-                      ? (e, caption) => startEdit(e, m, { caption })
-                      : undefined
-                  }
-                />
+          {visibleMarkups.map((m) => {
+            const candidate =
+              preview.find((v) => v.id === m.id) ??
+              (arcEditing?.preview?.id === m.id
+                ? arcEditing.preview
+                : undefined);
+            const material = candidate && cutoutMaterial(candidate);
+            const invalidArc =
+              candidate?.segmentArcs &&
+              Object.keys(candidate.segmentArcs).some(
+                (index) => !markupArc(candidate, Number(index)),
               );
-            })}
+            // Retain committed geometry during an invalid handle drag.
+            const displayed =
+              candidate && (!material || material.ok) && !invalidArc
+                ? candidate
+                : m;
+            return (
+              <MarkupShape
+                key={m.id}
+                markup={displayed}
+                projectPoint={projectPoint}
+                scale={project.scales[page]}
+                selected={selected.includes(m.id)}
+                onSelect={selecting ? (e) => startEdit(e, m) : undefined}
+                onSelectCaption={
+                  selecting
+                    ? (e, caption) => startEdit(e, m, { caption })
+                    : undefined
+                }
+              />
+            );
+          })}
           {selecting &&
             selectedShape &&
             selectedShape.points.map((p, i) => {
@@ -797,6 +951,28 @@ export default function DocumentView({
               stroke="#9a5700"
               strokeWidth={2 / zoom}
               strokeDasharray="4 3"
+              pointerEvents="none"
+            />
+          )}
+          {snapLocation && snapping?.guide && (
+            <rect
+              data-testid="markup-snap-guide"
+              data-target-kind={snapping.guide.kind}
+              aria-hidden="true"
+              x={snapLocation.x - 4 / zoom}
+              y={snapLocation.y - 4 / zoom}
+              width={8 / zoom}
+              height={8 / zoom}
+              transform={
+                snapping.guide.kind === "midpoint"
+                  ? `rotate(45 ${snapLocation.x} ${snapLocation.y})`
+                  : undefined
+              }
+              fill="white"
+              fillOpacity=".8"
+              stroke="#075ba8"
+              strokeWidth="1.5"
+              vectorEffect="non-scaling-stroke"
               pointerEvents="none"
             />
           )}
