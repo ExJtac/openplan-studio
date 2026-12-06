@@ -84,6 +84,7 @@ test("exports every markup kind as native annotations and reopens editable witho
         { x: x + 125, y: y + 20 },
         { x: x + 20, y: y - 30 },
       ];
+    if (kind === "text-box") points = [p, { x: x + 110, y }, { x, y: y - 52 }];
     if (["area", "volume", "perimeter", "polygon"].includes(kind))
       points = [
         p,
@@ -114,6 +115,9 @@ test("exports every markup kind as native annotations and reopens editable witho
       ...(kind === "callout" && {
         callout: { fontSize: 12, alignment: "left" },
       }),
+      ...(kind === "text-box" && {
+        textBox: { fontSize: 12, alignment: "left" },
+      }),
       color: "#d94841",
       width: 2,
       text: kind === "text" ? "Check Ω — café" : kind,
@@ -132,6 +136,7 @@ test("exports every markup kind as native annotations and reopens editable witho
   });
   await expect(page.getByTestId("drawing-surface")).toBeVisible();
   await expect(page.locator("[data-callout-ink]")).toBeVisible();
+  await expect(page.locator("[data-text-box-ink]")).toBeVisible();
   const originalAppearance = await page.getByTestId("sheet").screenshot();
   const output = await exportFile(page, info.outputPath("native.pdf"));
   const exported = await PDFDocument.load(output);
@@ -152,6 +157,7 @@ test("exports every markup kind as native annotations and reopens editable witho
     highlight: "Square",
     text: "FreeText",
     callout: "Stamp",
+    "text-box": "Stamp",
     length: "Line",
     polyline: "PolyLine",
     area: "Polygon",

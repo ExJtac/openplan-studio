@@ -1,95 +1,105 @@
 import { useLayoutEffect, useRef, useState } from "react";
 import type { PageViewport } from "pdfjs-dist";
-import type { CalloutStyle, Markup } from "../model";
+import type { BoxedTextStyle, Point } from "../model";
 import ModalDialog from "../dialogs/ModalDialog";
 import {
-  calloutPaperBox,
-  resizeCalloutHeight,
-  resolveCallout,
+  textBoxPaperFrame,
+  resizeBoxedTextHeight,
+  resolveBoxedText,
+  type TextBoxFrame,
 } from "./geometry";
-import { loadCalloutFonts, useCalloutFonts } from "./fonts";
-import { layoutCallout } from "./layout";
+import { loadBoxedTextFonts, useBoxedTextFonts } from "./fonts";
+import { layoutBoxedText } from "./layout";
+import {
+  boxedTextEditLabel,
+  boxedTextLabel,
+  type BoxedTextMarkup,
+} from "./markup";
 import "./callout.css";
 
-type StyledCallout = Markup & { callout: CalloutStyle };
+export type BoxedTextEdit = {
+  text: string;
+  points: Point[];
+  style: BoxedTextStyle;
+};
 
-export function CalloutProperties({
-  markup,
+export function BoxedTextProperties({
+  entry,
   view,
   disabled,
   onEdit,
 }: {
-  markup: StyledCallout;
+  entry: BoxedTextMarkup;
   view: PageViewport | undefined;
   disabled: boolean;
   onEdit: () => void;
 }) {
-  const fonts = useCalloutFonts();
-  const geometry = resolveCallout(markup.points);
+  const fonts = useBoxedTextFonts();
+  const { kind, markup, style } = entry;
+  const geometry = resolveBoxedText(kind, markup.points);
   let issue;
   if (fonts.state === "error") issue = fonts.message;
   if (fonts.state === "ready" && geometry.ok && view) {
-    const box = paperBox(geometry, view);
-    issue = layoutCallout(
+    const box = paperBox(geometry.box, view);
+    issue = layoutBoxedText(
       fonts.fonts,
       markup.text,
-      markup.callout,
+      style,
       box.width,
       box.height,
     ).issue?.message;
   }
   return (
-    <fieldset className="callout-properties" disabled={disabled}>
-      <legend>Callout text</legend>
-      <button onClick={onEdit}>Edit callout text</button>
+    <fieldset className="boxed-text-properties" disabled={disabled}>
+      <legend>{boxedTextLabel[kind]} text</legend>
+      <button onClick={onEdit}>{boxedTextEditLabel[kind]}</button>
       {issue && <p role="status">{issue}</p>}
     </fieldset>
   );
 }
 
-function paperBox(
-  geometry: Extract<ReturnType<typeof resolveCallout>, { ok: true }>,
-  view: PageViewport,
-) {
-  return calloutPaperBox(geometry, ({ x, y }) => {
+function paperBox(geometry: TextBoxFrame, view: PageViewport) {
+  return textBoxPaperFrame(geometry, ({ x, y }) => {
     const [paperX, paperY] = view.convertToViewportPoint(x, y);
     return { x: paperX, y: paperY };
   });
 }
 
-export default function CalloutDialog({
-  markup,
+export default function BoxedTextDialog({
+  entry,
   creating,
   view,
   busy,
   onApply,
   onClose,
 }: {
-  markup: StyledCallout;
+  entry: BoxedTextMarkup;
   creating: boolean;
   view: PageViewport;
   busy: boolean;
-  onApply: (accepted: StyledCallout) => void;
+  onApply: (accepted: BoxedTextEdit) => void;
   onClose: () => void;
 }) {
+  const { kind, markup, style: initialStyle } = entry;
+  const label = boxedTextLabel[kind];
   const initialText = markup.text.replace(/\r\n|\r/g, "\n");
   const [text, setText] = useState(initialText);
-  const [size, setSize] = useState(String(markup.callout.fontSize));
-  const [alignment, setAlignment] = useState(markup.callout.alignment);
+  const [size, setSize] = useState(String(initialStyle.fontSize));
+  const [alignment, setAlignment] = useState(initialStyle.alignment);
   const [points, setPoints] = useState(markup.points);
   const [fitError, setFitError] = useState("");
   const textInput = useRef<HTMLTextAreaElement>(null);
   const applyButton = useRef<HTMLButtonElement>(null);
   const fittedFocus = useRef(false);
-  const fonts = useCalloutFonts();
-  const geometry = resolveCallout(points);
-  const box = geometry.ok ? paperBox(geometry, view) : undefined;
+  const fonts = useBoxedTextFonts();
+  const geometry = resolveBoxedText(kind, points);
+  const box = geometry.ok ? paperBox(geometry.box, view) : undefined;
   const fontSize = Number(size);
   const validSize = fontSize > 0 && Number.isFinite(fontSize);
   const style = { fontSize, alignment };
   const layout =
     fonts.state === "ready" && box && validSize
-      ? layoutCallout(fonts.fonts, text, style, box.width, box.height)
+      ? layoutBoxedText(fonts.fonts, text, style, box.width, box.height)
       : undefined;
   const issue = !geometry.ok
     ? geometry.message
@@ -106,18 +116,22 @@ export default function CalloutDialog({
       preventScroll: true,
     });
   }, [points, canApply]);
-  const title = creating ? "Create callout" : "Edit callout text";
+  const title = creating
+    ? `Create ${label.toLowerCase()}`
+    : boxedTextEditLabel[kind];
   const fitHeight = () => {
     if (!geometry.ok || !box || !layout || layout.issue?.kind !== "height")
       return;
-    const fitted = resizeCalloutHeight(
+    const fitted = resizeBoxedTextHeight(
       geometry,
       layout.requiredHeight / box.height,
     );
-    const next = resolveCallout(fitted);
+    const next = resolveBoxedText(kind, fitted);
     if (!next.ok) {
       setFitError(
-        "A taller box would cover the leader tip. Reduce the text size, or reposition the box and try again.",
+        geometry.leader
+          ? "A taller box would cover the leader tip. Reduce the text size, or reposition the box and try again."
+          : next.message,
       );
       return;
     }
@@ -128,23 +142,22 @@ export default function CalloutDialog({
   return (
     <ModalDialog label={title} busy={busy} onDismiss={onClose}>
       <form
-        className="modal callout-modal"
+        className="modal boxed-text-modal"
         noValidate
         onSubmit={(event) => {
           event.preventDefault();
           if (canApply)
             onApply({
-              ...markup,
               points,
               text: text === initialText ? markup.text : text,
-              callout: style,
+              style,
             });
         }}
       >
         <h2>{title}</h2>
-        <fieldset className="callout-fields" disabled={busy}>
+        <fieldset className="boxed-text-fields" disabled={busy}>
           <label>
-            Callout text
+            {label} text
             <textarea
               ref={textInput}
               data-modal-initial-focus
@@ -175,7 +188,7 @@ export default function CalloutDialog({
                 value={alignment}
                 onChange={(event) =>
                   setAlignment(
-                    event.currentTarget.value as CalloutStyle["alignment"],
+                    event.currentTarget.value as BoxedTextStyle["alignment"],
                   )
                 }
               >
@@ -186,13 +199,13 @@ export default function CalloutDialog({
             </label>
           </div>
           {(fonts.state === "idle" || fonts.state === "loading") && (
-            <p role="status">Loading Callout fonts…</p>
+            <p role="status">Loading {label} fonts…</p>
           )}
           {(fitError ||
             (text.trim() && issue) ||
             fonts.state === "error" ||
             !validSize) && (
-            <p role="status" className="callout-dialog-error">
+            <p role="status" className="boxed-text-dialog-error">
               {fitError || issue}
             </p>
           )}
@@ -201,7 +214,7 @@ export default function CalloutDialog({
               type="button"
               onClick={() => {
                 textInput.current?.focus({ preventScroll: true });
-                void loadCalloutFonts(true).catch(() => {});
+                void loadBoxedTextFonts(true).catch(() => {});
               }}
             >
               Retry fonts
@@ -223,7 +236,7 @@ export default function CalloutDialog({
             type="submit"
             disabled={!canApply}
           >
-            Apply callout
+            Apply {label.toLowerCase()}
           </button>
         </div>
       </form>

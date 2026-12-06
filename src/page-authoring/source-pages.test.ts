@@ -19,7 +19,7 @@ test("legacy contiguous sources migrate once and repeated pages retain original 
     ],
   };
   const project = projectSchema.parse(legacy);
-  expect(project.version).toBe(20);
+  expect(project.version).toBe(21);
   expect(project.pageSources).toEqual([
     { sourceId: "source", page: 0 },
     { sourceId: "source", page: 1 },

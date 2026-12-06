@@ -1,25 +1,27 @@
-import type { Markup, Point } from "../model";
-import { calloutPaperBox, resolveCallout } from "./geometry";
-import { useCalloutFonts } from "./fonts";
-import { layoutCallout } from "./layout";
+import type { Point } from "../model";
+import { textBoxPaperFrame, type TextBoxFrame } from "./geometry";
+import { useBoxedTextFonts } from "./fonts";
+import { layoutBoxedText } from "./layout";
+import { boxedTextLabel, type BoxedTextMarkup } from "./markup";
 
-export function CalloutShape({
-  markup,
+export function BoxedTextInk({
+  entry,
+  box,
   projectPoint,
 }: {
-  markup: Markup;
+  entry: BoxedTextMarkup;
+  box: TextBoxFrame;
   projectPoint: (point: Point) => Point;
 }) {
-  const fonts = useCalloutFonts();
-  const geometry = resolveCallout(markup.points);
-  if (!geometry.ok || !markup.callout) return null;
-  const paper = calloutPaperBox(geometry, projectPoint);
+  const fonts = useBoxedTextFonts();
+  const { kind, markup, style } = entry;
+  const paper = textBoxPaperFrame(box, projectPoint);
   const layout =
     fonts.state === "ready"
-      ? layoutCallout(
+      ? layoutBoxedText(
           fonts.fonts,
           markup.text,
-          markup.callout,
+          style,
           paper.width,
           paper.height,
         )
@@ -27,8 +29,19 @@ export function CalloutShape({
   const issue =
     fonts.state === "error" ? fonts.message : layout?.issue?.message;
   return (
-    <g data-callout-ink={layout?.ink.length ? "true" : undefined}>
-      <title>{issue ? `Callout needs attention. ${issue}` : markup.text}</title>
+    <g
+      data-callout-ink={
+        kind === "callout" && layout?.ink.length ? "true" : undefined
+      }
+      data-text-box-ink={
+        kind === "text-box" && layout?.ink.length ? "true" : undefined
+      }
+    >
+      <title>
+        {issue
+          ? `${boxedTextLabel[kind]} needs attention. ${issue}`
+          : markup.text}
+      </title>
       <g
         transform={`matrix(${paper.matrix.join(" ")})`}
         stroke="none"
@@ -44,7 +57,8 @@ export function CalloutShape({
         ))}
         {issue && (
           <text
-            data-callout-warning="true"
+            data-callout-warning={kind === "callout" ? "true" : undefined}
+            data-text-box-warning={kind === "text-box" ? "true" : undefined}
             x={paper.width - 6}
             y={12}
             textAnchor="end"

@@ -8,7 +8,8 @@ import {
 } from "../model";
 import { onCutoutMaterialBoundary } from "../polygon-geometry";
 import { vertexTools } from "./drawing-gestures";
-import { resolveCallout } from "../callout/geometry";
+import { resolveBoxedText } from "../callout/geometry";
+import { isBoxedTextKind } from "../callout/markup";
 
 export type SnapTarget = {
   markupId: string;
@@ -50,6 +51,7 @@ const strokePaths = new Set<Markup["kind"]>([
 const filledBoundaries = new Set<Markup["kind"]>([
   "rectangle",
   "callout",
+  "text-box",
   "highlight",
   "polygon",
   "area",
@@ -124,13 +126,13 @@ function targetsForMarkup(markup: Markup): SnapTarget[] {
       true,
     );
   }
-  if (kind === "callout") {
-    const callout = resolveCallout(points);
-    if (!callout.ok) return [];
+  if (isBoxedTextKind(kind)) {
+    const geometry = resolveBoxedText(kind, points);
+    if (!geometry.ok) return [];
     return [
-      ...pathTargets(id, callout.corners, true),
-      ...(style.width > 0
-        ? pathTargets(id, [callout.controls[0], callout.attach], false)
+      ...pathTargets(id, geometry.box.corners, true),
+      ...(style.width > 0 && geometry.leader
+        ? pathTargets(id, [geometry.leader.tip, geometry.leader.attach], false)
         : []),
     ];
   }

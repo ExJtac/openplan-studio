@@ -1,4 +1,5 @@
 import { isTextMarkupKind } from "./text-markup";
+import { isBoxedTextKind } from "./callout/markup";
 import { normalizeGroups } from "./markup-groups";
 import { measureDictionary } from "./pdf-measure";
 import {
@@ -49,6 +50,7 @@ const subtypes: Record<Markup["kind"], string> = {
   pen: "Ink",
   text: "FreeText",
   callout: "Stamp",
+  "text-box": "Stamp",
   polyline: "PolyLine",
   area: "Polygon",
   perimeter: "PolyLine",
@@ -138,10 +140,10 @@ export async function appendAnnotations(
     const withCutouts = !!m.cutouts?.length;
     const wall = wallAreaLabels(m, scale);
     const arc = m.kind === "arc";
-    const callout = m.kind === "callout";
+    const boxedText = isBoxedTextKind(m.kind);
     const curvedPolylength = m.kind === "polyline" && !!m.segmentArcs;
     const appearanceStamp =
-      withCutouts || !!wall || arc || curvedPolylength || callout;
+      withCutouts || !!wall || arc || curvedPolylength || boxedText;
     const subtype = appearanceStamp ? "Stamp" : subtypes[m.kind];
     let valuesText: string[] = [];
     if (withCutouts) {
@@ -255,7 +257,13 @@ export async function appendAnnotations(
     if (withCutouts) dict.set(PDFName.of("Name"), PDFName.of("OpenPlanCutout"));
     if (wall) dict.set(PDFName.of("Name"), PDFName.of("OpenPlanWallArea"));
     if (arc) dict.set(PDFName.of("Name"), PDFName.of("OpenPlanArc"));
-    if (callout) dict.set(PDFName.of("Name"), PDFName.of("OpenPlanCallout"));
+    if (boxedText)
+      dict.set(
+        PDFName.of("Name"),
+        PDFName.of(
+          m.kind === "callout" ? "OpenPlanCallout" : "OpenPlanTextBox",
+        ),
+      );
     if (curvedPolylength)
       dict.set(PDFName.of("Name"), PDFName.of("OpenPlanCurvedPolylength"));
     if (m.kind === "text")

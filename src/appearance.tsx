@@ -3,9 +3,14 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { PageViewport } from "pdfjs-dist";
 import { cutoutMaterial, type Markup, type Scale } from "./model";
 import { MarkupShape } from "./MarkupShape";
-import { calloutFontSnapshot, loadCalloutFonts } from "./callout/fonts";
-import { calloutPaperBox, resolveCallout } from "./callout/geometry";
-import { layoutCallout } from "./callout/layout";
+import { boxedTextFontSnapshot, loadBoxedTextFonts } from "./callout/fonts";
+import { resolveBoxedText, textBoxPaperFrame } from "./callout/geometry";
+import { layoutBoxedText } from "./callout/layout";
+import {
+  boxedTextLabel,
+  boxedTextMarkup,
+  isBoxedTextKind,
+} from "./callout/markup";
 export type ViewBounds = {
   x: number;
   y: number;
@@ -13,7 +18,8 @@ export type ViewBounds = {
   height: number;
 };
 export async function prepareMarkupAppearance(marks: readonly Markup[]) {
-  if (marks.some((mark) => mark.kind === "callout")) await loadCalloutFonts();
+  if (marks.some((mark) => isBoxedTextKind(mark.kind)))
+    await loadBoxedTextFonts();
 }
 export function overlaySVG(
   marks: Markup[],
@@ -26,22 +32,23 @@ export function overlaySVG(
     return { x, y };
   };
   for (const mark of marks) {
-    if (mark.kind !== "callout") continue;
-    const fonts = calloutFontSnapshot();
+    if (!isBoxedTextKind(mark.kind)) continue;
+    const kindLabel = boxedTextLabel[mark.kind];
+    const fonts = boxedTextFontSnapshot();
     if (fonts.state === "error") throw new Error(fonts.message);
     if (fonts.state !== "ready")
       throw new Error(
-        "Wait for the Callout fonts to load before exporting or printing.",
+        "Wait for the text fonts to load before exporting or printing.",
       );
-    const geometry = resolveCallout(mark.points);
+    const geometry = resolveBoxedText(mark.kind, mark.points);
     if (!geometry.ok) throw new Error(geometry.message);
-    if (!mark.callout)
-      throw new Error("A Callout is missing its text properties.");
-    const { width, height } = calloutPaperBox(geometry, projectPoint);
-    const { issue } = layoutCallout(
+    const entry = boxedTextMarkup(mark);
+    if (!entry) throw new Error(`${kindLabel} is missing its text properties.`);
+    const { width, height } = textBoxPaperFrame(geometry.box, projectPoint);
+    const { issue } = layoutBoxedText(
       fonts.fonts,
       mark.text,
-      mark.callout,
+      entry.style,
       width,
       height,
     );
@@ -55,7 +62,7 @@ export function overlaySVG(
         mark.id
       ).slice(0, 64);
       throw new Error(
-        `Callout “${label}” on working PDF page ${mark.page + 1} needs attention. ${issue.message}`,
+        `${kindLabel} “${label}” on working PDF page ${mark.page + 1} needs attention. ${issue.message}`,
       );
     }
   }

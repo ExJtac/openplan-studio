@@ -21,8 +21,9 @@ import {
   polylengthLabels,
 } from "./model";
 import { arcSvgCommands } from "./viewing/arc-segment";
-import { resolveCallout } from "./callout/geometry";
-import { CalloutShape } from "./callout/CalloutShape";
+import { resolveBoxedText } from "./callout/geometry";
+import { BoxedTextInk } from "./callout/CalloutShape";
+import { boxedTextMarkup, isBoxedTextKind } from "./callout/markup";
 import {
   captionGeometry,
   captionPlacement,
@@ -80,7 +81,7 @@ export function MarkupShape({
     h = Math.abs(a.y - b.y);
   const path = p.map((v) => `${v.x},${v.y}`).join(" ");
   const selectionPoints =
-    selected && (m.segmentArcs || m.kind === "callout")
+    selected && (m.segmentArcs || isBoxedTextKind(m.kind))
       ? markupGeometryPoints(m).map(projectPoint)
       : p;
   let shape;
@@ -204,32 +205,51 @@ export function MarkupShape({
         </text>
       );
       break;
-    case "callout": {
-      const callout = resolveCallout(m.points);
-      if (!callout.ok) break;
-      const tip = projectPoint(callout.controls[0]),
-        attach = projectPoint(callout.attach);
-      const angle = Math.atan2(tip.y - attach.y, tip.x - attach.x);
-      const size = Math.min(11, Math.hypot(tip.x - attach.x, tip.y - attach.y));
-      const box = callout.corners
+    case "callout":
+    case "text-box": {
+      const geometry = resolveBoxedText(m.kind, m.points);
+      if (!geometry.ok) break;
+      const entry = boxedTextMarkup(m);
+      const box = geometry.box.corners
         .map(projectPoint)
         .map(({ x, y }) => `${x},${y}`)
         .join(" ");
-      const leader = <line x1={attach.x} y1={attach.y} x2={tip.x} y2={tip.y} />;
-      shape = (
-        <g data-callout="true">
-          {leader}
+      let leader;
+      let arrow;
+      if (geometry.leader) {
+        const tip = projectPoint(geometry.leader.tip),
+          attach = projectPoint(geometry.leader.attach);
+        const angle = Math.atan2(tip.y - attach.y, tip.x - attach.x);
+        const size = Math.min(
+          11,
+          Math.hypot(tip.x - attach.x, tip.y - attach.y),
+        );
+        leader = <line x1={attach.x} y1={attach.y} x2={tip.x} y2={tip.y} />;
+        arrow = (
           <path
             d={`M ${tip.x - size * Math.cos(angle - 0.5)} ${tip.y - size * Math.sin(angle - 0.5)} L ${tip.x} ${tip.y} L ${tip.x - size * Math.cos(angle + 0.5)} ${tip.y - size * Math.sin(angle + 0.5)}`}
             strokeDasharray="none"
           />
+        );
+      }
+      shape = (
+        <g
+          data-callout={m.kind === "callout" ? "true" : undefined}
+          data-text-box={m.kind === "text-box" ? "true" : undefined}
+        >
+          {leader}
+          {arrow}
           <polygon
             points={box}
             fill={style.fill ?? "none"}
             fillOpacity={style.fillOpacity}
           />
-          {!outlineOnly && (
-            <CalloutShape markup={m} projectPoint={projectPoint} />
+          {!outlineOnly && entry && (
+            <BoxedTextInk
+              entry={entry}
+              box={geometry.box}
+              projectPoint={projectPoint}
+            />
           )}
         </g>
       );

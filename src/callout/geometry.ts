@@ -1,17 +1,18 @@
 import type { PageViewport } from "pdfjs-dist";
 import type { Point } from "../model";
+import type { BoxedTextKind } from "./markup";
 
-export type CalloutHandle = "tip" | "box" | "corner";
-type Controls = [Point, Point, Point, Point];
+export type BoxedTextHandle = "tip" | "box" | "corner";
+type BoxControls = [Point, Point, Point];
 type Corners = [Point, Point, Point, Point];
 type Frame = Pick<PageViewport, "convertToViewportPoint" | "convertToPdfPoint">;
 
-export function resolveCallout(points: Point[]) {
-  const [tip, top, right, bottom] = points;
-  if (points.length !== 4)
+function resolveTextBox(points: Point[]) {
+  const [top, right, bottom] = points;
+  if (points.length !== 3)
     return {
       ok: false as const,
-      message: "A callout needs a tip and three text box corners.",
+      message: "A text box needs three ordered corners.",
     };
   const horizontal = top.y === right.y && top.x === bottom.x;
   const vertical = top.x === right.x && top.y === bottom.y;
@@ -30,6 +31,36 @@ export function resolveCallout(points: Point[]) {
   const corner = horizontal
     ? { x: right.x, y: bottom.y }
     : { x: bottom.x, y: right.y };
+  const center = { x: top.x / 2 + corner.x / 2, y: top.y / 2 + corner.y / 2 };
+  return {
+    ok: true as const,
+    controls: [top, right, bottom] as BoxControls,
+    corners: [top, right, corner, bottom] as Corners,
+    center,
+    horizontal,
+  };
+}
+
+export type TextBoxFrame = Extract<
+  ReturnType<typeof resolveTextBox>,
+  { ok: true }
+>;
+type BoxedTextGeometry = {
+  ok: true;
+  box: TextBoxFrame;
+  leader?: { tip: Point; attach: Point };
+};
+
+export function resolveBoxedText(
+  kind: BoxedTextKind,
+  points: Point[],
+): BoxedTextGeometry | { ok: false; message: string } {
+  const tip = kind === "callout" ? points[0] : undefined;
+  const box = resolveTextBox(kind === "callout" ? points.slice(1) : points);
+  if (!box.ok) return box;
+  if (!tip) return { ok: true, box };
+  const [top, , corner] = box.corners;
+  const { center } = box;
   const left = Math.min(top.x, corner.x),
     low = Math.min(top.y, corner.y),
     high = Math.max(top.y, corner.y),
@@ -39,7 +70,6 @@ export function resolveCallout(points: Point[]) {
       ok: false as const,
       message: "Place the leader tip outside the text box.",
     };
-  const center = { x: top.x / 2 + corner.x / 2, y: top.y / 2 + corner.y / 2 };
   const dx = tip.x - center.x,
     dy = tip.y - center.y;
   if (!Number.isFinite(dx) || !Number.isFinite(dy))
@@ -54,21 +84,19 @@ export function resolveCallout(points: Point[]) {
       ? { x: dx < 0 ? left : far, y: center.y + dy * tx }
       : { x: center.x + dx * ty, y: dy < 0 ? low : high };
   return {
-    ok: true as const,
-    controls: [tip, top, right, bottom] as Controls,
-    corners: [top, right, corner, bottom] as Corners,
-    attach,
-    center,
-    horizontal,
+    ok: true,
+    box,
+    leader: { tip, attach },
   };
 }
 
-export function calloutFromCorners(
-  tip: Point,
-  a: Point,
+export function boxedTextFromCorners(
+  kind: BoxedTextKind,
+  staged: Point[],
   b: Point,
   frame: Frame,
-): Controls {
+): Point[] {
+  const a = staged.at(-1)!;
   const [ax, ay] = frame.convertToViewportPoint(a.x, a.y),
     [bx, by] = frame.convertToViewportPoint(b.x, b.y);
   const left = Math.min(ax, bx),
@@ -79,46 +107,56 @@ export function calloutFromCorners(
     const [px, py] = frame.convertToPdfPoint(x, y);
     return { x: px, y: py };
   };
-  return [tip, pdf(left, top), pdf(right, top), pdf(left, bottom)];
+  const box = [pdf(left, top), pdf(right, top), pdf(left, bottom)];
+  return kind === "callout" ? [staged[0], ...box] : box;
 }
 
-type Geometry = Extract<ReturnType<typeof resolveCallout>, { ok: true }>;
+function withBoxControls(geometry: BoxedTextGeometry, box: BoxControls) {
+  return geometry.leader ? [geometry.leader.tip, ...box] : box;
+}
 
-export function moveCalloutHandle(
-  geometry: Geometry,
-  handle: CalloutHandle,
+export function boxedTextBoundsPoints(geometry: BoxedTextGeometry) {
+  return geometry.leader
+    ? [geometry.leader.tip, ...geometry.box.corners]
+    : geometry.box.corners;
+}
+
+export function moveBoxedTextHandle(
+  geometry: BoxedTextGeometry,
+  handle: BoxedTextHandle,
   to: Point,
-): Controls {
-  const [tip, top, right, bottom] = geometry.controls;
-  if (handle === "tip") return [to, top, right, bottom];
+): Point[] {
+  const { box, leader } = geometry;
+  const [top, right, bottom] = box.controls;
+  if (handle === "tip") return leader ? [to, ...box.controls] : box.controls;
   if (handle === "box") {
-    const dx = to.x - geometry.center.x,
-      dy = to.y - geometry.center.y;
+    const dx = to.x - box.center.x,
+      dy = to.y - box.center.y;
     const move = ({ x, y }: Point) => ({ x: x + dx, y: y + dy });
-    return [tip, move(top), move(right), move(bottom)];
+    return withBoxControls(geometry, [move(top), move(right), move(bottom)]);
   }
-  const nextRight = geometry.horizontal
+  const nextRight = box.horizontal
     ? { x: to.x, y: top.y }
     : { x: top.x, y: to.y };
-  const nextBottom = geometry.horizontal
+  const nextBottom = box.horizontal
     ? { x: top.x, y: to.y }
     : { x: to.x, y: top.y };
   // A resize can collapse at its anchor, but it cannot reverse reading order.
   const sameDirection = (old: number, next: number, origin: number) =>
     Math.sign(old - origin) === Math.sign(next - origin);
   if (
-    !(geometry.horizontal
+    !(box.horizontal
       ? sameDirection(right.x, nextRight.x, top.x) &&
         sameDirection(bottom.y, nextBottom.y, top.y)
       : sameDirection(right.y, nextRight.y, top.y) &&
         sameDirection(bottom.x, nextBottom.x, top.x))
   )
-    return [tip, top, top, top];
-  return [tip, top, nextRight, nextBottom];
+    return withBoxControls(geometry, [top, top, top]);
+  return withBoxControls(geometry, [top, nextRight, nextBottom]);
 }
 
-export function calloutPaperBox(
-  geometry: Geometry,
+export function textBoxPaperFrame(
+  geometry: TextBoxFrame,
   project: (point: Point) => Point,
 ) {
   const [top, right, , bottom] = geometry.corners.map(project);
@@ -138,18 +176,17 @@ export function calloutPaperBox(
   };
 }
 
-export function resizeCalloutHeight(
-  geometry: Geometry,
+export function resizeBoxedTextHeight(
+  geometry: BoxedTextGeometry,
   factor: number,
-): Controls {
-  const [tip, top, right, bottom] = geometry.controls;
-  return [
-    tip,
+): Point[] {
+  const [top, right, bottom] = geometry.box.controls;
+  return withBoxControls(geometry, [
     top,
     right,
     {
       x: top.x + (bottom.x - top.x) * factor,
       y: top.y + (bottom.y - top.y) * factor,
     },
-  ];
+  ]);
 }

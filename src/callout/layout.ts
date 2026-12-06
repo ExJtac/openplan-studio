@@ -1,6 +1,6 @@
 import type { Font, Glyph } from "@pdf-lib/fontkit";
-import type { CalloutStyle } from "../model";
-import type { CalloutFonts } from "./fonts";
+import type { BoxedTextStyle } from "../model";
+import type { BoxedTextFonts } from "./fonts";
 
 type Ink = { path: string; x: number; y: number; scale: number };
 type LayoutIssue = {
@@ -24,9 +24,9 @@ type Shape = {
 };
 type TextShape = { ok: true; shape: Shape } | { ok: false; glyph: string };
 type Row = Omit<Shape, "ink"> & { pieces: { x: number; shape: Shape }[] };
-const shapeCaches = new WeakMap<CalloutFonts, Map<string, TextShape>>();
+const shapeCaches = new WeakMap<BoxedTextFonts, Map<string, TextShape>>();
 
-function shapeText(fonts: CalloutFonts, text: string): TextShape {
+function shapeText(fonts: BoxedTextFonts, text: string): TextShape {
   let cache = shapeCaches.get(fonts);
   if (!cache) shapeCaches.set(fonts, (cache = new Map()));
   const cached = cache.get(text);
@@ -120,9 +120,9 @@ function appendShape(row: Row, shape: Shape) {
 }
 
 function computeLayout(
-  fonts: CalloutFonts,
+  fonts: BoxedTextFonts,
   text: string,
-  style: CalloutStyle,
+  style: BoxedTextStyle,
   width: number,
   height: number,
 ) {
@@ -133,7 +133,7 @@ function computeLayout(
       requiredHeight: 0,
       issue: {
         kind: "empty",
-        message: "Enter the callout text.",
+        message: "Enter the note text.",
       } satisfies LayoutIssue,
     };
   const { fontSize, alignment } = style;
@@ -169,7 +169,7 @@ function computeLayout(
           requiredHeight: 0,
           issue: {
             kind: "unsupported",
-            message: `Callout fonts cannot render ${code}. Replace that character to apply or export the callout.`,
+            message: `Bundled fonts cannot render ${code}. Replace that character to apply or export the note.`,
           } satisfies LayoutIssue,
         };
       }
@@ -228,14 +228,14 @@ function computeLayout(
       requiredHeight: 0,
       issue: {
         kind: "width",
-        message: "Choose a readable callout text size, such as 12 pt.",
+        message: "Choose a readable text size, such as 12 pt.",
       } satisfies LayoutIssue,
     };
   const issue: LayoutIssue | undefined = tooWide
     ? {
         kind: "width",
         message:
-          "A line is too wide for the callout. Widen the box, use a smaller text size, or add a line break.",
+          "A line is too wide. Widen the box, use a smaller text size, or add a line break.",
       }
     : requiredHeight > height + 1e-8
       ? {
@@ -248,19 +248,19 @@ function computeLayout(
 }
 
 const layouts = new WeakMap<
-  CalloutStyle,
+  BoxedTextStyle,
   {
-    fonts: CalloutFonts;
+    fonts: BoxedTextFonts;
     text: string;
     width: number;
     height: number;
     layout: ReturnType<typeof computeLayout>;
   }
 >();
-export function layoutCallout(
-  fonts: CalloutFonts,
+export function layoutBoxedText(
+  fonts: BoxedTextFonts,
   text: string,
-  style: CalloutStyle,
+  style: BoxedTextStyle,
   width: number,
   height: number,
 ) {

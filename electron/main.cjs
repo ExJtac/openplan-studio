@@ -231,7 +231,7 @@ app
       const data = JSON.parse(text);
       if (
         data?.format !== "openplan-markups" ||
-        ![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12].includes(data.version) ||
+        ![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].includes(data.version) ||
         !Array.isArray(data.markups)
       )
         throw new Error("Unsupported markup clipboard format");

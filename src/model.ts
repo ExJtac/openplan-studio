@@ -22,7 +22,8 @@ import {
   resolveArc,
   type SegmentArc,
 } from "./viewing/arc-segment";
-import { resolveCallout } from "./callout/geometry";
+import { boxedTextBoundsPoints, resolveBoxedText } from "./callout/geometry";
+import { isBoxedTextKind } from "./callout/markup";
 export const pointSchema = z.object({
   x: z.number().finite(),
   y: z.number().finite(),
@@ -40,6 +41,7 @@ export const kinds = [
   "highlight",
   "text",
   "callout",
+  "text-box",
   "length",
   "polyline",
   "area",
@@ -82,6 +84,13 @@ export function hasCalloutGeometry(markup: unknown): boolean {
     !!markup &&
     typeof markup === "object" &&
     ("callout" in markup || ("kind" in markup && markup.kind === "callout"))
+  );
+}
+export function hasTextBoxGeometry(markup: unknown): boolean {
+  return (
+    !!markup &&
+    typeof markup === "object" &&
+    ("textBox" in markup || ("kind" in markup && markup.kind === "text-box"))
   );
 }
 export function hasCutoutField(markup: unknown): boolean {
@@ -219,18 +228,19 @@ const captionPlacementSchema = z.object({
   alignment: z.enum(["start", "middle"]),
 });
 export type CaptionPlacement = z.infer<typeof captionPlacementSchema>;
-const calloutStyleSchema = z.object({
+const boxedTextStyleSchema = z.object({
   fontSize: z.number().positive().finite(),
   alignment: z.enum(["left", "center", "right"]),
 });
-export type CalloutStyle = z.infer<typeof calloutStyleSchema>;
+export type BoxedTextStyle = z.infer<typeof boxedTextStyleSchema>;
 export const markupSchema = z
   .object({
     id: z.string().min(1),
     page: z.number().int().nonnegative(),
     kind: z.enum(kinds),
     points: z.array(pointSchema).min(1),
-    callout: calloutStyleSchema.optional(),
+    callout: boxedTextStyleSchema.optional(),
+    textBox: boxedTextStyleSchema.optional(),
     wall: wallDimensionsSchema.optional(),
     cutouts: cuttersSchema.optional(),
     segmentArcs: z
@@ -289,7 +299,14 @@ export const markupSchema = z
       ctx.addIssue({
         code: "custom",
         path: ["callout"],
-        message: "Text box styling belongs to Callout and is required for it.",
+        message:
+          "Callout text styling is required and belongs only to Callout.",
+      });
+    if (m.kind === "text-box" ? !m.textBox : "textBox" in m)
+      ctx.addIssue({
+        code: "custom",
+        path: ["textBox"],
+        message: "Text boxes require their own text size and alignment.",
       });
     if (m.kind === "wall-area" ? !m.wall : "wall" in m)
       ctx.addIssue({
@@ -387,8 +404,8 @@ export const markupSchema = z
       }
       return;
     }
-    if (m.kind === "callout") {
-      const geometry = resolveCallout(m.points);
+    if (isBoxedTextKind(m.kind)) {
+      const geometry = resolveBoxedText(m.kind, m.points);
       if (!geometry.ok)
         ctx.addIssue({
           code: "custom",
@@ -452,11 +469,9 @@ export function withSegmentArc(
   return Object.keys(arcs).length ? arcs : undefined;
 }
 export function markupGeometryPoints(markup: Markup) {
-  if (markup.kind === "callout") {
-    const geometry = resolveCallout(markup.points);
-    return geometry.ok
-      ? [geometry.controls[0], ...geometry.corners]
-      : markup.points;
+  if (isBoxedTextKind(markup.kind)) {
+    const geometry = resolveBoxedText(markup.kind, markup.points);
+    return geometry.ok ? boxedTextBoundsPoints(geometry) : markup.points;
   }
   if (!markup.segmentArcs) return markup.points;
   return [
@@ -525,7 +540,7 @@ const sourceDocumentSchema = z.object({
   digest: z.string().regex(/^[a-f0-9]{64}$/),
   pageCount: z.number().int().positive(),
 });
-const currentProjectVersion = 20;
+const currentProjectVersion = 21;
 const currentProjectSchema = z
   .object({
     format: z.literal("openplan-studio"),
@@ -791,6 +806,16 @@ export const projectSchema = z
       if (value.version === currentProjectVersion) return value;
       const markups =
         "markups" in value && Array.isArray(value.markups) ? value.markups : [];
+      if (markups.some(hasTextBoxGeometry)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["markups"],
+          message: "Text boxes require project format 21.",
+        });
+        return z.NEVER;
+      }
+      if (value.version === 20)
+        return { ...value, version: currentProjectVersion };
       if (markups.some(hasCalloutGeometry)) {
         ctx.addIssue({
           code: "custom",
@@ -1710,11 +1735,11 @@ export function calibrationForMarkup(
   }
   const closed = closesMarkupPath(markup);
   const filled = enclosesMarkupArea(markup.kind);
-  const callout =
-    markup.kind === "callout" && markup.points.length > 1
-      ? resolveCallout(markup.points)
+  const boxed =
+    isBoxedTextKind(markup.kind) && markup.points.length > 1
+      ? resolveBoxedText(markup.kind, markup.points)
       : null;
-  if (callout && !callout.ok) throw new Error(callout.message);
+  if (boxed && !boxed.ok) throw new Error(boxed.message);
   const material = cutoutMaterial(markup);
   if (material && !material.ok) throw new Error(material.message);
   const remaining = material?.remaining;
@@ -1740,11 +1765,16 @@ export function calibrationForMarkup(
     if (!r.bounds) return true;
     const bounds = localBounds(r.bounds);
     const corner = { x: bounds.x, y: bounds.y };
-    if (callout)
+    if (boxed)
       return (
-        segmentTouchesRegion(callout.controls[0], callout.attach, bounds) ||
-        boundaryTouchesRegion(callout.corners, bounds, true) ||
-        polygonContains(callout.corners, corner)
+        (boxed.leader &&
+          segmentTouchesRegion(
+            boxed.leader.tip,
+            boxed.leader.attach,
+            bounds,
+          )) ||
+        boundaryTouchesRegion(boxed.box.corners, bounds, true) ||
+        polygonContains(boxed.box.corners, corner)
       );
     if (remaining)
       return remaining.some(
@@ -1788,8 +1818,8 @@ export function calibrationForMarkup(
   const region = touching[0].region!;
   const vertices = remaining
     ? remaining.flat(2)
-    : callout
-      ? [callout.controls[0], ...callout.corners]
+    : boxed
+      ? boxedTextBoundsPoints(boxed)
       : markup.points;
   const bounds = localBounds(region.bounds);
   return vertices.every((p) => pointInRegion(p, bounds)) &&

@@ -1,4 +1,5 @@
 import { isTextMarkupKind } from "./text-markup";
+import { isBoxedTextKind } from "./callout/markup";
 import { z } from "zod";
 import {
   markupSchema,
@@ -7,6 +8,7 @@ import {
   hasEllipseCutoutGeometry,
   hasSegmentArcField,
   hasCalloutGeometry,
+  hasTextBoxGeometry,
   isDedicatedArc,
   usesWallArea,
   hasRiseDropField,
@@ -29,7 +31,7 @@ import {
   type Frame,
 } from "./markup-editing";
 export function drawingOnlyToolKind(kind: Markup["kind"]) {
-  return kind === "callout" || isTextMarkupKind(kind);
+  return isBoxedTextKind(kind) || isTextMarkupKind(kind);
 }
 export const savedToolSchema = z
   .object({
@@ -48,7 +50,7 @@ export const savedToolSchema = z
       ctx.addIssue({
         code: "custom",
         message:
-          "Groups, collections, text annotations and callouts require drawing mode.",
+          "Groups, collections, text annotations, callouts and text boxes require drawing mode.",
       });
     if (
       tool.markups.some((m) => m.page !== 0) ||
@@ -100,11 +102,20 @@ export const toolLibrarySchema = z
       z.literal(9),
       z.literal(10),
       z.literal(11),
+      z.literal(12),
     ]),
     sets: z.array(toolSetSchema).min(1),
   })
   .superRefine((library, ctx) => {
     const tools = library.sets.flatMap((s) => s.tools);
+    if (
+      library.version < 12 &&
+      tools.some((tool) => tool.markups.some(hasTextBoxGeometry))
+    )
+      ctx.addIssue({
+        code: "custom",
+        message: "Text boxes require tool library version 12.",
+      });
     if (
       library.version < 11 &&
       tools.some((tool) => tool.markups.some(hasCalloutGeometry))
@@ -194,13 +205,13 @@ export const toolLibrarySchema = z
     if (new Set(tools.map((t) => t.id)).size !== tools.length)
       ctx.addIssue({ code: "custom", message: "Tool IDs must be unique." });
   })
-  .transform((library) => ({ ...library, version: 11 as const }));
+  .transform((library) => ({ ...library, version: 12 as const }));
 export type ToolLibrary = z.infer<typeof toolLibrarySchema>;
 export const toolLibraryKey = "openplan.tool-library.v1";
 export function emptyToolLibrary(): ToolLibrary {
   return {
     format: "openplan-tools",
-    version: 11,
+    version: 12,
     sets: [
       {
         id: crypto.randomUUID(),

@@ -21,9 +21,13 @@ import {
   saveTool,
 } from "../tool-library";
 import { projectSnapTargets } from "../viewing/markup-snapping";
-import { calloutFontFiles, type CalloutFonts } from "./fonts";
-import { calloutPaperBox, moveCalloutHandle, resolveCallout } from "./geometry";
-import { layoutCallout } from "./layout";
+import { boxedTextFontFiles, type BoxedTextFonts } from "./fonts";
+import {
+  textBoxPaperFrame,
+  moveBoxedTextHandle,
+  resolveBoxedText,
+} from "./geometry";
+import { layoutBoxedText } from "./layout";
 
 const p = (x: number, y: number) => ({ x, y });
 const style = { fontSize: 12, alignment: "left" } as const;
@@ -47,13 +51,15 @@ const mark: Markup = {
 };
 
 test("boxed callout controls, bounds and strict-scale contact follow the visible leader and box", () => {
-  const geometry = resolveCallout(mark.points);
+  const geometry = resolveBoxedText("callout", mark.points);
   if (!geometry.ok) throw new Error(geometry.message);
-  expect(geometry.corners[2]).toEqual(p(158, 24));
-  expect(geometry.attach.x).toBe(34);
-  expect(geometry.attach.y).toBeGreaterThan(52);
+  expect(geometry.box.corners[2]).toEqual(p(158, 24));
+  expect(geometry.leader?.attach.x).toBe(34);
+  expect(geometry.leader?.attach.y).toBeGreaterThan(52);
   expect(markupGeometryPoints(mark)).toContainEqual(p(158, 24));
-  expect(resolveCallout([p(40, 52), ...mark.points.slice(1)])).toMatchObject({
+  expect(
+    resolveBoxedText("callout", [p(40, 52), ...mark.points.slice(1)]),
+  ).toMatchObject({
     ok: false,
     message: expect.stringContaining("outside"),
   });
@@ -68,17 +74,20 @@ test("boxed callout controls, bounds and strict-scale contact follow the visible
   );
   expect(markupSchema.safeParse({ ...mark, kind: "path" }).success).toBe(false);
   expect(markupSchema.safeParse({ ...mark, text: "漢字" }).success).toBe(true);
-  expect(moveCalloutHandle(geometry, "tip", p(4, 53)).slice(1)).toEqual(
+  expect(moveBoxedTextHandle(geometry, "tip", p(4, 53)).slice(1)).toEqual(
     mark.points.slice(1),
   );
-  const centered = moveCalloutHandle(geometry, "box", p(100, 50));
+  const centered = moveBoxedTextHandle(geometry, "box", p(100, 50));
   expect(centered[0]).toEqual(mark.points[0]);
-  expect(resolveCallout(centered)).toMatchObject({
+  expect(resolveBoxedText("callout", centered)).toMatchObject({
     ok: true,
-    center: p(100, 50),
+    box: { center: p(100, 50) },
   });
   expect(
-    resolveCallout(moveCalloutHandle(geometry, "corner", p(24, 46))).ok,
+    resolveBoxedText(
+      "callout",
+      moveBoxedTextHandle(geometry, "corner", p(24, 46)),
+    ).ok,
   ).toBe(false);
   const snap = projectSnapTargets([mark], ({ x, y }) => p(x, y), 200, 200);
   expect(
@@ -120,17 +129,17 @@ test("the bundled faces shape the actual diameter sign, preserve line boxes and 
     fontkit.create(
       readFileSync(
         new URL(
-          `../../public/fonts/${calloutFontFiles[index]}`,
+          `../../public/fonts/${boxedTextFontFiles[index]}`,
           import.meta.url,
         ),
       ),
     );
-  const fonts: CalloutFonts = [load(0), load(1)];
+  const fonts: BoxedTextFonts = [load(0), load(1)];
   expect(fonts[0].hasGlyphForCodePoint(0x2300)).toBe(false);
   expect(fonts[1].hasGlyphForCodePoint(0x2300)).toBe(true);
   const actualDiameter = fonts[1].glyphForCodePoint(0x2300).path.toSVG();
   const substituted = fonts[0].glyphForCodePoint(0xd8).path.toSVG();
-  const layout = layoutCallout(fonts, authored, style, 200, 120);
+  const layout = layoutBoxedText(fonts, authored, style, 200, 120);
   expect(layout.issue).toBeUndefined();
   expect(layout.rows).toHaveLength(4);
   expect(layout.ink[0].path).toBe(actualDiameter);
@@ -146,26 +155,27 @@ test("the bundled faces shape the actual diameter sign, preserve line boxes and 
     ),
   ).toBe(true);
   expect(
-    layoutCallout(fonts, "Cable routing points", style, 70, 120).rows.length,
+    layoutBoxedText(fonts, "Cable routing points", style, 70, 120).rows.length,
   ).toBeGreaterThan(1);
-  const overHeight = layoutCallout(fonts, authored, style, 200, 22);
+  const overHeight = layoutBoxedText(fonts, authored, style, 200, 22);
   expect(overHeight.issue?.kind).toBe("height");
   expect(overHeight.ink).toEqual(layout.ink);
   expect(
-    layoutCallout(fonts, authored, style, 200, overHeight.requiredHeight).issue,
+    layoutBoxedText(fonts, authored, style, 200, overHeight.requiredHeight)
+      .issue,
   ).toBeUndefined();
   expect(
-    layoutCallout(fonts, "⌀20\u00a0±0.5mm", style, 18, 120).issue?.kind,
+    layoutBoxedText(fonts, "⌀20\u00a0±0.5mm", style, 18, 120).issue?.kind,
   ).toBe("width");
-  expect(layoutCallout(fonts, "⌀20 📏", style, 200, 120)).toMatchObject({
+  expect(layoutBoxedText(fonts, "⌀20 📏", style, 200, 120)).toMatchObject({
     ink: [],
     issue: { kind: "unsupported", message: expect.stringContaining("U+1F4CF") },
   });
   expect(
-    layoutCallout(fonts, "Tall", { ...style, fontSize: 1e308 }, 200, 120).ink,
+    layoutBoxedText(fonts, "Tall", { ...style, fontSize: 1e308 }, 200, 120).ink,
   ).toEqual([]);
   expect(
-    layoutCallout(fonts, "Tiny", { ...style, fontSize: 1e-30 }, 200, 120).ink,
+    layoutBoxedText(fonts, "Tiny", { ...style, fontSize: 1e-30 }, 200, 120).ink,
   ).toEqual([]);
 });
 
@@ -178,7 +188,7 @@ test("new containers preserve Callout geometry, exact text and physical type set
     segmentArcs: { 0: { midpoint: p(30, 20), halfSweep: 0.8 } },
   };
   delete arc.callout;
-  expect(projectSchema.parse(project).version).toBe(20);
+  expect(projectSchema.parse(project).version).toBe(21);
   expect(projectSchema.safeParse({ ...project, version: 19 }).success).toBe(
     false,
   );
@@ -189,18 +199,18 @@ test("new containers preserve Callout geometry, exact text and physical type set
   const target = { transform: [0, 1, 1, 0, 0, 0], width: 300, height: 300 };
   const transformed = transformMarkupCoordinates(mark, [0, 2, -3, 0, 100, 200]);
   expect(
-    calloutPaperBox(
+    textBoxPaperFrame(
       (() => {
-        const g = resolveCallout(transformed.points);
+        const g = resolveBoxedText("callout", transformed.points);
         if (!g.ok) throw new Error(g.message);
-        return g;
+        return g.box;
       })(),
       (point) => point,
     ),
   ).toMatchObject({ width: 248, height: 168 });
   expect(transformed.callout).toEqual(style);
   const clipboard = JSON.parse(copyMarkups(project, [mark], source));
-  expect(clipboard.version).toBe(12);
+  expect(clipboard.version).toBe(13);
   expect(() =>
     pasteMarkups(JSON.stringify({ ...clipboard, version: 11 }), target, 1),
   ).toThrow(/unsupported/);
@@ -221,7 +231,7 @@ test("new containers preserve Callout geometry, exact text and physical type set
   const tool = saveTool("Clearance", project, [mark], source);
   expect(tool.mode).toBe("drawing");
   set.tools = [tool];
-  expect(library.version).toBe(11);
+  expect(library.version).toBe(12);
   expect(() =>
     parseToolLibrary(JSON.stringify({ ...library, version: 10 })),
   ).toThrow(/supported/);
@@ -256,7 +266,7 @@ test("new containers preserve Callout geometry, exact text and physical type set
     p(120, 160),
     { kind: "auto" },
   );
-  expect(resolveCallout(placed.points).ok).toBe(true);
+  expect(resolveBoxedText("callout", placed.points).ok).toBe(true);
   expect(placed).toMatchObject({ text: authored, callout: style, page: 1 });
   expect(placed.calibration).toBeUndefined();
 });
@@ -292,7 +302,7 @@ test("bound Callout metadata leaves inferred page scales to measurements and pre
   const key = PDFName.of("OpenPlan");
   const data = JSON.parse(stamp.lookup(key, PDFHexString).decodeText());
   expect(data).toMatchObject({
-    version: 13,
+    version: 14,
     markup: { text: authored, calibration: { kind: "imported", scale: null } },
   });
   expect(

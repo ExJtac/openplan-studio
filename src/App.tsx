@@ -11,8 +11,19 @@ import RiseDropProperties from "./viewing/RiseDropProperties";
 import CutoutProperties from "./viewing/CutoutProperties";
 import CurvedPolylengthProperties from "./viewing/CurvedPolylengthProperties";
 import { fitArcThroughPoint } from "./viewing/arc-segment";
-import CalloutDialog, { CalloutProperties } from "./callout/CalloutDialog";
-import { calloutFromCorners, resolveCallout } from "./callout/geometry";
+import BoxedTextDialog, {
+  BoxedTextProperties,
+  type BoxedTextEdit,
+} from "./callout/CalloutDialog";
+import { boxedTextFromCorners, resolveBoxedText } from "./callout/geometry";
+import {
+  boxedTextLabel,
+  boxedTextMarkup,
+  boxedTextStyleUpdate,
+  isBoxedTextKind,
+  type BoxedTextKind,
+  type BoxedTextMarkup,
+} from "./callout/markup";
 import WallDimensionsDialog, {
   WallAreaProperties,
 } from "./viewing/WallDimensionsDialog";
@@ -105,6 +116,7 @@ import {
   Highlighter,
   Type,
   MessageSquareText,
+  TextCursorInput,
   Ruler,
   Radius,
   Diameter,
@@ -174,7 +186,6 @@ import {
   type Unit,
   type CropBox,
   type WallDimensions,
-  type CalloutStyle,
 } from "./model";
 import { demoPDF, openPDF, exportPDF } from "./pdf";
 import {
@@ -234,6 +245,7 @@ const tools = [
   ["highlight", "Highlight", Highlighter],
   ["text", "Text", Type],
   ["callout", "Callout", MessageSquareText],
+  ["text-box", "Text box", TextCursorInput],
   ["polygon", "Polygon", Pentagon],
   ["path", "Path", Spline],
   ["length", "Length", Ruler],
@@ -247,18 +259,21 @@ const tools = [
   ["volume", "Volume", Box],
   ["wall-area", "Wall area", BrickWall],
 ] as const;
-const arcPlacementSteps = [
-  "Choose the start point",
-  "Choose a point on the arc",
-  "Choose the end point",
-];
-const calloutPlacementSteps = [
-  "Choose the leader tip",
+const boxCornerSteps = [
   "Choose the first text box corner",
   "Choose the opposite text box corner",
 ];
-const fixedPlacement = (tool: Tool) => tool === "arc" || tool === "callout";
-type StyledCallout = Markup & { callout: CalloutStyle };
+const placementSteps = {
+  arc: [
+    "Choose the start point",
+    "Choose a point on the arc",
+    "Choose the end point",
+  ],
+  callout: ["Choose the leader tip", ...boxCornerSteps],
+  "text-box": boxCornerSteps,
+};
+const fixedPlacement = (tool: Tool): tool is "arc" | BoxedTextKind =>
+  tool === "arc" || isBoxedTextKind(tool);
 
 function fitArcPlacement(draft: Markup, end: Point): Markup | null {
   if (draft.points.length !== 2) return null;
@@ -304,8 +319,8 @@ export default function App({
     page: number;
     base: DocumentSnapshot;
   } | null>(null);
-  const [calloutSession, setCalloutSession] = useState<{
-    markup: StyledCallout;
+  const [boxedTextSession, setBoxedTextSession] = useState<{
+    entry: BoxedTextMarkup;
     view: PageViewport;
     base: DocumentSnapshot;
     creating: boolean;
@@ -550,9 +565,9 @@ export default function App({
     open: !!wallSession,
     ready: !busy,
   });
-  const rememberCalloutInvoker = useModalInvoker({
+  const rememberBoxedTextInvoker = useModalInvoker({
     active: modalSessionActive,
-    open: !!calloutSession,
+    open: !!boxedTextSession,
     ready: !busy,
   });
   const [captionSelection, setCaptionSelection] = useState<{
@@ -1137,34 +1152,36 @@ export default function App({
   );
   const selectedMarkup =
     selectedMarkups.length === 1 ? selectedMarkups[0] : undefined;
-  const selectedCallout =
-    selectedMarkup?.kind === "callout" && selectedMarkup.callout
-      ? { ...selectedMarkup, callout: selectedMarkup.callout }
-      : undefined;
-  const currentCalloutSession =
-    calloutSession &&
+  const selectedBoxedText = boxedTextMarkup(selectedMarkup);
+  const currentBoxedTextSession =
+    boxedTextSession &&
     active &&
     !blocked &&
-    calloutSession.markup.page === page &&
-    isCurrentSnapshot(calloutSession.base) &&
-    (calloutSession.creating
-      ? tool === "callout"
-      : selectedCallout?.id === calloutSession.markup.id)
-      ? calloutSession
+    boxedTextSession.entry.markup.page === page &&
+    isCurrentSnapshot(boxedTextSession.base) &&
+    (boxedTextSession.creating
+      ? tool === boxedTextSession.entry.kind
+      : selectedBoxedText?.markup.id === boxedTextSession.entry.markup.id)
+      ? boxedTextSession
       : null;
   useLayoutEffect(() => {
-    if (calloutSession && !currentCalloutSession) setCalloutSession(null);
-  }, [calloutSession, currentCalloutSession]);
-  const openCalloutDialog = (markup: StyledCallout, creating: boolean) => {
+    if (boxedTextSession && !currentBoxedTextSession) setBoxedTextSession(null);
+  }, [boxedTextSession, currentBoxedTextSession]);
+  const openBoxedTextDialog = (entry: BoxedTextMarkup, creating: boolean) => {
     if (busyRef.current || !paperView || !active || blocked) return;
-    rememberCalloutInvoker();
-    setCalloutSession({ markup, creating, view: paperView, base: capture() });
+    rememberBoxedTextInvoker();
+    setBoxedTextSession({ entry, creating, view: paperView, base: capture() });
   };
-  const applyCallout = (markup: StyledCallout) => {
-    if (busyRef.current || !currentCalloutSession) return;
-    const initial = currentCalloutSession.markup;
-    if (currentCalloutSession.creating) {
-      const checked = markupSchema.safeParse(markup);
+  const applyBoxedText = ({ text, points, style }: BoxedTextEdit) => {
+    if (busyRef.current || !currentBoxedTextSession) return;
+    const {
+      kind,
+      markup: initial,
+      style: initialStyle,
+    } = currentBoxedTextSession.entry;
+    const update = { text, points, ...boxedTextStyleUpdate(kind, style) };
+    if (currentBoxedTextSession.creating) {
+      const checked = markupSchema.safeParse({ ...initial, ...update });
       if (!checked.success) {
         reportError(new Error(checked.error.issues[0].message));
         return;
@@ -1172,21 +1189,14 @@ export default function App({
       appendMarkups([checked.data]);
       setTool("select");
     } else if (
-      markup.text !== initial.text ||
-      markup.points !== initial.points ||
-      markup.callout.fontSize !== initial.callout.fontSize ||
-      markup.callout.alignment !== initial.callout.alignment
+      text !== initial.text ||
+      points !== initial.points ||
+      style.fontSize !== initialStyle.fontSize ||
+      style.alignment !== initialStyle.alignment
     ) {
-      if (
-        !editMarkup(initial.id, {
-          text: markup.text,
-          points: markup.points,
-          callout: markup.callout,
-        })
-      )
-        return;
+      if (!editMarkup(initial.id, update)) return;
     }
-    setCalloutSession(null);
+    setBoxedTextSession(null);
   };
   const wallSessionCurrent =
     !!wallSession &&
@@ -1863,33 +1873,28 @@ export default function App({
     }
   };
   const start = (p: Point) => {
-    if (tool === "callout") {
+    if (isBoxedTextKind(tool)) {
       const current = draftRef.current;
       if (!current) {
         setWorkingDraft({
           ...createMarkup(p),
           text: "",
-          callout: { fontSize: 12, alignment: "left" },
+          ...boxedTextStyleUpdate(tool, { fontSize: 12, alignment: "left" }),
         });
-      } else if (current.points.length === 1) {
+      } else if (current.points.length < fixedVertexCounts[tool]! - 1) {
         setWorkingDraft({ ...current, points: [...current.points, p] });
-      } else if (paperView && current.callout) {
-        const points = calloutFromCorners(
-          current.points[0],
-          current.points[1],
-          p,
-          paperView,
-        );
-        const geometry = resolveCallout(points);
+      } else if (paperView) {
+        const points = boxedTextFromCorners(tool, current.points, p, paperView);
+        const geometry = resolveBoxedText(tool, points);
         if (!geometry.ok) {
           setPlacementError(geometry.message);
           return;
         }
-        openCalloutDialog(
-          { ...current, points, callout: current.callout },
-          true,
-        );
-        setWorkingDraft(null);
+        const entry = boxedTextMarkup({ ...current, points });
+        if (entry) {
+          openBoxedTextDialog(entry, true);
+          setWorkingDraft(null);
+        }
       }
       return;
     }
@@ -2329,13 +2334,15 @@ export default function App({
       ? hoverPoint
         ? fitArcPlacement(draft, hoverPoint)
         : null
-      : draft?.kind === "callout"
-        ? hoverPoint && draft.points.length === 2 && paperView
+      : draft && isBoxedTextKind(draft.kind)
+        ? hoverPoint &&
+          draft.points.length === fixedVertexCounts[draft.kind]! - 1 &&
+          paperView
           ? {
               ...draft,
-              points: calloutFromCorners(
-                draft.points[0],
-                draft.points[1],
+              points: boxedTextFromCorners(
+                draft.kind,
+                draft.points,
                 hoverPoint,
                 paperView,
               ),
@@ -3274,14 +3281,12 @@ export default function App({
           </div>
           {doc && fixedPlacement(tool) && (
             <output
-              aria-label={
-                tool === "arc" ? "Arc placement" : "Callout placement"
-              }
+              aria-label={`${tool === "arc" ? "Arc" : boxedTextLabel[tool]} placement`}
               className="properties staged-placement"
             >
               <strong>
                 {
-                  (tool === "arc" ? arcPlacementSteps : calloutPlacementSteps)[
+                  placementSteps[tool][
                     draft?.kind === tool ? draft.points.length : 0
                   ]
                 }
@@ -3362,15 +3367,15 @@ export default function App({
                   }}
                 />
               </label>
-              {selectedCallout ? (
-                <CalloutProperties
-                  markup={selectedCallout}
+              {selectedBoxedText ? (
+                <BoxedTextProperties
+                  entry={selectedBoxedText}
                   view={paperView}
                   disabled={!!busy || !paperView}
-                  onEdit={() => openCalloutDialog(selectedCallout, false)}
+                  onEdit={() => openBoxedTextDialog(selectedBoxedText, false)}
                 />
               ) : (
-                tool !== "callout" && (
+                !isBoxedTextKind(tool) && (
                   <label>
                     Label / comment
                     <textarea
@@ -3639,15 +3644,17 @@ export default function App({
                     ? "Click start, through, then end. Backspace removes the last point. Escape cancels."
                     : tool === "callout"
                       ? "Click the tip and two opposite box corners. Backspace removes the last point. Escape cancels."
-                      : vertexTools.has(tool)
-                        ? "Click each vertex; double-click, Enter or Finish completes it. Backspace removes the last point. Shift snaps to 45°. Hold Space or the middle mouse button to pan. Escape cancels."
-                        : tool === "hand"
-                          ? "Drag to pan. H selects Hand; Space + drag or middle-button drag pans from other tools. Ctrl/Cmd toggles the mouse wheel mode."
-                          : tool === "text"
-                            ? "Enter your text in Label / comment, then click the drawing."
-                            : tool === "select"
-                              ? "Shift-click or drag a box to select multiple markups. Drag a selection to move it; use Delete to remove it."
-                              : "Click and drag on the drawing. Escape returns to Select."}
+                      : tool === "text-box"
+                        ? "Click two opposite box corners, then enter the note. Backspace removes the first point. Escape cancels."
+                        : vertexTools.has(tool)
+                          ? "Click each vertex; double-click, Enter or Finish completes it. Backspace removes the last point. Shift snaps to 45°. Hold Space or the middle mouse button to pan. Escape cancels."
+                          : tool === "hand"
+                            ? "Drag to pan. H selects Hand; Space + drag or middle-button drag pans from other tools. Ctrl/Cmd toggles the mouse wheel mode."
+                            : tool === "text"
+                              ? "Enter your text in Label / comment, then click the drawing."
+                              : tool === "select"
+                                ? "Shift-click or drag a box to select multiple markups. Drag a selection to move it; use Delete to remove it."
+                                : "Click and drag on the drawing. Escape returns to Select."}
             </p>
             <label>
               Mouse wheel
@@ -3761,7 +3768,9 @@ export default function App({
                         ? "Wall area"
                         : m.kind === "arc"
                           ? "Arc"
-                          : m.kind)}
+                          : isBoxedTextKind(m.kind)
+                            ? boxedTextLabel[m.kind]
+                            : m.kind)}
                     {m.groupPath && (
                       <small className="group-label">
                         {m.groupPath.map((g) => g.name).join(" / ")}
@@ -3862,15 +3871,15 @@ export default function App({
           onClose={() => setWallSession(null)}
         />
       )}
-      {currentCalloutSession && (
-        <CalloutDialog
-          key={currentCalloutSession.markup.id}
-          markup={currentCalloutSession.markup}
-          creating={currentCalloutSession.creating}
-          view={currentCalloutSession.view}
+      {currentBoxedTextSession && (
+        <BoxedTextDialog
+          key={currentBoxedTextSession.entry.markup.id}
+          entry={currentBoxedTextSession.entry}
+          creating={currentBoxedTextSession.creating}
+          view={currentBoxedTextSession.view}
           busy={!!busy}
-          onApply={applyCallout}
-          onClose={() => setCalloutSession(null)}
+          onApply={applyBoxedText}
+          onClose={() => setBoxedTextSession(null)}
         />
       )}
       {busy && <div className="busy-shield" aria-label={busy} />}

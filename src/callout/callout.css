@@ -1,34 +1,34 @@
-.callout-modal {
+.boxed-text-modal {
   width: min(430px, calc(100vw - 42px));
   max-height: calc(100vh - 42px);
   overflow: auto;
 }
-.callout-fields,
-.callout-properties {
+.boxed-text-fields,
+.boxed-text-properties {
   display: grid;
   gap: 8px;
   min-inline-size: 0;
 }
-.callout-fields {
+.boxed-text-fields {
   padding: 0;
   border: 0;
 }
-.callout-fields label {
+.boxed-text-fields label {
   min-width: 0;
 }
-.callout-fields textarea {
+.boxed-text-fields textarea {
   width: 100%;
 }
-.callout-fields button,
-.callout-properties button {
+.boxed-text-fields button,
+.boxed-text-properties button {
   justify-self: start;
 }
-.callout-properties p,
-.callout-fields p {
+.boxed-text-properties p,
+.boxed-text-fields p {
   margin: 0;
   overflow-wrap: anywhere;
 }
-.callout-dialog-error,
-.callout-properties p {
+.boxed-text-dialog-error,
+.boxed-text-properties p {
   color: #b33730;
 }

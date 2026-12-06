@@ -14,6 +14,7 @@ import {
   hasEllipseCutoutGeometry,
   hasSegmentArcField,
   hasCalloutGeometry,
+  hasTextBoxGeometry,
   isDedicatedArc,
   markupGeometryPoints,
   usesWallArea,
@@ -91,10 +92,16 @@ const clipboardSchema = z
       z.literal(10),
       z.literal(11),
       z.literal(12),
+      z.literal(13),
     ]),
     markups: z.array(markupSchema).min(1),
   })
   .superRefine((data, ctx) => {
+    if (data.version < 13 && data.markups.some(hasTextBoxGeometry))
+      ctx.addIssue({
+        code: "custom",
+        message: "Text boxes require clipboard version 13.",
+      });
     if (data.version < 12 && data.markups.some(hasCalloutGeometry))
       ctx.addIssue({
         code: "custom",
@@ -187,7 +194,7 @@ export function copyMarkups(project: Project, marks: Markup[], frame: Frame) {
   return JSON.stringify(
     clipboardSchema.parse({
       format: "openplan-markups",
-      version: 12,
+      version: 13,
       markups: captureMarkups(project, marks, frame),
     }),
   );

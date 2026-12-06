@@ -1,27 +1,27 @@
 import type { Font } from "@pdf-lib/fontkit";
 import { useEffect, useSyncExternalStore } from "react";
 
-export type CalloutFonts = readonly [Font, Font];
+export type BoxedTextFonts = readonly [Font, Font];
 type FontState =
   | { state: "idle" | "loading" }
   | { state: "error"; message: string }
-  | { state: "ready"; fonts: CalloutFonts };
+  | { state: "ready"; fonts: BoxedTextFonts };
 
-export const calloutFontFiles = [
+export const boxedTextFontFiles = [
   "NotoSans-Regular.ttf",
   "NotoSansSymbols-Regular.ttf",
 ] as const;
 const listeners = new Set<() => void>();
 let snapshot: FontState = { state: "idle" };
-let pending: Promise<CalloutFonts> | undefined;
+let pending: Promise<BoxedTextFonts> | undefined;
 const fontError =
-  "Callout fonts could not load. Retry from the Callout editor, or reinstall OpenPlan Studio if the error persists.";
+  "Text fonts could not load. Retry from the text editor, or reinstall OpenPlan Studio if the error persists.";
 
 function publish(next: FontState) {
   snapshot = next;
   for (const listener of listeners) listener();
 }
-export function calloutFontSnapshot() {
+export function boxedTextFontSnapshot() {
   return snapshot;
 }
 function subscribe(listener: () => void) {
@@ -31,7 +31,7 @@ function subscribe(listener: () => void) {
   };
 }
 
-export function loadCalloutFonts(retry = false): Promise<CalloutFonts> {
+export function loadBoxedTextFonts(retry = false): Promise<BoxedTextFonts> {
   if (snapshot.state === "ready") return Promise.resolve(snapshot.fonts);
   if (pending) return pending;
   if (snapshot.state === "error" && !retry)
@@ -43,11 +43,11 @@ export function loadCalloutFonts(retry = false): Promise<CalloutFonts> {
   };
   pending = Promise.all([
     import("@pdf-lib/fontkit"),
-    read(calloutFontFiles[0]),
-    read(calloutFontFiles[1]),
+    read(boxedTextFontFiles[0]),
+    read(boxedTextFontFiles[1]),
   ])
     .then(([{ default: fontkit }, regular, symbols]) => {
-      const fonts: CalloutFonts = [
+      const fonts: BoxedTextFonts = [
         fontkit.create(regular),
         fontkit.create(symbols),
       ];
@@ -55,7 +55,7 @@ export function loadCalloutFonts(retry = false): Promise<CalloutFonts> {
         !fonts[0].hasGlyphForCodePoint(0x41) ||
         !fonts[1].hasGlyphForCodePoint(0x2300)
       )
-        throw new Error("Unexpected bundled Callout font coverage");
+        throw new Error("Unexpected bundled text font coverage");
       publish({ state: "ready", fonts });
       return fonts;
     })
@@ -70,14 +70,14 @@ export function loadCalloutFonts(retry = false): Promise<CalloutFonts> {
   return pending;
 }
 
-export function useCalloutFonts() {
+export function useBoxedTextFonts() {
   const state = useSyncExternalStore(
     subscribe,
-    calloutFontSnapshot,
-    calloutFontSnapshot,
+    boxedTextFontSnapshot,
+    boxedTextFontSnapshot,
   );
   useEffect(() => {
-    void loadCalloutFonts().catch(() => {});
+    void loadBoxedTextFonts().catch(() => {});
   }, []);
   return state;
 }

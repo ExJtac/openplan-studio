@@ -32,10 +32,11 @@ import type { Cutout } from "./polygon-geometry";
 import { pointBounds, sheetMarkups } from "./markup-editing";
 import { MarkupShape, markupSegmentCommand } from "./MarkupShape";
 import {
-  moveCalloutHandle,
-  resolveCallout,
-  type CalloutHandle,
+  moveBoxedTextHandle,
+  resolveBoxedText,
+  type BoxedTextHandle,
 } from "./callout/geometry";
+import { isBoxedTextKind } from "./callout/markup";
 import {
   nearestMarkupSnap,
   projectSnapTargets,
@@ -199,7 +200,7 @@ export default function DocumentView({
     vertex?: number;
     cutout?: number;
     segment?: number;
-    calloutHandle?: CalloutHandle;
+    boxedTextHandle?: BoxedTextHandle;
     control?: { point: Point; relative: boolean; markupId: string };
     caption?: { target: CaptionTarget; placement: CaptionPlacement };
   } | null>(null);
@@ -350,7 +351,7 @@ export default function DocumentView({
     const p = sample.pdf;
     if (
       tool !== "arc" &&
-      tool !== "callout" &&
+      !isBoxedTextKind(tool) &&
       cutoutDraft?.kind !== "ellipse" &&
       e.shiftKey &&
       draftAnchor
@@ -380,7 +381,7 @@ export default function DocumentView({
       caption,
       segment,
       control,
-      calloutHandle,
+      boxedTextHandle,
     } = current;
     const sample = pointerSample(e);
     let dx = sample.pdf.x - start.x,
@@ -420,10 +421,13 @@ export default function DocumentView({
           }),
         };
       const snappedControl = result.snapped && markup.id === control?.markupId;
-      if (calloutHandle) {
-        const callout = resolveCallout(markup.points);
-        return callout.ok
-          ? { ...markup, points: moveCalloutHandle(callout, calloutHandle, p) }
+      if (boxedTextHandle && isBoxedTextKind(markup.kind)) {
+        const geometry = resolveBoxedText(markup.kind, markup.points);
+        return geometry.ok
+          ? {
+              ...markup,
+              points: moveBoxedTextHandle(geometry, boxedTextHandle, p),
+            }
           : markup;
       }
       if (segment !== undefined) {
@@ -467,7 +471,7 @@ export default function DocumentView({
       | { vertex: number; cutout?: number }
       | { caption: CaptionTarget }
       | { segment: number }
-      | { callout: CalloutHandle },
+      | { boxedText: BoxedTextHandle },
   ) => {
     if (e.button !== 0) return;
     e.preventDefault();
@@ -503,19 +507,21 @@ export default function DocumentView({
     const vertex = handle && "vertex" in handle ? handle.vertex : undefined;
     const cutout = handle && "vertex" in handle ? handle.cutout : undefined;
     const segment = handle && "segment" in handle ? handle.segment : undefined;
-    const calloutHandle =
-      handle && "callout" in handle ? handle.callout : undefined;
+    const boxedTextHandle =
+      handle && "boxedText" in handle ? handle.boxedText : undefined;
     let control: NonNullable<typeof edit.current>["control"];
-    if (calloutHandle) {
-      const callout = resolveCallout(m.points);
-      if (!callout.ok) return;
+    if (boxedTextHandle && isBoxedTextKind(m.kind)) {
+      const geometry = resolveBoxedText(m.kind, m.points);
+      if (!geometry.ok) return;
+      const anchor =
+        boxedTextHandle === "tip"
+          ? geometry.leader?.tip
+          : boxedTextHandle === "box"
+            ? geometry.box.center
+            : geometry.box.corners[2];
+      if (!anchor) return;
       control = {
-        point:
-          calloutHandle === "tip"
-            ? callout.controls[0]
-            : calloutHandle === "box"
-              ? callout.center
-              : callout.corners[2],
+        point: anchor,
         relative: true,
         markupId: m.id,
       };
@@ -546,7 +552,7 @@ export default function DocumentView({
       vertex,
       cutout,
       segment,
-      calloutHandle,
+      boxedTextHandle,
       control,
       caption,
     };
@@ -557,19 +563,33 @@ export default function DocumentView({
       ? (preview.find((m) => m.id === selected[0]) ??
         visibleMarkups.find((m) => m.id === selected[0]))
       : undefined;
-  const committedCallout =
-    selectedShape?.kind === "callout"
+  const committedBoxedText =
+    selectedShape && isBoxedTextKind(selectedShape.kind)
       ? visibleMarkups.find((m) => m.id === selectedShape.id)
       : undefined;
-  const previewCallout =
-    selectedShape?.kind === "callout"
-      ? resolveCallout(selectedShape.points)
+  const previewBoxedText =
+    selectedShape && isBoxedTextKind(selectedShape.kind)
+      ? resolveBoxedText(selectedShape.kind, selectedShape.points)
       : null;
-  const selectedCallout = previewCallout?.ok
-    ? previewCallout
-    : committedCallout
-      ? resolveCallout(committedCallout.points)
+  const selectedBoxedText = previewBoxedText?.ok
+    ? previewBoxedText
+    : committedBoxedText && isBoxedTextKind(committedBoxedText.kind)
+      ? resolveBoxedText(committedBoxedText.kind, committedBoxedText.points)
       : null;
+  const boxedHandles: [BoxedTextHandle, string, Point][] = [];
+  if (selectedBoxedText?.ok) {
+    if (selectedBoxedText.leader) {
+      boxedHandles.push(
+        ["tip", "Move leader tip", selectedBoxedText.leader.tip],
+        ["box", "Move text box", selectedBoxedText.box.center],
+      );
+    }
+    boxedHandles.push([
+      "corner",
+      "Resize text box",
+      selectedBoxedText.box.corners[2],
+    ]);
+  }
   const selectedCutter =
     selectedCutout === undefined
       ? undefined
@@ -820,15 +840,16 @@ export default function DocumentView({
               Object.keys(candidate.segmentArcs).some(
                 (index) => !markupArc(candidate, Number(index)),
               );
-            const invalidCallout =
-              candidate?.kind === "callout" &&
-              !resolveCallout(candidate.points).ok;
+            const invalidBoxedText =
+              candidate &&
+              isBoxedTextKind(candidate.kind) &&
+              !resolveBoxedText(candidate.kind, candidate.points).ok;
             // Retain committed geometry during an invalid handle drag.
             const displayed =
               candidate &&
               (!material || material.ok) &&
               !invalidArc &&
-              !invalidCallout
+              !invalidBoxedText
                 ? candidate
                 : m;
             return (
@@ -849,7 +870,7 @@ export default function DocumentView({
           })}
           {selecting &&
             selectedShape &&
-            selectedShape.kind !== "callout" &&
+            !isBoxedTextKind(selectedShape.kind) &&
             selectedShape.points.map((p, i) => {
               if (
                 selectedShape.kind === "pen" &&
@@ -876,20 +897,13 @@ export default function DocumentView({
               );
             })}
           {selecting &&
-            committedCallout &&
-            selectedCallout?.ok &&
-            (
-              [
-                ["tip", "Move leader tip", selectedCallout.controls[0]],
-                ["box", "Move text box", selectedCallout.center],
-                ["corner", "Resize text box", selectedCallout.corners[2]],
-              ] as const
-            ).map(([handle, label, point]) => {
+            committedBoxedText &&
+            boxedHandles.map(([handle, label, point]) => {
               const position = projectPoint(point);
               return (
                 <circle
                   key={handle}
-                  data-testid={`callout-${handle}-handle`}
+                  data-testid={`${committedBoxedText.kind}-${handle}-handle`}
                   aria-label={label}
                   cx={position.x}
                   cy={position.y}
@@ -899,7 +913,7 @@ export default function DocumentView({
                   strokeWidth={1.5 / zoom}
                   style={{ cursor: handle === "box" ? "move" : "crosshair" }}
                   onPointerDown={(event) =>
-                    startEdit(event, committedCallout, { callout: handle })
+                    startEdit(event, committedBoxedText, { boxedText: handle })
                   }
                 />
               );
@@ -1024,11 +1038,7 @@ export default function DocumentView({
             return (
               <circle
                 key={index}
-                data-testid={
-                  tool === "callout"
-                    ? "callout-placement-point"
-                    : "arc-placement-point"
-                }
+                data-testid={`${tool}-placement-point`}
                 cx={p.x}
                 cy={p.y}
                 r={4 / zoom}
@@ -1043,7 +1053,7 @@ export default function DocumentView({
           {draft && (
             <MarkupShape
               markup={draft}
-              outlineOnly={draft.kind === "callout"}
+              outlineOnly={isBoxedTextKind(draft.kind)}
               projectPoint={projectPoint}
               scale={project.scales[page]}
             />
