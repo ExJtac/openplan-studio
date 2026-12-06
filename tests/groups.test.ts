@@ -143,7 +143,7 @@ test("nested group ownership, selection, rename and ungroup preserve markup geom
   expect(projectSchema.safeParse({ ...project, version: 7 }).success).toBe(
     false,
   );
-  expect(projectSchema.parse({ ...fixture(), version: 7 }).version).toBe(21);
+  expect(projectSchema.parse({ ...fixture(), version: 7 }).version).toBe(22);
   expect(
     projectSchema.parse({ ...project, markups: [project.markups[0]] })
       .markups[0].groupPath,
@@ -156,7 +156,11 @@ test("copies receive independent nested group identities and alignment moves who
   const project = nested(),
     marks = project.markups.slice(0, 3);
   const duplicate = duplicateMarkups(project, marks, frame);
-  const pasted = pasteMarkups(copyMarkups(project, marks, frame), frame, 2);
+  const pasted = pasteMarkups(
+    copyMarkups(project, marks, frame),
+    frame,
+    2,
+  ).markups;
   const groupIds = (marks: Markup[]) =>
     new Set(marks.flatMap((m) => m.groupPath?.map((g) => g.id) ?? []));
   expect(groupIds(duplicate).size).toBe(2);
@@ -177,7 +181,7 @@ test("copies receive independent nested group identities and alignment moves who
       ),
     );
   expect(
-    pasteMarkups(copyMarkups(project, [marks[0]], frame), frame, 0)[0]
+    pasteMarkups(copyMarkups(project, [marks[0]], frame), frame, 0).markups[0]
       .groupPath,
   ).toBeUndefined();
   const aligned = alignMarkups(project, project.markups, frame, "right");

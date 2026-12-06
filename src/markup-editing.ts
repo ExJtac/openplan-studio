@@ -1,3 +1,11 @@
+import {
+  clipboardImageLimits,
+  collectImageAssets,
+  hasImageMarkup,
+  imageAssetsIssue,
+  imageAssetsSchema,
+  maxImageClipboardText,
+} from "./image-markup/assets";
 import { isTextMarkupKind } from "./text-markup";
 import { withCaptionPlacement } from "./viewing/measurement-captions";
 import {
@@ -93,10 +101,26 @@ const clipboardSchema = z
       z.literal(11),
       z.literal(12),
       z.literal(13),
+      z.literal(14),
     ]),
     markups: z.array(markupSchema).min(1),
+    imageAssets: imageAssetsSchema.optional(),
   })
   .superRefine((data, ctx) => {
+    if (
+      data.version < 14 &&
+      (data.imageAssets !== undefined || data.markups.some(hasImageMarkup))
+    )
+      ctx.addIssue({
+        code: "custom",
+        message: "Images require clipboard version 14.",
+      });
+    const assetIssue = imageAssetsIssue(
+      data.markups,
+      data.imageAssets,
+      clipboardImageLimits,
+    );
+    if (assetIssue) ctx.addIssue({ code: "custom", message: assetIssue });
     if (data.version < 13 && data.markups.some(hasTextBoxGeometry))
       ctx.addIssue({
         code: "custom",
@@ -191,13 +215,25 @@ export function captureMarkups(
   }));
 }
 export function copyMarkups(project: Project, marks: Markup[], frame: Frame) {
-  return JSON.stringify(
+  const imageAssets = collectImageAssets(
+    marks,
+    project.imageAssets,
+    undefined,
+    clipboardImageLimits,
+  );
+  const content = JSON.stringify(
     clipboardSchema.parse({
       format: "openplan-markups",
-      version: 13,
+      version: 14,
       markups: captureMarkups(project, marks, frame),
+      ...(imageAssets && { imageAssets }),
     }),
   );
+  if (content.length > maxImageClipboardText)
+    throw new Error(
+      "The clipboard is too large. Copy fewer or smaller images.",
+    );
+  return content;
 }
 export function inverseFrame(frame: Frame) {
   const [a, b, c, d, e, f] = frame.transform,
@@ -214,6 +250,10 @@ export function inverseFrame(frame: Frame) {
   ];
 }
 export function pasteMarkups(text: string, frame: Frame, page: number) {
+  if (text.length > maxImageClipboardText)
+    throw new Error(
+      "The clipboard is too large. Copy fewer or smaller images.",
+    );
   let data: unknown;
   try {
     data = JSON.parse(text);
@@ -227,7 +267,10 @@ export function pasteMarkups(text: string, frame: Frame, page: number) {
     throw new Error(
       "The clipboard contains unsupported or invalid OpenPlan markup data.",
     );
-  return placePaperMarkups(parsed.data.markups, frame, page);
+  return {
+    markups: placePaperMarkups(parsed.data.markups, frame, page),
+    imageAssets: parsed.data.imageAssets,
+  };
 }
 export function placePaperMarkups(
   marks: Markup[],

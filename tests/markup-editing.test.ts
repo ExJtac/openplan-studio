@@ -88,8 +88,8 @@ test("clipboard transfer preserves physical quantities and paper geometry throug
   for (const source of frames)
     for (const target of frames) {
       const copied = copyMarkups(project, marks, source),
-        pasted = pasteMarkups(copied, target, 3);
-      const again = pasteMarkups(copied, target, 3);
+        pasted = pasteMarkups(copied, target, 3).markups;
+      const again = pasteMarkups(copied, target, 3).markups;
       expect(new Set([...pasted, ...again].map((m) => m.id)).size).toBe(12);
       for (let i = 0; i < marks.length; i++) {
         expect(pasted[i].page).toBe(3);
@@ -140,7 +140,7 @@ test("clipboard rejects invalid or unsupported data without silently inheriting 
     copyMarkups(project, [unresolved], frames[0]),
     frames[1],
     1,
-  );
+  ).markups;
   expect(measurement(pasted[0])).toBeNull();
   expect(pasted[0].calibration).toEqual({
     kind: "unresolved",

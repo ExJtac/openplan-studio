@@ -1,0 +1,212 @@
+import { expect, test } from "vitest";
+import { PNG } from "pngjs";
+import { PDFDocument, PDFDict, PDFName, PDFRawStream, PDFRef } from "pdf-lib";
+import {
+  admitImageBytes,
+  collectImageAssets,
+  imageAssetsSchema,
+  originalImageBytes,
+  verifyImageAssets,
+  maxImageBytes,
+} from "./assets";
+import { imageFrame, placeImageFrame, resizeImageFrame } from "./geometry";
+import { emptyProject, projectSchema, type Markup } from "../model";
+import { copyMarkups, pasteMarkups, type Frame } from "../markup-editing";
+import { loadProject, saveProject } from "../project";
+import {
+  emptyToolLibrary,
+  libraryWithSets,
+  parseToolLibrary,
+  saveTool,
+  writeToolLibrary,
+} from "../tool-library";
+import { linkPDFImageAsset, readPDFImageAsset } from "./pdf-assets";
+
+const frame: Frame = {
+  width: 200,
+  height: 140,
+  transform: [1, 0, 0, -1, 0, 140],
+};
+const common = (id: string): Markup => ({
+  id,
+  kind: "image",
+  imageAssetId: id,
+  points: [
+    { x: 10, y: 130 },
+    { x: 50, y: 130 },
+    { x: 10, y: 105 },
+  ],
+  page: 0,
+  color: "#000000",
+  width: 0,
+  text: "",
+  author: "",
+  status: "Open",
+  layer: "General",
+  created: "",
+  depthMeters: 0,
+});
+function sample() {
+  const image = new PNG({ width: 16, height: 10 });
+  image.data.fill(160);
+  return Uint8Array.from(PNG.sync.write(image));
+}
+
+test("admits immutable original bytes and rejects forged identities, oversized headers and animated PNGs", async () => {
+  const input = sample();
+  const expected = input.slice();
+  const pending = admitImageBytes(input);
+  input.fill(0);
+  const { asset, id } = await pending;
+  expect(originalImageBytes(asset)).toEqual(expected);
+  expect(await admitImageBytes(expected, id)).toEqual({ asset, id });
+  const forged = imageAssetsSchema.parse({ ["0".repeat(64)]: asset });
+  await expect(verifyImageAssets(forged)).rejects.toThrow(/SHA-256/);
+  const falseSize = imageAssetsSchema.parse({ [id]: { ...asset, width: 3 } });
+  await expect(verifyImageAssets(falseSize)).rejects.toThrow(/dimensions/);
+
+  const tooWide = expected.slice();
+  new DataView(tooWide.buffer).setUint32(16, 8193);
+  await expect(admitImageBytes(tooWide)).rejects.toThrow(/8,192/);
+  await expect(
+    admitImageBytes(new Uint8Array(maxImageBytes + 1)),
+  ).rejects.toThrow(/8 MiB/);
+  const apng = Buffer.concat([
+    expected.subarray(0, 33),
+    Buffer.from([0, 0, 0, 0, 97, 99, 84, 76, 0, 0, 0, 0]),
+    expected.subarray(33),
+  ]);
+  await expect(admitImageBytes(apng)).rejects.toThrow(/Animated PNG/);
+});
+
+test("preserves one exact asset across project, clipboard and drawing tools, and rejects older envelopes", async () => {
+  const source = sample();
+  const { id, asset } = await admitImageBytes(source);
+  const mark = common(id);
+  const base = emptyProject("detail.pdf");
+  const project = {
+    ...base,
+    markups: [mark, { ...mark, id: "second" }],
+    imageAssets: { [id]: asset },
+  };
+  expect(projectSchema.parse({ ...base, version: 21 }).version).toBe(22);
+  expect(projectSchema.safeParse({ ...project, version: 21 }).success).toBe(
+    false,
+  );
+  expect(projectSchema.safeParse({ ...project, imageAssets: {} }).success).toBe(
+    false,
+  );
+  expect(collectImageAssets([], project.imageAssets)).toBeUndefined();
+
+  const pdf = await PDFDocument.create();
+  pdf.addPage([200, 140]);
+  const original = await pdf.save();
+  const snapshot = await loadProject(
+    Uint8Array.from(await saveProject(project, original)).buffer,
+  );
+  expect(snapshot.pdf).toEqual(original);
+  expect(Object.keys(snapshot.project.imageAssets!)).toEqual([id]);
+  expect(originalImageBytes(snapshot.project.imageAssets![id])).toEqual(source);
+
+  const content = copyMarkups(
+    snapshot.project,
+    snapshot.project.markups,
+    frame,
+  );
+  const clipboard = JSON.parse(content);
+  expect(clipboard.version).toBe(14);
+  expect(Object.keys(clipboard.imageAssets)).toEqual([id]);
+  const pasted = pasteMarkups(
+    content,
+    { width: 200, height: 140, transform: [0, 2, 2, 0, -20, 4] },
+    2,
+  );
+  await verifyImageAssets(pasted.imageAssets);
+  expect(pasted.markups.map((m) => [m.page, m.imageAssetId])).toEqual([
+    [2, id],
+    [2, id],
+  ]);
+  expect(() =>
+    pasteMarkups(JSON.stringify({ ...clipboard, version: 13 }), frame, 0),
+  ).toThrow(/invalid/);
+
+  const library = emptyToolLibrary();
+  const tool = saveTool("Image detail", project, project.markups, frame);
+  const next = libraryWithSets(
+    library,
+    [{ ...library.sets[0], tools: [tool] }],
+    project.imageAssets,
+  );
+  expect(next.version).toBe(13);
+  expect(tool.mode).toBe("drawing");
+  expect(parseToolLibrary(JSON.stringify(next)).imageAssets).toEqual(
+    project.imageAssets,
+  );
+  expect(() =>
+    parseToolLibrary(JSON.stringify({ ...next, version: 12 })),
+  ).toThrow(/supported/);
+  expect(libraryWithSets(next, library.sets).imageAssets).toBeUndefined();
+  expect(() =>
+    writeToolLibrary(
+      {
+        setItem: () => {
+          throw new DOMException("", "QuotaExceededError");
+        },
+      },
+      next,
+    ),
+  ).toThrow(/tool library is full/);
+});
+
+test("owns ordered physical frame extrema and preserves the aspect ratio during resize", () => {
+  const viewport = {
+    convertToViewportPoint: (x: number, y: number) => [2 * y - 60, 2 * x - 40],
+    convertToPdfPoint: (x: number, y: number) => [(y + 40) / 2, (x + 60) / 2],
+  };
+  const points = placeImageFrame(
+    { x: 40, y: 100 },
+    { x: 90, y: 35 },
+    2,
+    viewport,
+  );
+  expect(points).toEqual([
+    { x: 40, y: 35 },
+    { x: 40, y: 100 },
+    { x: 72.5, y: 35 },
+  ]);
+  const result = imageFrame(points);
+  if (!result.ok) throw new Error(result.message);
+  expect(result.corners[2]).toEqual({ x: 72.5, y: 100 });
+  const next = resizeImageFrame(result, { x: 105, y: 165 });
+  expect(next[0]).toEqual(points[0]);
+  expect(next[1].y).toBeCloseTo(165);
+  expect(next[2].x).toBeCloseTo(105);
+});
+
+test("PDF dictionaries share one raw original reference and reject a changed stream", async () => {
+  const source = sample();
+  const { id, asset } = await admitImageBytes(source);
+  const pdf = await PDFDocument.create();
+  const first = pdf.context.obj({});
+  const second = pdf.context.obj({});
+  linkPDFImageAsset(first, pdf.context, id, asset);
+  linkPDFImageAsset(second, pdf.context, id, asset);
+  const key = PDFName.of("OpenPlanImageAsset");
+  const ref = first.get(key) as PDFRef;
+  expect(second.get(key)).toEqual(ref);
+  expect((pdf.context.lookup(ref) as PDFRawStream).getContents()).toEqual(
+    source,
+  );
+  expect(await readPDFImageAsset(first as PDFDict, pdf.context, id)).toEqual(
+    asset,
+  );
+  pdf.context.assign(
+    ref,
+    pdf.context.stream(new Uint8Array([1, 2, 3]), {
+      Type: "OpenPlanImageAsset",
+    }),
+  );
+  await expect(
+    readPDFImageAsset(second as PDFDict, pdf.context, id),
+  ).rejects.toThrow(/valid static PNG or JPEG/);
+});

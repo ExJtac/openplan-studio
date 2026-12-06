@@ -1,3 +1,4 @@
+import { imageFrame } from "../image-markup/geometry";
 import { closesMarkupPath } from "../measurement-geometry";
 import {
   appearanceStyle,
@@ -109,13 +110,15 @@ function pathTargets(
 function targetsForMarkup(markup: Markup): SnapTarget[] {
   const { id, kind, points } = markup;
   const style = appearanceStyle(markup);
-  if (
-    style.opacity === 0 ||
-    !(
-      style.width > 0 ||
-      (filledBoundaries.has(kind) && style.fill && style.fillOpacity > 0)
-    )
-  )
+  if (style.opacity === 0) return [];
+  if (kind === "image") {
+    const frame = imageFrame(points);
+    return frame.ok ? pathTargets(id, frame.corners, true) : [];
+  }
+  if (!(
+    style.width > 0 ||
+    (filledBoundaries.has(kind) && style.fill && style.fillOpacity > 0)
+  ))
     return [];
   if (kind === "rectangle" || kind === "highlight") {
     const [a, b] = points;

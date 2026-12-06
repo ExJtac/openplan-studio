@@ -150,7 +150,7 @@ test("batch replacement pairs by labels, previews transfer, cancels, saves histo
   );
   const saved = await save(page, info, "replaced.ops");
   expect(saved.snapshot.project.pageOrder).toEqual([5, 4]);
-  expect(saved.snapshot.project.version).toBe(21);
+  expect(saved.snapshot.project.version).toBe(22);
   expect(saved.snapshot.project.sheetRevisions).toHaveLength(2);
   expect(saved.snapshot.project.markups.filter((m) => m.page < 4)).toEqual(
     project.markups,

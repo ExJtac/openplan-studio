@@ -1,3 +1,5 @@
+import { imageFrame, resizeImageFrame } from "./image-markup/geometry";
+import type { ImageRendition } from "./image-markup/rendition";
 import LinkRectangle from "./navigation/LinkRectangle";
 import LinkLayer from "./navigation/LinkLayer";
 import type { PageLink, NavigationTarget } from "./navigation/targets";
@@ -118,6 +120,7 @@ export default function DocumentView({
   snapping,
   tool,
   draft,
+  draftImagePixels,
   stagedPlacementPoints,
   cutoutDraft,
   selectedCutout,
@@ -159,6 +162,7 @@ export default function DocumentView({
   };
   tool: Tool;
   draft: Markup | null;
+  draftImagePixels?: ImageRendition;
   stagedPlacementPoints?: Point[];
   cutoutDraft?: CutoutDrawing;
   selectedCutout?: number;
@@ -201,6 +205,7 @@ export default function DocumentView({
     cutout?: number;
     segment?: number;
     boxedTextHandle?: BoxedTextHandle;
+    imageCorner?: true;
     control?: { point: Point; relative: boolean; markupId: string };
     caption?: { target: CaptionTarget; placement: CaptionPlacement };
   } | null>(null);
@@ -349,6 +354,10 @@ export default function DocumentView({
   const drawingPoint = (e: React.PointerEvent, allowSnap: boolean) => {
     const sample = pointerSample(e);
     const p = sample.pdf;
+    if (tool === "image" && draftAnchor) {
+      clearGuide();
+      return p;
+    }
     if (
       tool !== "arc" &&
       !isBoxedTextKind(tool) &&
@@ -382,6 +391,7 @@ export default function DocumentView({
       segment,
       control,
       boxedTextHandle,
+      imageCorner,
     } = current;
     const sample = pointerSample(e);
     let dx = sample.pdf.x - start.x,
@@ -393,13 +403,14 @@ export default function DocumentView({
     const aimed = control?.relative
       ? { x: control.point.x + dx, y: control.point.y + dy }
       : sample.pdf;
-    const result = control
-      ? resolvePoint(
-          sample,
-          aimed,
-          markups.map((markup) => markup.id),
-        )
-      : { point: aimed, snapped: false };
+    const result =
+      control && !imageCorner
+        ? resolvePoint(
+            sample,
+            aimed,
+            markups.map((markup) => markup.id),
+          )
+        : { point: aimed, snapped: false };
     const p = result.point;
     if (result.snapped && control) {
       if (p.x === control.point.x && p.y === control.point.y) return [];
@@ -421,6 +432,12 @@ export default function DocumentView({
           }),
         };
       const snappedControl = result.snapped && markup.id === control?.markupId;
+      if (imageCorner && markup.kind === "image") {
+        const frame = imageFrame(markup.points);
+        return frame.ok
+          ? { ...markup, points: resizeImageFrame(frame, p) }
+          : markup;
+      }
       if (boxedTextHandle && isBoxedTextKind(markup.kind)) {
         const geometry = resolveBoxedText(markup.kind, markup.points);
         return geometry.ok
@@ -471,7 +488,8 @@ export default function DocumentView({
       | { vertex: number; cutout?: number }
       | { caption: CaptionTarget }
       | { segment: number }
-      | { boxedText: BoxedTextHandle },
+      | { boxedText: BoxedTextHandle }
+      | { imageCorner: true },
   ) => {
     if (e.button !== 0) return;
     e.preventDefault();
@@ -509,8 +527,14 @@ export default function DocumentView({
     const segment = handle && "segment" in handle ? handle.segment : undefined;
     const boxedTextHandle =
       handle && "boxedText" in handle ? handle.boxedText : undefined;
+    const imageCorner =
+      handle && "imageCorner" in handle ? handle.imageCorner : undefined;
     let control: NonNullable<typeof edit.current>["control"];
-    if (boxedTextHandle && isBoxedTextKind(m.kind)) {
+    if (imageCorner) {
+      const frame = imageFrame(m.points);
+      if (!frame.ok) return;
+      control = { point: frame.corners[2], relative: true, markupId: m.id };
+    } else if (boxedTextHandle && isBoxedTextKind(m.kind)) {
       const geometry = resolveBoxedText(m.kind, m.points);
       if (!geometry.ok) return;
       const anchor =
@@ -553,6 +577,7 @@ export default function DocumentView({
       cutout,
       segment,
       boxedTextHandle,
+      imageCorner,
       control,
       caption,
     };
@@ -562,6 +587,18 @@ export default function DocumentView({
     selected.length === 1
       ? (preview.find((m) => m.id === selected[0]) ??
         visibleMarkups.find((m) => m.id === selected[0]))
+      : undefined;
+  const committedImage =
+    selectedShape?.kind === "image"
+      ? visibleMarkups.find((markup) => markup.id === selectedShape.id)
+      : undefined;
+  const previewImageFrame = committedImage && imageFrame(selectedShape!.points);
+  const imageHandleFrame = previewImageFrame?.ok
+    ? previewImageFrame
+    : committedImage && imageFrame(committedImage.points);
+  const imageHandle =
+    view && imageHandleFrame?.ok
+      ? projectPoint(imageHandleFrame.corners[2])
       : undefined;
   const committedBoxedText =
     selectedShape && isBoxedTextKind(selectedShape.kind)
@@ -718,7 +755,9 @@ export default function DocumentView({
               const { caption, cutout, vertex, segment, control } =
                 edit.current;
               const final =
-                snapEnabled && control ? editAt(e) : previewRef.current;
+                control && (snapEnabled || edit.current.imageCorner)
+                  ? editAt(e)
+                  : previewRef.current;
               if (final.length)
                 onEdit(
                   new Map(
@@ -840,6 +879,8 @@ export default function DocumentView({
               Object.keys(candidate.segmentArcs).some(
                 (index) => !markupArc(candidate, Number(index)),
               );
+            const invalidImage =
+              candidate?.kind === "image" && !imageFrame(candidate.points).ok;
             const invalidBoxedText =
               candidate &&
               isBoxedTextKind(candidate.kind) &&
@@ -849,6 +890,7 @@ export default function DocumentView({
               candidate &&
               (!material || material.ok) &&
               !invalidArc &&
+              !invalidImage &&
               !invalidBoxedText
                 ? candidate
                 : m;
@@ -856,6 +898,7 @@ export default function DocumentView({
               <MarkupShape
                 key={m.id}
                 markup={displayed}
+                imageAssets={project.imageAssets}
                 projectPoint={projectPoint}
                 scale={project.scales[page]}
                 selected={selected.includes(m.id)}
@@ -870,6 +913,7 @@ export default function DocumentView({
           })}
           {selecting &&
             selectedShape &&
+            selectedShape.kind !== "image" &&
             !isBoxedTextKind(selectedShape.kind) &&
             selectedShape.points.map((p, i) => {
               if (
@@ -896,6 +940,22 @@ export default function DocumentView({
                 />
               );
             })}
+          {selecting && committedImage && imageHandle && (
+            <circle
+              data-testid="image-corner-handle"
+              aria-label="Resize image"
+              cx={imageHandle.x}
+              cy={imageHandle.y}
+              r={5 / zoom}
+              fill="white"
+              stroke="#2563eb"
+              strokeWidth={1.5 / zoom}
+              style={{ cursor: "crosshair" }}
+              onPointerDown={(event) =>
+                startEdit(event, committedImage, { imageCorner: true })
+              }
+            />
+          )}
           {selecting &&
             committedBoxedText &&
             boxedHandles.map(([handle, label, point]) => {
@@ -1053,6 +1113,7 @@ export default function DocumentView({
           {draft && (
             <MarkupShape
               markup={draft}
+              imagePixels={draftImagePixels}
               outlineOnly={isBoxedTextKind(draft.kind)}
               projectPoint={projectPoint}
               scale={project.scales[page]}

@@ -426,11 +426,11 @@ test("current cutout transfers preserve advanced cutters while legacy envelopes 
       pasteMarkups(JSON.stringify({ ...payload, version }), to, 1),
     ).toThrow(/invalid/);
     expect(
-      pasteMarkups(JSON.stringify({ ...strictClipboard, version }), to, 1)[0]
-        .cutouts,
+      pasteMarkups(JSON.stringify({ ...strictClipboard, version }), to, 1)
+        .markups[0].cutouts,
     ).toHaveLength(2);
   }
-  const pasted = pasteMarkups(JSON.stringify(payload), to, 1)[0];
+  const pasted = pasteMarkups(JSON.stringify(payload), to, 1).markups[0];
   expectRelativeCutouts(advanced, from.transform, pasted, to.transform);
   const library = emptyToolLibrary();
   const [set] = library.sets;
@@ -509,18 +509,18 @@ test("transfers move all rings, preserve quantities, and prevent legacy format c
   expect(
     projectSchema.parse({ ...base, version: 13, markups: [unmodified] })
       .version,
-  ).toBe(21);
+  ).toBe(22);
   const payload = JSON.parse(copyMarkups(base, [mark], from));
-  expect(payload.version).toBe(13);
+  expect(payload.version).toBe(14);
   expect(() =>
     pasteMarkups(JSON.stringify({ ...payload, version: 5 }), to, 1),
   ).toThrow(/invalid/);
-  const transferred = pasteMarkups(JSON.stringify(payload), to, 1)[0];
+  const transferred = pasteMarkups(JSON.stringify(payload), to, 1).markups[0];
   const duplicate = duplicateMarkups(base, [mark], from)[0];
   const tool = saveTool("Floor slab", base, [mark], from);
   expect(toolProperties(tool)).not.toHaveProperty("cutouts");
   const library = emptyToolLibrary();
-  expect(library.version).toBe(12);
+  expect(library.version).toBe(13);
   library.sets[0].baseline = transformScale(scale, from.transform);
   library.sets[0].scaleEnabled = true;
   library.sets[0].tools = [{ ...tool, mode: "drawing" }];
@@ -611,7 +611,7 @@ test("bound cutout stamps reopen with exact rings and unsupported foreign stamps
   await setAnnotationMetadata(dict, pdf.context, mark);
   const key = PDFName.of("OpenPlan");
   const data = JSON.parse(dict.lookup(key, PDFHexString).decodeText());
-  expect(data.version).toBe(14);
+  expect(data.version).toBe(15);
   expect(
     (await inspectAnnotations(await pdf.save(), "floor.pdf")).project.markups,
   ).toEqual([mark]);

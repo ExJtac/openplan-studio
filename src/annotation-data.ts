@@ -1,3 +1,10 @@
+import {
+  hasImageMarkup,
+  collectImageAssets,
+  type ImageAsset,
+} from "./image-markup/assets";
+import { readPDFImageAsset } from "./image-markup/pdf-assets";
+import { prepareImage } from "./image-markup/rendition";
 import { isTextMarkupKind } from "./text-markup";
 import { isBoxedTextKind } from "./callout/markup";
 import { groupIssues, normalizeGroups, remapGroups } from "./markup-groups";
@@ -37,7 +44,11 @@ import {
   markupScale,
 } from "./model";
 const metadataKey = PDFName.of("OpenPlan");
-const metadataV13Markup = markupSchema.refine(
+const metadataV14Markup = markupSchema.refine(
+  (m) => !hasImageMarkup(m),
+  "Images require metadata version 15.",
+);
+const metadataV13Markup = metadataV14Markup.refine(
   (m) => !hasTextBoxGeometry(m),
   "Text boxes require metadata version 14.",
 );
@@ -94,14 +105,21 @@ const metadataV1 = z
       v.markup.calibration === undefined && v.markup.groupPath === undefined,
     "Version 1 annotations cannot contain calibration snapshots or groups.",
   );
-const metadataV14 = z.object({
+const metadataV15 = z.object({
   format: z.literal("openplan-annotation"),
-  version: z.literal(14),
+  version: z.literal(15),
   markup: markupSchema.refine(
     (m) => m.calibration !== undefined,
     "Annotation calibration snapshot is required.",
   ),
   fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+});
+const metadataV14 = metadataV15.extend({
+  version: z.literal(14),
+  markup: metadataV14Markup.refine(
+    (m) => m.calibration !== undefined,
+    "Annotation calibration snapshot is required.",
+  ),
 });
 const metadataV13 = metadataV14.extend({
   version: z.literal(13),
@@ -201,9 +219,10 @@ const metadataSchema = z.union([
   metadataV12,
   metadataV13,
   metadataV14,
+  metadataV15,
 ]);
 const contributesScaleEvidence = (kind: Markup["kind"]) =>
-  kind !== "arc" && !isBoxedTextKind(kind);
+  kind !== "image" && kind !== "arc" && !isBoxedTextKind(kind);
 // Bind private editable data to the actual PDF fields and appearance. Reference numbers
 // are dereferenced, so ordinary object renumbering does not invalidate a document.
 export async function annotationFingerprint(
@@ -225,7 +244,7 @@ export async function setAnnotationMetadata(
     PDFHexString.fromText(
       JSON.stringify({
         format: "openplan-annotation",
-        version: 14,
+        version: 15,
         markup: {
           ...markup,
           calibration: !contributesScaleEvidence(markup.kind)
@@ -280,6 +299,7 @@ export async function inspectAnnotations(
     pageScaleEvidence?: Scale | null;
     fingerprint: string;
   }[] = [];
+  const imageAssets: Record<string, ImageAsset> = {};
   for (const entry of entries) {
     if (!entry.dict) {
       coverage.preserved++;
@@ -298,11 +318,6 @@ export async function inspectAnnotations(
       const parsed = metadataSchema.safeParse(JSON.parse(raw.decodeText()));
       if (!parsed.success)
         throw new Error("Unrecognized OpenPlan annotation data was preserved.");
-      const fingerprint = await annotationFingerprint(entry.dict, pdf.context);
-      if (fingerprint !== parsed.data.fingerprint)
-        throw new Error(
-          "An externally modified annotation was preserved in the PDF; its private editable data was not reused.",
-        );
       const markup: Markup =
         parsed.data.version === 1
           ? {
@@ -313,6 +328,34 @@ export async function inspectAnnotations(
               },
             }
           : parsed.data.markup;
+      const imageId = markup.kind === "image" ? markup.imageAssetId : undefined;
+      let imageAsset: ImageAsset | undefined;
+      if (imageId) {
+        if (
+          entry.dict.get(PDFName.of("Subtype")) !== PDFName.of("Stamp") ||
+          entry.dict.get(PDFName.of("Name")) !== PDFName.of("OpenPlanImage")
+        )
+          throw new Error(
+            "The Image annotation does not match its PDF Stamp. The PDF appearance was preserved.",
+          );
+        imageAsset = await readPDFImageAsset(entry.dict, pdf.context, imageId);
+      }
+      const fingerprint = await annotationFingerprint(entry.dict, pdf.context);
+      if (fingerprint !== parsed.data.fingerprint)
+        throw new Error(
+          "An externally modified annotation was preserved in the PDF; its private editable data was not reused.",
+        );
+      if (imageId && imageAsset && !imageAssets[imageId]) {
+        const next = collectImageAssets(
+          [...Object.keys(imageAssets), imageId].map((imageAssetId) => ({
+            imageAssetId,
+          })),
+          imageAssets,
+          { [imageId]: imageAsset },
+        );
+        await prepareImage(imageId, imageAsset);
+        Object.assign(imageAssets, next);
+      }
       candidates.push({
         ...entry,
         dict: entry.dict,
@@ -332,6 +375,8 @@ export async function inspectAnnotations(
       );
     }
   }
+  if (Object.keys(imageAssets).length)
+    project.imageAssets = Object.freeze(imageAssets);
   const scales = new Map<number, Set<string>>();
   for (const c of candidates) {
     if (c.pageScaleEvidence === undefined) continue;

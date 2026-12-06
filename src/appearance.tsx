@@ -1,3 +1,6 @@
+import { prepareImage, type ImageRendition } from "./image-markup/rendition";
+import { imageFrame } from "./image-markup/geometry";
+import type { ImageAssets } from "./image-markup/assets";
 import { isTextMarkupKind } from "./text-markup";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { PageViewport } from "pdfjs-dist";
@@ -21,11 +24,12 @@ export async function prepareMarkupAppearance(marks: readonly Markup[]) {
   if (marks.some((mark) => isBoxedTextKind(mark.kind)))
     await loadBoxedTextFonts();
 }
-export function overlaySVG(
+function overlaySVG(
   marks: Markup[],
   view: PageViewport,
   scale?: Scale,
   bounds: ViewBounds = { x: 0, y: 0, width: view.width, height: view.height },
+  imagePixels?: ImageRendition,
 ) {
   const projectPoint = (p: { x: number; y: number }) => {
     const [x, y] = view.convertToViewportPoint(p.x, p.y);
@@ -79,16 +83,48 @@ export function overlaySVG(
           markup={m}
           projectPoint={projectPoint}
           scale={scale}
+          imagePixels={imagePixels}
         />
       ))}
     </svg>,
   );
+}
+export async function renderMarkupSVG(
+  markup: Markup,
+  view: PageViewport,
+  scale?: Scale,
+  bounds?: ViewBounds,
+  assets?: ImageAssets,
+) {
+  if (markup.kind !== "image") return overlaySVG([markup], view, scale, bounds);
+  try {
+    const id = markup.imageAssetId;
+    if (!id || !assets?.[id]) throw new Error("Original image is missing.");
+    const pixels = await prepareImage(id, assets[id]);
+    return overlaySVG([markup], view, scale, bounds, pixels);
+  } catch (error) {
+    throw new Error(
+      `Image “${markup.subject || markup.id}” on working PDF page ${markup.page + 1} could not be rendered. ${error instanceof Error ? error.message : String(error)}`,
+    );
+  }
 }
 export function appearanceBounds(
   markup: Markup,
   view: PageViewport,
   scale?: Scale,
 ): ViewBounds {
+  if (markup.kind === "image") {
+    const frame = imageFrame(markup.points);
+    if (!frame.ok) throw new Error(frame.message);
+    const points = frame.corners.map((p) =>
+      view.convertToViewportPoint(p.x, p.y),
+    );
+    const xs = points.map((p) => p[0]),
+      ys = points.map((p) => p[1]);
+    const x = Math.min(...xs),
+      y = Math.min(...ys);
+    return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
+  }
   const host = document.createElement("div");
   host.style.cssText =
     "position:fixed;left:-100000px;top:0;visibility:hidden;pointer-events:none";

@@ -1,3 +1,4 @@
+import type { ImageAssets } from "../image-markup/assets";
 import {
   AnnotationMode,
   PermissionFlag,
@@ -13,7 +14,7 @@ import {
 } from "../../electron/print-contract.mjs";
 import {
   appearanceBounds,
-  overlaySVG,
+  renderMarkupSVG,
   prepareMarkupAppearance,
 } from "../appearance";
 import {
@@ -62,6 +63,7 @@ async function addVisibleMarkups(
   markups: Markup[],
   scale: Scale | undefined,
   view: PageViewport,
+  assets?: ImageAssets,
   signal?: AbortSignal,
 ) {
   for (const markup of markups) {
@@ -72,7 +74,14 @@ async function addVisibleMarkups(
       width = Math.min(view.width, bounds.x + bounds.width) - x,
       height = Math.min(view.height, bounds.y + bounds.height) - y;
     if (width <= 0 || height <= 0) continue;
-    const svg = overlaySVG([markup], view, scale, { x, y, width, height });
+    const svg = await renderMarkupSVG(
+      markup,
+      view,
+      scale,
+      { x, y, width, height },
+      assets,
+    );
+    signal?.throwIfAborted();
     const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
     try {
       const image = new Image();
@@ -160,6 +169,7 @@ export async function printDocumentSheets(
         markupsByPage.get(index)!,
         project.scales[index],
         view,
+        project.imageAssets,
         signal,
       );
       const png = await new Promise<Blob>((resolve, reject) =>

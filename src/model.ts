@@ -24,6 +24,13 @@ import {
 } from "./viewing/arc-segment";
 import { boxedTextBoundsPoints, resolveBoxedText } from "./callout/geometry";
 import { isBoxedTextKind } from "./callout/markup";
+import {
+  hasImageMarkup,
+  imageAssetIdSchema,
+  imageAssetsIssue,
+  imageAssetsSchema,
+} from "./image-markup/assets";
+import { imageFrame } from "./image-markup/geometry";
 export const pointSchema = z.object({
   x: z.number().finite(),
   y: z.number().finite(),
@@ -42,6 +49,7 @@ export const kinds = [
   "text",
   "callout",
   "text-box",
+  "image",
   "length",
   "polyline",
   "area",
@@ -241,6 +249,7 @@ export const markupSchema = z
     points: z.array(pointSchema).min(1),
     callout: boxedTextStyleSchema.optional(),
     textBox: boxedTextStyleSchema.optional(),
+    imageAssetId: imageAssetIdSchema.optional(),
     wall: wallDimensionsSchema.optional(),
     cutouts: cuttersSchema.optional(),
     segmentArcs: z
@@ -307,6 +316,12 @@ export const markupSchema = z
         code: "custom",
         path: ["textBox"],
         message: "Text boxes require their own text size and alignment.",
+      });
+    if (m.kind === "image" ? !m.imageAssetId : m.imageAssetId !== undefined)
+      ctx.addIssue({
+        code: "custom",
+        path: ["imageAssetId"],
+        message: "Image markup requires an original image asset.",
       });
     if (m.kind === "wall-area" ? !m.wall : "wall" in m)
       ctx.addIssue({
@@ -404,8 +419,11 @@ export const markupSchema = z
       }
       return;
     }
-    if (isBoxedTextKind(m.kind)) {
-      const geometry = resolveBoxedText(m.kind, m.points);
+    if (isBoxedTextKind(m.kind) || m.kind === "image") {
+      const geometry =
+        m.kind === "image"
+          ? imageFrame(m.points)
+          : resolveBoxedText(m.kind, m.points);
       if (!geometry.ok)
         ctx.addIssue({
           code: "custom",
@@ -469,6 +487,10 @@ export function withSegmentArc(
   return Object.keys(arcs).length ? arcs : undefined;
 }
 export function markupGeometryPoints(markup: Markup) {
+  if (markup.kind === "image") {
+    const geometry = imageFrame(markup.points);
+    return geometry.ok ? geometry.corners : markup.points;
+  }
   if (isBoxedTextKind(markup.kind)) {
     const geometry = resolveBoxedText(markup.kind, markup.points);
     return geometry.ok ? boxedTextBoundsPoints(geometry) : markup.points;
@@ -540,7 +562,7 @@ const sourceDocumentSchema = z.object({
   digest: z.string().regex(/^[a-f0-9]{64}$/),
   pageCount: z.number().int().positive(),
 });
-const currentProjectVersion = 21;
+const currentProjectVersion = 22;
 const currentProjectSchema = z
   .object({
     format: z.literal("openplan-studio"),
@@ -584,6 +606,7 @@ const currentProjectSchema = z
     pageOrder: z.array(z.number().int().nonnegative()).min(1).optional(),
     name: z.string(),
     markups: z.array(markupSchema),
+    imageAssets: imageAssetsSchema.optional(),
     annotationSources: z.array(annotationSourceSchema).default([]),
     scales: z.record(z.string().regex(/^(0|[1-9]\d*)$/), scaleSchema),
     hiddenLayers: z.array(z.string()),
@@ -593,6 +616,13 @@ const currentProjectSchema = z
     ),
   })
   .superRefine((project, ctx) => {
+    const assetIssue = imageAssetsIssue(project.markups, project.imageAssets);
+    if (assetIssue)
+      ctx.addIssue({
+        code: "custom",
+        path: ["imageAssets"],
+        message: assetIssue,
+      });
     if (
       new Set(project.scaleRegions.map((r) => r.id)).size !==
       project.scaleRegions.length
@@ -806,6 +836,19 @@ export const projectSchema = z
       if (value.version === currentProjectVersion) return value;
       const markups =
         "markups" in value && Array.isArray(value.markups) ? value.markups : [];
+      if (
+        ("imageAssets" in value && value.imageAssets !== undefined) ||
+        markups.some(hasImageMarkup)
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["markups"],
+          message: "Images require project format 22.",
+        });
+        return z.NEVER;
+      }
+      if (value.version === 21)
+        return { ...value, version: currentProjectVersion };
       if (markups.some(hasTextBoxGeometry)) {
         ctx.addIssue({
           code: "custom",
@@ -1740,6 +1783,11 @@ export function calibrationForMarkup(
       ? resolveBoxedText(markup.kind, markup.points)
       : null;
   if (boxed && !boxed.ok) throw new Error(boxed.message);
+  const image =
+    markup.kind === "image" && markup.points.length > 1
+      ? imageFrame(markup.points)
+      : null;
+  if (image && !image.ok) throw new Error(image.message);
   const material = cutoutMaterial(markup);
   if (material && !material.ok) throw new Error(material.message);
   const remaining = material?.remaining;
@@ -1775,6 +1823,11 @@ export function calibrationForMarkup(
           )) ||
         boundaryTouchesRegion(boxed.box.corners, bounds, true) ||
         polygonContains(boxed.box.corners, corner)
+      );
+    if (image)
+      return (
+        boundaryTouchesRegion(image.corners, bounds, true) ||
+        polygonContains(image.corners, corner)
       );
     if (remaining)
       return remaining.some(
@@ -1820,7 +1873,7 @@ export function calibrationForMarkup(
     ? remaining.flat(2)
     : boxed
       ? boxedTextBoundsPoints(boxed)
-      : markup.points;
+      : (image?.corners ?? markup.points);
   const bounds = localBounds(region.bounds);
   return vertices.every((p) => pointInRegion(p, bounds)) &&
     (!arcs || arcs.every((arc) => !arc || arcInsideBox(arc, bounds)))

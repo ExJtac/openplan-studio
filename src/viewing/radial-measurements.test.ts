@@ -113,7 +113,7 @@ test("updated project, clipboard and tool-library formats preserve radial kinds 
     markups: [{ ...radius, kind: "length" }],
   };
   expect(projectSchema.parse(old)).toMatchObject({
-    version: 21,
+    version: 22,
     markups: old.markups,
   });
   const source = {
@@ -123,21 +123,23 @@ test("updated project, clipboard and tool-library formats preserve radial kinds 
   };
   const target = { transform: [0, 2, 2, 0, -60, -30], width: 500, height: 800 };
   const clipboard = JSON.parse(copyMarkups(project, project.markups, source));
-  expect(clipboard.version).toBe(13);
+  expect(clipboard.version).toBe(14);
   expect(
-    pasteMarkups(JSON.stringify({ ...clipboard, version: 4 }), target, 1).map(
-      (m) => m.kind,
-    ),
+    pasteMarkups(
+      JSON.stringify({ ...clipboard, version: 4 }),
+      target,
+      1,
+    ).markups.map((m) => m.kind),
   ).toEqual(["radius", "diameter"]);
   expect(() =>
     pasteMarkups(JSON.stringify({ ...clipboard, version: 3 }), target, 1),
   ).toThrow(/unsupported/);
-  const pasted = pasteMarkups(JSON.stringify(clipboard), target, 1);
+  const pasted = pasteMarkups(JSON.stringify(clipboard), target, 1).markups;
   const library = emptyToolLibrary();
   library.sets[0].tools.push(
     saveTool("Directional pair", project, project.markups, source),
   );
-  expect(library.version).toBe(12);
+  expect(library.version).toBe(13);
   expect(parseToolLibrary(JSON.stringify({ ...library, version: 3 }))).toEqual(
     library,
   );
@@ -188,7 +190,7 @@ test("bound PDF metadata restores radial kinds and preserves stale or incompatib
   const metadataKey = PDFName.of("OpenPlan");
   const originalMetadata = dict.lookup(metadataKey, PDFHexString);
   const metadata = JSON.parse(originalMetadata.decodeText());
-  expect(metadata.version).toBe(14);
+  expect(metadata.version).toBe(15);
   dict.set(
     metadataKey,
     PDFHexString.fromText(JSON.stringify({ ...metadata, version: 5 })),

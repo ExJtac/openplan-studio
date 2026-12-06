@@ -132,7 +132,7 @@ test("Text box owns four real painted edges and keeps three ordered controls thr
     calibrationForMarkup(project, { ...textBox, points: [point(82, 57)] }),
   ).toMatchObject({ kind: "region", id: "clip" });
   expect(measurement(textBox, scale)).toBeNull();
-  expect(projectSchema.parse(project).version).toBe(21);
+  expect(projectSchema.parse(project).version).toBe(22);
   expect(projectSchema.safeParse({ ...project, version: 20 }).success).toBe(
     false,
   );
@@ -148,17 +148,19 @@ test("Text box owns four real painted edges and keeps three ordered controls thr
     height: 320,
   };
   const copied = JSON.parse(copyMarkups(project, [textBox], from));
-  expect(copied.version).toBe(13);
+  expect(copied.version).toBe(14);
   expect(() =>
     pasteMarkups(JSON.stringify({ ...copied, version: 12 }), to, 1),
   ).toThrow(/unsupported/);
   const oldClip = JSON.parse(copyMarkups(project, [callout, legacy], from));
   expect(
-    pasteMarkups(JSON.stringify({ ...oldClip, version: 12 }), to, 1).map(
-      (mark) => mark.kind,
-    ),
+    pasteMarkups(
+      JSON.stringify({ ...oldClip, version: 12 }),
+      to,
+      1,
+    ).markups.map((mark) => mark.kind),
   ).toEqual(["callout", "text"]);
-  const [pasted] = pasteMarkups(JSON.stringify(copied), to, 1);
+  const [pasted] = pasteMarkups(JSON.stringify(copied), to, 1).markups;
   expect(pasted).toMatchObject({ page: 1, text, textBox: style });
   expect(pasted).not.toHaveProperty("callout");
   const paperPoint = ({ x, y }: Point) => point(-1.5 * x + 300, 1.5 * y - 20);
@@ -174,7 +176,7 @@ test("Text box owns four real painted edges and keeps three ordered controls thr
   const tool = saveTool("Boxed note", project, [textBox], from);
   expect(tool.mode).toBe("drawing");
   set.tools = [tool];
-  expect(library.version).toBe(12);
+  expect(library.version).toBe(13);
   expect(() =>
     parseToolLibrary(JSON.stringify({ ...library, version: 11 })),
   ).toThrow(/supported/);
@@ -237,7 +239,7 @@ test("bound Text box metadata is scale-neutral and rejects older claims without 
     JSON.parse(dict.lookup(key, PDFHexString).decodeText());
   const data = read(box);
   expect(data).toMatchObject({
-    version: 14,
+    version: 15,
     markup: {
       kind: "text-box",
       text,

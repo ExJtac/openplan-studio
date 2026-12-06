@@ -77,6 +77,7 @@ export function PaperPreview({
                 <MarkupShape
                   key={markup.id}
                   markup={markup}
+                  imageAssets={project.imageAssets}
                   scale={project.scales[page]}
                   projectPoint={(p) => {
                     const [x, y] = active.view.convertToViewportPoint(p.x, p.y);

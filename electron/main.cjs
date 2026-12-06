@@ -226,12 +226,14 @@ app
     });
     ipcMain.handle("write-markup-clipboard", (event, text) => {
       trustedRequest(event);
-      if (typeof text !== "string")
-        throw new Error("Invalid markup clipboard data");
+      if (typeof text !== "string" || text.length > 24 * 1024 * 1024)
+        throw new Error("Invalid or oversized markup clipboard data");
       const data = JSON.parse(text);
       if (
         data?.format !== "openplan-markups" ||
-        ![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13].includes(data.version) ||
+        ![1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14].includes(
+          data.version,
+        ) ||
         !Array.isArray(data.markups)
       )
         throw new Error("Unsupported markup clipboard format");

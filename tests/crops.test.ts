@@ -94,6 +94,8 @@ test("version migration retains combined-source manifests and rejects unsupporte
       0,
     )
   ).snapshot;
+  expect(project).not.toHaveProperty("imageAssets");
+  expect(combined.project).not.toHaveProperty("imageAssets");
   const legacyMarkups = combined.project.markups.map(
     ({ calibration: _, ...m }) => m,
   );
@@ -117,6 +119,12 @@ test("version migration retains combined-source manifests and rejects unsupporte
     markups: legacyMarkups,
     crops: {},
   });
+  expect(
+    projectSchema.safeParse({ ...old, imageAssets: undefined }).success,
+  ).toBe(true);
+  expect(projectSchema.safeParse({ ...old, imageAssets: {} }).success).toBe(
+    false,
+  );
   expect(
     projectSchema.safeParse({
       ...old,

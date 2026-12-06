@@ -10,7 +10,7 @@ import { PDFDocument, StandardFonts, rgb, degrees, BlendMode } from "pdf-lib";
 import { orderedPages, appearanceStyle, type Project } from "./model";
 import { organizePDFPages } from "./page-export";
 import {
-  overlaySVG,
+  renderMarkupSVG,
   svgPNG,
   appearanceBounds,
   prepareMarkupAppearance,
@@ -178,6 +178,7 @@ export async function exportPDF(
         view,
         viewPage.userUnit,
         project.scales[i],
+        project.imageAssets,
       );
       continue;
     }
@@ -192,7 +193,13 @@ export async function exportPDF(
         bottom = Math.min(view.height, full.y + full.height);
       if (right <= x || bottom <= y) continue;
       const bounds = { x, y, width: right - x, height: bottom - y };
-      const svg = overlaySVG([markup], view, project.scales[i], bounds);
+      const svg = await renderMarkupSVG(
+        markup,
+        view,
+        project.scales[i],
+        bounds,
+        project.imageAssets,
+      );
       const png = await pdf.embedPng(
         await svgPNG(
           svg,

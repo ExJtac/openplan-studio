@@ -266,6 +266,7 @@ export default function CropSheet({
                         <MarkupShape
                           key={m.id}
                           markup={m}
+                          imageAssets={project.imageAssets}
                           scale={project.scales[page]}
                           projectPoint={(p) => {
                             const [x, y] = preview.view.convertToViewportPoint(

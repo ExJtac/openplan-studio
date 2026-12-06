@@ -6,7 +6,7 @@ import {
   textBoxPaperFrame,
   resizeBoxedTextHeight,
   resolveBoxedText,
-  type TextBoxFrame,
+  type RectangleFrame,
 } from "./geometry";
 import { loadBoxedTextFonts, useBoxedTextFonts } from "./fonts";
 import { layoutBoxedText } from "./layout";
@@ -58,7 +58,7 @@ export function BoxedTextProperties({
   );
 }
 
-function paperBox(geometry: TextBoxFrame, view: PageViewport) {
+function paperBox(geometry: RectangleFrame, view: PageViewport) {
   return textBoxPaperFrame(geometry, ({ x, y }) => {
     const [paperX, paperY] = view.convertToViewportPoint(x, y);
     return { x: paperX, y: paperY };

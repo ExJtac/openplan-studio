@@ -1,3 +1,7 @@
+import { ImagePixels } from "./image-markup/ImageShape";
+import { imageFrame } from "./image-markup/geometry";
+import type { ImageAssets } from "./image-markup/assets";
+import type { ImageRendition } from "./image-markup/rendition";
 import { useId } from "react";
 import { closesMarkupPath } from "./measurement-geometry";
 import {
@@ -50,6 +54,8 @@ export function MarkupShape({
   scale,
   selected = false,
   outlineOnly = false,
+  imageAssets,
+  imagePixels,
   onSelect,
   onSelectCaption,
 }: {
@@ -58,6 +64,8 @@ export function MarkupShape({
   scale?: Scale;
   selected?: boolean;
   outlineOnly?: boolean;
+  imageAssets?: ImageAssets;
+  imagePixels?: ImageRendition;
   onSelect?: (event: React.PointerEvent<SVGGElement>) => void;
   onSelectCaption?: (
     event: React.PointerEvent<SVGTextElement>,
@@ -81,12 +89,39 @@ export function MarkupShape({
     h = Math.abs(a.y - b.y);
   const path = p.map((v) => `${v.x},${v.y}`).join(" ");
   const selectionPoints =
-    selected && (m.segmentArcs || isBoxedTextKind(m.kind))
+    selected && (m.segmentArcs || isBoxedTextKind(m.kind) || m.kind === "image")
       ? markupGeometryPoints(m).map(projectPoint)
       : p;
   let shape;
   let hitShape;
   switch (m.kind) {
+    case "image": {
+      const frame = imageFrame(m.points);
+      if (!frame.ok || !m.imageAssetId) break;
+      const [top, right, bottom] = frame.controls.map(projectPoint);
+      const transform = `matrix(${right.x - top.x} ${right.y - top.y} ${bottom.x - top.x} ${bottom.y - top.y} ${top.x} ${top.y})`;
+      hitShape = (
+        <rect
+          transform={transform}
+          width={1}
+          height={1}
+          fill="transparent"
+          stroke="none"
+          pointerEvents="all"
+        />
+      );
+      shape = (
+        <g transform={transform} data-image-frame={m.imageAssetId}>
+          <ImagePixels
+            id={m.imageAssetId}
+            asset={imageAssets?.[m.imageAssetId]}
+            pixels={imagePixels}
+            label={m.subject || "Placed image"}
+          />
+        </g>
+      );
+      break;
+    }
     case "text-highlight":
     case "underline":
     case "strikeout":

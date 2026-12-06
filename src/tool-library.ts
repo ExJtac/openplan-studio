@@ -1,3 +1,10 @@
+import {
+  collectImageAssets,
+  hasImageMarkup,
+  imageAssetsIssue,
+  imageAssetsSchema,
+  type ImageAssets,
+} from "./image-markup/assets";
 import { isTextMarkupKind } from "./text-markup";
 import { isBoxedTextKind } from "./callout/markup";
 import { z } from "zod";
@@ -31,7 +38,7 @@ import {
   type Frame,
 } from "./markup-editing";
 export function drawingOnlyToolKind(kind: Markup["kind"]) {
-  return isBoxedTextKind(kind) || isTextMarkupKind(kind);
+  return kind === "image" || isBoxedTextKind(kind) || isTextMarkupKind(kind);
 }
 export const savedToolSchema = z
   .object({
@@ -50,7 +57,7 @@ export const savedToolSchema = z
       ctx.addIssue({
         code: "custom",
         message:
-          "Groups, collections, text annotations, callouts and text boxes require drawing mode.",
+          "Groups, collections, text annotations, boxed text and images require drawing mode.",
       });
     if (
       tool.markups.some((m) => m.page !== 0) ||
@@ -103,11 +110,24 @@ export const toolLibrarySchema = z
       z.literal(10),
       z.literal(11),
       z.literal(12),
+      z.literal(13),
     ]),
     sets: z.array(toolSetSchema).min(1),
+    imageAssets: imageAssetsSchema.optional(),
   })
   .superRefine((library, ctx) => {
     const tools = library.sets.flatMap((s) => s.tools);
+    const marks = tools.flatMap((tool) => tool.markups);
+    if (
+      library.version < 13 &&
+      (library.imageAssets !== undefined || marks.some(hasImageMarkup))
+    )
+      ctx.addIssue({
+        code: "custom",
+        message: "Images require tool library version 13.",
+      });
+    const assetIssue = imageAssetsIssue(marks, library.imageAssets);
+    if (assetIssue) ctx.addIssue({ code: "custom", message: assetIssue });
     if (
       library.version < 12 &&
       tools.some((tool) => tool.markups.some(hasTextBoxGeometry))
@@ -205,13 +225,13 @@ export const toolLibrarySchema = z
     if (new Set(tools.map((t) => t.id)).size !== tools.length)
       ctx.addIssue({ code: "custom", message: "Tool IDs must be unique." });
   })
-  .transform((library) => ({ ...library, version: 12 as const }));
+  .transform((library) => ({ ...library, version: 13 as const }));
 export type ToolLibrary = z.infer<typeof toolLibrarySchema>;
 export const toolLibraryKey = "openplan.tool-library.v1";
 export function emptyToolLibrary(): ToolLibrary {
   return {
     format: "openplan-tools",
-    version: 12,
+    version: 13,
     sets: [
       {
         id: crypto.randomUUID(),
@@ -233,7 +253,15 @@ export function writeToolLibrary(
   library: ToolLibrary,
 ) {
   const valid = toolLibrarySchema.parse(library);
-  storage.setItem(toolLibraryKey, JSON.stringify(valid));
+  try {
+    storage.setItem(toolLibraryKey, JSON.stringify(valid));
+  } catch (error) {
+    if (error instanceof DOMException && error.name === "QuotaExceededError")
+      throw new Error(
+        "The tool library is full. Export or remove tools, or choose a smaller image, then try again.",
+      );
+    throw error;
+  }
   return valid;
 }
 export function parseToolLibrary(text: string) {
@@ -249,17 +277,30 @@ export function mergeToolLibraries(
   library: ToolLibrary,
   incoming: ToolLibrary,
 ): ToolLibrary {
-  return toolLibrarySchema.parse({
-    ...library,
-    sets: [
-      ...library.sets,
-      ...incoming.sets.map((set) => ({
-        ...set,
-        id: crypto.randomUUID(),
-        tools: set.tools.map(cloneTool),
-      })),
-    ],
-  });
+  const sets = [
+    ...library.sets,
+    ...incoming.sets.map((set) => ({
+      ...set,
+      id: crypto.randomUUID(),
+      tools: set.tools.map(cloneTool),
+    })),
+  ];
+  return toolLibrarySchema.parse(
+    libraryWithSets(library, sets, incoming.imageAssets),
+  );
+}
+
+export function libraryWithSets(
+  library: ToolLibrary,
+  sets: ToolSet[],
+  incoming?: ImageAssets,
+): ToolLibrary {
+  const marks = sets.flatMap((set) =>
+    set.tools.flatMap((tool) => tool.markups),
+  );
+  const { imageAssets: currentAssets, ...metadata } = library;
+  const imageAssets = collectImageAssets(marks, currentAssets, incoming);
+  return { ...metadata, sets, ...(imageAssets && { imageAssets }) };
 }
 export function cloneTool(tool: SavedTool): SavedTool {
   return {

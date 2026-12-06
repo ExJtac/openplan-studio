@@ -198,6 +198,7 @@ export default function ReviewPane({
                       <MarkupShape
                         key={markup.id}
                         markup={markup}
+                        imageAssets={document.project.imageAssets}
                         scale={document.project.scales[page]}
                         projectPoint={(point) => {
                           const [x, y] = view.convertToViewportPoint(

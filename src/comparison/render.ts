@@ -1,6 +1,6 @@
 import type { PageViewport } from "pdfjs-dist";
 import { appearanceStyle } from "../model";
-import { overlaySVG, prepareMarkupAppearance } from "../appearance";
+import { renderMarkupSVG, prepareMarkupAppearance } from "../appearance";
 import type { ReviewDocument } from "../documents/session";
 import { rasterSize, type Paper } from "./geometry";
 
@@ -43,12 +43,15 @@ async function drawMarkups(
   await prepareMarkupAppearance(marks);
   for (const mark of marks) {
     check(signal);
-    const url = URL.createObjectURL(
-      new Blob(
-        [overlaySVG([mark], view, source.document.project.scales[source.page])],
-        { type: "image/svg+xml" },
-      ),
+    const svg = await renderMarkupSVG(
+      mark,
+      view,
+      source.document.project.scales[source.page],
+      undefined,
+      source.document.project.imageAssets,
     );
+    check(signal);
+    const url = URL.createObjectURL(new Blob([svg], { type: "image/svg+xml" }));
     try {
       const img = new Image();
       img.src = url;

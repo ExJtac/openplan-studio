@@ -1,3 +1,16 @@
+import {
+  admitImageBytes,
+  collectImageAssets,
+  maxImageBytes,
+  maxImageLibraryFile,
+  type ImageAssets,
+} from "./image-markup/assets";
+import {
+  prepareImage,
+  prepareImageAssets,
+  type ImageRendition,
+} from "./image-markup/rendition";
+import { placeImageFrame } from "./image-markup/geometry";
 import { useHandNavigation } from "./viewing/useHandNavigation";
 import type { SnapTarget } from "./viewing/markup-snapping";
 import {
@@ -71,6 +84,7 @@ import {
   placeTool,
   parseToolLibrary,
   mergeToolLibraries,
+  libraryWithSets,
   type SavedTool,
   type ToolSet,
   type ToolLibrary,
@@ -99,6 +113,7 @@ import {
   useEffect,
   useEffectEvent,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
 } from "react";
@@ -140,6 +155,7 @@ import {
   ChevronRight,
   Layers,
   FileText,
+  Image as ImageIcon,
   X,
   Check,
   Search,
@@ -246,6 +262,7 @@ const tools = [
   ["text", "Text", Type],
   ["callout", "Callout", MessageSquareText],
   ["text-box", "Text box", TextCursorInput],
+  ["image", "Image", ImageIcon],
   ["polygon", "Polygon", Pentagon],
   ["path", "Path", Spline],
   ["length", "Length", Ruler],
@@ -271,9 +288,15 @@ const placementSteps = {
   ],
   callout: ["Choose the leader tip", ...boxCornerSteps],
   "text-box": boxCornerSteps,
+  image: ["Choose the first image corner", "Choose the opposite image corner"],
 };
-const fixedPlacement = (tool: Tool): tool is "arc" | BoxedTextKind =>
-  tool === "arc" || isBoxedTextKind(tool);
+const fixedPlacement = (tool: Tool): tool is "arc" | "image" | BoxedTextKind =>
+  tool === "arc" || tool === "image" || isBoxedTextKind(tool);
+
+function projectStamp(project: Project) {
+  const { imageAssets: _imageAssets, ...metadata } = project;
+  return JSON.stringify(metadata);
+}
 
 function fitArcPlacement(draft: Markup, end: Point): Markup | null {
   if (draft.points.length !== 2) return null;
@@ -364,6 +387,29 @@ export default function App({
     [zoom, setZoom] = useState(0.9),
     [tool, setTool] = useState<Tool>("select"),
     [selected, setSelected] = useState<string[]>([]);
+  const imageInput = useRef<HTMLInputElement>(null);
+  const placementContext = useMemo(
+    () => ({ active, blocked, doc, page, project, tool }),
+    [active, blocked, doc, page, project, tool],
+  );
+  const currentPlacementContext = useRef(placementContext);
+  const [imageSeed, setImageSeed] = useState<{
+    owner: typeof placementContext;
+    id: string;
+    assets: ImageAssets;
+    pixels: ImageRendition;
+    name: string;
+  } | null>(null);
+  const placingImage = imageSeed?.owner === placementContext ? imageSeed : null;
+  useLayoutEffect(() => {
+    currentPlacementContext.current = placementContext;
+    if (draftRef.current?.kind === "image") {
+      draftRef.current = null;
+      setDraft(null);
+      setPlacementError("");
+    }
+    setImageSeed((seed) => (seed?.owner === placementContext ? seed : null));
+  }, [placementContext]);
   const [hoverPoint, setHoverPoint] = useState<Point | null>(null);
   const [snapToMarkup, setSnapToMarkup] = useState(false);
   const [snapGuide, setSnapGuide] = useState<SnapTarget | null>(null);
@@ -446,6 +492,7 @@ export default function App({
     setLibrary,
     libraryError,
     setLibraryError,
+    libraryPending,
     recentTools,
     setRecentTools,
   } = useToolLibrary();
@@ -453,6 +500,7 @@ export default function App({
   const [activeSaved, setActiveSaved] = useState<{
     tool: SavedTool;
     set: ToolSet;
+    imageAssets?: ImageAssets;
   } | null>(null);
   const insertInput = useRef<HTMLInputElement>(null);
   const workspace = useRef<HTMLDivElement>(null);
@@ -504,11 +552,23 @@ export default function App({
   }, [active]);
   const pages = doc ? orderedPages(project, doc.numPages) : [];
   const pagePosition = pages.indexOf(page);
-  const dirty = !!doc && JSON.stringify(project) !== saved;
+  const currentStamp = useMemo(() => projectStamp(project), [project]);
+  const dirty = !!doc && currentStamp !== saved;
+  const committedSnapshot = useRef({ project, pdf: bytes, originals });
+  useLayoutEffect(() => {
+    committedSnapshot.current = { project, pdf: bytes, originals };
+  }, [project, bytes, originals]);
+  const matchesSnapshot = (
+    base: DocumentSnapshot,
+    target: typeof committedSnapshot.current,
+  ) =>
+    base.project === target.project &&
+    base.pdf === target.pdf &&
+    base.originals === target.originals;
   const isCurrentSnapshot = (base: DocumentSnapshot) =>
-    base.project === project &&
-    base.pdf === bytes &&
-    base.originals === originals;
+    matchesSnapshot(base, committedSnapshot.current);
+  const isRenderedSnapshot = (base: DocumentSnapshot) =>
+    matchesSnapshot(base, { project, pdf: bytes, originals });
   const capture = (): DocumentSnapshot => {
     if (!bytes) throw new Error("Open a PDF before editing the document.");
     return { project, pdf: bytes, originals };
@@ -516,9 +576,21 @@ export default function App({
   const change = useCallback(
     (next: Project) => {
       if (!bytes) return;
-      past.current.push(capture());
+      const base = capture();
+      if (!isCurrentSnapshot(base))
+        throw new Error(
+          "The drawing changed before the edit completed. Try again on the current sheet.",
+        );
+      const imageAssets = collectImageAssets(next.markups, next.imageAssets);
+      past.current.push(base);
       future.current = [];
-      setProject(next);
+      if (imageAssets === next.imageAssets) setProject(next);
+      else {
+        const committed = { ...next };
+        if (imageAssets) committed.imageAssets = imageAssets;
+        else delete committed.imageAssets;
+        setProject(committed);
+      }
       if (next.pageOrder && !next.pageOrder.includes(page)) {
         setPage(next.pageOrder[0]);
         setSelected([]);
@@ -685,7 +757,7 @@ export default function App({
         ...new Set([...(coverage?.reasons ?? []), ...prepared.reasons]),
       ],
     });
-    setSaved(JSON.stringify(next));
+    setSaved(projectStamp(next));
     past.current = [];
     future.current = [];
     setPage(orderedPages(next, opened.numPages)[0]);
@@ -1092,6 +1164,7 @@ export default function App({
         const raw = await seed.arrayBuffer();
         if (seed.name.toLowerCase().endsWith(".ops")) {
           const loaded = await loadProject(raw);
+          await prepareImageAssets(loaded.project.imageAssets);
           return replace(loaded.pdf, loaded.project, null, loaded.originals);
         }
         const original = new Uint8Array(raw);
@@ -1158,7 +1231,7 @@ export default function App({
     active &&
     !blocked &&
     boxedTextSession.entry.markup.page === page &&
-    isCurrentSnapshot(boxedTextSession.base) &&
+    isRenderedSnapshot(boxedTextSession.base) &&
     (boxedTextSession.creating
       ? tool === boxedTextSession.entry.kind
       : selectedBoxedText?.markup.id === boxedTextSession.entry.markup.id)
@@ -1204,7 +1277,7 @@ export default function App({
     !blocked &&
     wallSession.page === page &&
     wallSession.markupId === selectedMarkup?.id &&
-    isCurrentSnapshot(wallSession.base) &&
+    isRenderedSnapshot(wallSession.base) &&
     selectedMarkup.kind === "wall-area" &&
     !!selectedMarkup.wall;
   const wallMarkup =
@@ -1492,7 +1565,13 @@ export default function App({
       const text = copyMarkups(project, selectedMarkups, await frameForPage());
       if (window.desktop) await window.desktop.writeMarkupClipboard(text);
       else await navigator.clipboard.writeText(text);
-      if (cut) remove();
+      if (cut) {
+        if (currentPlacementContext.current !== placementContext)
+          throw new Error(
+            "The drawing changed while copying. The original markups are still in the project.",
+          );
+        remove();
+      }
       setNotice(
         `${selectedMarkups.length} markup(s) ${cut ? "cut" : "copied"} to the clipboard. Calibration retained.`,
       );
@@ -1505,8 +1584,17 @@ export default function App({
         (window.desktop
           ? await window.desktop.readMarkupClipboard()
           : await navigator.clipboard.readText());
-      const copies = pasteMarkups(content, await frameForPage(), page);
-      appendMarkups(copies);
+      const { markups: copies, imageAssets } = pasteMarkups(
+        content,
+        await frameForPage(),
+        page,
+      );
+      await prepareImageAssets(imageAssets);
+      if (currentPlacementContext.current !== placementContext)
+        throw new Error(
+          "The drawing changed while the clipboard was loading. Copy or paste again on the current sheet.",
+        );
+      appendMarkups(copies, imageAssets);
       setActiveSaved(null);
       setTool("select");
       setNotice(
@@ -1578,7 +1666,7 @@ export default function App({
           "application/zip",
         )
       ) {
-        setSaved(JSON.stringify(project));
+        setSaved(currentStamp);
         setNotice("Editable project saved");
         return true;
       }
@@ -1675,18 +1763,27 @@ export default function App({
       await saveFile(markupCSV(project), "markup-register.csv", "text/csv");
     });
   const updateLibrary = (next: ToolLibrary) => {
+    if (libraryPending)
+      throw new Error("Wait for the tool library to finish loading.");
     if (libraryError)
       throw new Error("Recover the stored tool library before changing it.");
-    const saved = writeToolLibrary(localStorage, next);
+    const saved = writeToolLibrary(
+      localStorage,
+      libraryWithSets(next, next.sets),
+    );
     setLibrary(saved);
     setActiveSaved(null);
     setWorkingDraft(null);
   };
-  const useSavedTool = (saved: SavedTool, set: ToolSet) => {
-    if (!doc || busy) return;
+  const useSavedTool = (
+    saved: SavedTool,
+    set: ToolSet,
+    imageAssets?: ImageAssets,
+  ) => {
+    if (!doc || busy || libraryPending) return;
     setWorkingDraft(null);
     setSelected([]);
-    setActiveSaved({ tool: saved, set });
+    setActiveSaved({ tool: saved, set, imageAssets });
     setTool(saved.mode === "drawing" ? "select" : saved.markups[0].kind);
     if (saved.mode === "properties") {
       const style = toolProperties(saved);
@@ -1703,26 +1800,59 @@ export default function App({
         : `Draw new geometry using ${saved.name}. Destination calibration applies.`,
     );
   };
-  const recordRecent = async (marks: Markup[]) => {
+  const recordRecent = async (marks: Markup[], committed: Project) => {
     try {
       const recent = saveTool(
         marks.length === 1
           ? marks[0].subject || marks[0].kind
           : marks[0].groupPath?.[0].name || "Collection",
-        project,
+        committed,
         marks,
         await frameForPage(),
       );
-      setRecentTools((tools) => [recent, ...tools].slice(0, 20));
+      const newAssets = collectImageAssets(
+        recent.markups,
+        committed.imageAssets,
+      );
+      setRecentTools((previous) => {
+        const tools = [recent, ...previous.tools].slice(0, 20);
+        while (true) {
+          try {
+            return {
+              tools,
+              imageAssets: collectImageAssets(
+                tools.flatMap((tool) => tool.markups),
+                previous.imageAssets,
+                newAssets,
+              ),
+            };
+          } catch (error) {
+            // Recent placements from different documents can outgrow an image registry.
+            if (tools.length === 1) return { tools, imageAssets: newAssets };
+            tools.pop();
+          }
+        }
+      });
     } catch (error) {
       reportError(error);
     }
   };
-  const appendMarkups = (marks: Markup[]) => {
-    change({ ...project, markups: [...project.markups, ...marks] });
+  const appendMarkups = (marks: Markup[], incoming?: ImageAssets) => {
+    const markups = [...project.markups, ...marks];
+    const imageAssets = collectImageAssets(
+      markups,
+      project.imageAssets,
+      incoming,
+    );
+    const committed = {
+      ...project,
+      markups,
+      ...(imageAssets && { imageAssets }),
+    };
+    change(committed);
     setSelected(marks.map((m) => m.id));
     setWorkingDraft(null);
-    void recordRecent(marks);
+    void recordRecent(marks, committed);
   };
   const saveSelectionTool = (setId: string, name: string) =>
     void run("Saving reusable tool…", async () => {
@@ -1732,12 +1862,15 @@ export default function App({
         selectedMarkups,
         await frameForPage(),
       );
-      updateLibrary({
-        ...library,
-        sets: library.sets.map((set) =>
-          set.id === setId ? { ...set, tools: [...set.tools, saved] } : set,
+      updateLibrary(
+        libraryWithSets(
+          library,
+          library.sets.map((set) =>
+            set.id === setId ? { ...set, tools: [...set.tools, saved] } : set,
+          ),
+          project.imageAssets,
         ),
-      });
+      );
       setNotice(`Saved ${saved.name} to the tool library.`);
     });
   const setToolBaseline = (setId: string, source: "page" | "selection") =>
@@ -1790,7 +1923,11 @@ export default function App({
         point,
         scaleScope,
       );
-      appendMarkups(marks);
+      if (currentPlacementContext.current !== placementContext)
+        throw new Error(
+          "The drawing changed while placing the tool. Click to place again on the current sheet.",
+        );
+      appendMarkups(marks, activeSaved.imageAssets);
       if (!repeatTool) {
         setActiveSaved(null);
         setTool("select");
@@ -1801,7 +1938,12 @@ export default function App({
     });
   const importTools = (file: File) =>
     void run("Importing tool library…", async () => {
+      if (file.size > maxImageLibraryFile)
+        throw new Error(
+          "The tool library is too large. Import a smaller tool set.",
+        );
       const incoming = parseToolLibrary(await file.text());
+      await prepareImageAssets(incoming.imageAssets);
       updateLibrary(mergeToolLibraries(library, incoming));
       setNotice(
         `Imported ${incoming.sets.length} tool set(s). Existing sets retained.`,
@@ -1872,7 +2014,65 @@ export default function App({
       setTool("select");
     }
   };
+  const chooseImage = (file: File) =>
+    void run("Preparing image…", async () => {
+      if (
+        !placementContext.active ||
+        placementContext.blocked ||
+        !placementContext.doc ||
+        placementContext.tool !== "image"
+      )
+        return;
+      if (file.size > maxImageBytes)
+        throw new Error("Choose an image no larger than 8 MiB.");
+      const { id, asset } = await admitImageBytes(
+        new Uint8Array(await file.arrayBuffer()),
+      );
+      const pixels = await prepareImage(id, asset);
+      if (currentPlacementContext.current !== placementContext) return;
+      setWorkingDraft(null);
+      setImageSeed({
+        owner: placementContext,
+        id,
+        assets: Object.freeze({ [id]: asset }),
+        pixels,
+        name: file.name,
+      });
+    });
   const start = (p: Point) => {
+    if (tool === "image") {
+      if (!placingImage || !paperView) return;
+      const current = draftRef.current;
+      try {
+        if (current?.kind !== "image") {
+          setWorkingDraft({
+            ...createMarkup(p),
+            imageAssetId: placingImage.id,
+            subject: placingImage.name,
+            text: "",
+            width: 0,
+          });
+        } else {
+          const points = placeImageFrame(
+            current.points[0],
+            p,
+            placingImage.pixels.width / placingImage.pixels.height,
+            paperView,
+          );
+          const markup = markupSchema.safeParse({ ...current, points });
+          if (!markup.success) {
+            setPlacementError(markup.error.issues[0].message);
+            return;
+          }
+          appendMarkups([markup.data], placingImage.assets);
+          setImageSeed(null);
+          setTool("select");
+        }
+      } catch (error) {
+        reportError(error);
+      }
+      return;
+    }
     if (isBoxedTextKind(tool)) {
       const current = draftRef.current;
       if (!current) {
@@ -2195,7 +2395,7 @@ export default function App({
         saved = set.tools[Number(e.key) - 1];
       if (saved) {
         e.preventDefault();
-        useSavedTool(saved, set);
+        useSavedTool(saved, set, library.imageAssets);
       }
     }
     if ((e.metaKey || e.ctrlKey) && ["z", "y"].includes(e.key.toLowerCase())) {
@@ -2330,27 +2530,42 @@ export default function App({
       .includes(filter.toLowerCase()),
   );
   const drawingPreview =
-    draft?.kind === "arc"
-      ? hoverPoint
-        ? fitArcPlacement(draft, hoverPoint)
+    draft?.kind === "image"
+      ? hoverPoint && placingImage && paperView
+        ? {
+            ...draft,
+            points: placeImageFrame(
+              draft.points[0],
+              hoverPoint,
+              placingImage.pixels.width / placingImage.pixels.height,
+              paperView,
+            ),
+          }
         : null
-      : draft && isBoxedTextKind(draft.kind)
-        ? hoverPoint &&
-          draft.points.length === fixedVertexCounts[draft.kind]! - 1 &&
-          paperView
-          ? {
-              ...draft,
-              points: boxedTextFromCorners(
-                draft.kind,
-                draft.points,
-                hoverPoint,
-                paperView,
-              ),
-            }
+      : draft?.kind === "arc"
+        ? hoverPoint
+          ? fitArcPlacement(draft, hoverPoint)
           : null
-        : draft && hoverPoint && vertexTools.has(tool)
-          ? withCalibration({ ...draft, points: [...draft.points, hoverPoint] })
-          : draft;
+        : draft && isBoxedTextKind(draft.kind)
+          ? hoverPoint &&
+            draft.points.length === fixedVertexCounts[draft.kind]! - 1 &&
+            paperView
+            ? {
+                ...draft,
+                points: boxedTextFromCorners(
+                  draft.kind,
+                  draft.points,
+                  hoverPoint,
+                  paperView,
+                ),
+              }
+            : null
+          : draft && hoverPoint && vertexTools.has(tool)
+            ? withCalibration({
+                ...draft,
+                points: [...draft.points, hoverPoint],
+              })
+            : draft;
   const cutoutPreview = activeCutoutDraft && {
     kind: activeCutoutDraft.kind,
     points:
@@ -2554,6 +2769,7 @@ export default function App({
               library={library}
               error={libraryError}
               recent={recentTools}
+              pending={libraryPending}
               repeat={repeatTool}
               busy={!!busy}
               canSave={!!selectedMarkups.length}
@@ -2562,7 +2778,7 @@ export default function App({
               onSave={saveSelectionTool}
               onUse={useSavedTool}
               onRepeat={setRepeatTool}
-              onClearRecent={() => setRecentTools([])}
+              onClearRecent={() => setRecentTools({ tools: [] })}
               onBaseline={setToolBaseline}
               onExport={(name, content) =>
                 void run("Exporting tools…", async () => {
@@ -3064,6 +3280,7 @@ export default function App({
                 }
                 tool={tool}
                 draft={drawingPreview}
+                draftImagePixels={placingImage?.pixels}
                 stagedPlacementPoints={
                   draft && fixedPlacement(draft.kind) ? draft.points : undefined
                 }
@@ -3279,21 +3496,45 @@ export default function App({
                 : (tools.find((t) => t[0] === tool)?.[1] ?? "Calibrate")}
             </span>
           </div>
-          {doc && fixedPlacement(tool) && (
-            <output
-              aria-label={`${tool === "arc" ? "Arc" : boxedTextLabel[tool]} placement`}
-              className="properties staged-placement"
-            >
-              <strong>
-                {
-                  placementSteps[tool][
-                    draft?.kind === tool ? draft.points.length : 0
-                  ]
-                }
-              </strong>
-              {placementError && <span role="alert">{placementError}</span>}
-            </output>
+          {doc && tool === "image" && (
+            <div className="properties">
+              <button
+                disabled={!!busy}
+                onClick={() => imageInput.current?.click()}
+              >
+                {placingImage ? "Choose another image" : "Choose image"}
+              </button>
+              <input
+                ref={imageInput}
+                type="file"
+                aria-label="Choose local PNG or JPEG"
+                accept="image/png,image/jpeg,.png,.jpg,.jpeg"
+                hidden
+                onChange={(event) => {
+                  const file = event.currentTarget.files?.[0];
+                  event.currentTarget.value = "";
+                  if (file) chooseImage(file);
+                }}
+              />
+            </div>
           )}
+          {doc &&
+            fixedPlacement(tool) &&
+            (tool !== "image" || placingImage) && (
+              <output
+                aria-label={`${tool === "arc" ? "Arc" : tool === "image" ? "Image" : boxedTextLabel[tool]} placement`}
+                className="properties staged-placement"
+              >
+                <strong>
+                  {
+                    placementSteps[tool][
+                      draft?.kind === tool ? draft.points.length : 0
+                    ]
+                  }
+                </strong>
+                {placementError && <span role="alert">{placementError}</span>}
+              </output>
+            )}
           {selectedMarkups.length > 1 ? (
             <MultiMarkupProperties
               marks={selectedMarkups}
@@ -3301,47 +3542,53 @@ export default function App({
             />
           ) : (
             <div className="properties">
-              <label>Color</label>
-              <div className="swatches">
-                {colors.map((c) => (
-                  <button
-                    key={c}
-                    aria-label={`Color ${c}`}
-                    className={
-                      (selectedMarkup?.color ?? color) === c ? "chosen" : ""
-                    }
-                    style={{ background: c }}
-                    onClick={() => {
-                      setColor(c);
-                      edit({ color: c });
-                    }}
-                  />
-                ))}
-              </div>
-              <div className="field-row">
-                <label>
-                  Line weight
-                  <select
-                    aria-label="Line weight"
-                    value={selectedMarkup?.width ?? width}
-                    onChange={(e) => {
-                      setWidth(Number(e.target.value));
-                      edit({ width: Number(e.target.value) });
-                    }}
-                  >
-                    {selectedMarkup &&
-                      ![1, 2, 3, 4, 6].includes(selectedMarkup.width) && (
-                        <option value={selectedMarkup.width}>
-                          {selectedMarkup.width} pt
-                        </option>
-                      )}
-                    {[1, 2, 3, 4, 6].map((n) => (
-                      <option key={n} value={n}>
-                        {n} pt
-                      </option>
+              {selectedMarkup?.kind !== "image" && tool !== "image" && (
+                <>
+                  <label>Color</label>
+                  <div className="swatches">
+                    {colors.map((c) => (
+                      <button
+                        key={c}
+                        aria-label={`Color ${c}`}
+                        className={
+                          (selectedMarkup?.color ?? color) === c ? "chosen" : ""
+                        }
+                        style={{ background: c }}
+                        onClick={() => {
+                          setColor(c);
+                          edit({ color: c });
+                        }}
+                      />
                     ))}
-                  </select>
-                </label>
+                  </div>
+                </>
+              )}
+              <div className="field-row">
+                {selectedMarkup?.kind !== "image" && tool !== "image" && (
+                  <label>
+                    Line weight
+                    <select
+                      aria-label="Line weight"
+                      value={selectedMarkup?.width ?? width}
+                      onChange={(e) => {
+                        setWidth(Number(e.target.value));
+                        edit({ width: Number(e.target.value) });
+                      }}
+                    >
+                      {selectedMarkup &&
+                        ![1, 2, 3, 4, 6].includes(selectedMarkup.width) && (
+                          <option value={selectedMarkup.width}>
+                            {selectedMarkup.width} pt
+                          </option>
+                        )}
+                      {[1, 2, 3, 4, 6].map((n) => (
+                        <option key={n} value={n}>
+                          {n} pt
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                )}
                 <label>
                   Status
                   <select

@@ -1,3 +1,4 @@
+import { collectImageAssets } from "./image-markup/assets";
 import { readPageLabelRanges } from "./page-authoring/pdf-page-labels";
 import {
   archiveInitialSource,
@@ -387,6 +388,13 @@ export async function combinePDFs(
       imported.project.regionSelection,
     ))
       project.regionSelection[offset + Number(page)] = policy;
+    const imageAssets = collectImageAssets(
+      [...project.markups, ...imported.project.markups],
+      project.imageAssets,
+      imported.project.imageAssets,
+    );
+    if (imageAssets) project.imageAssets = imageAssets;
+    else delete project.imageAssets;
     for (const m of remapGroups(imported.project.markups)) {
       const markupId = ids.has(m.id) ? crypto.randomUUID() : m.id;
       ids.add(markupId);

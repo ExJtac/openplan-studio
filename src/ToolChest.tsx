@@ -1,3 +1,5 @@
+import type { ImageAssets } from "./image-markup/assets";
+import type { RecentTools } from "./documents/ToolLibraryProvider";
 import { useState } from "react";
 import { MarkupShape } from "./MarkupShape";
 import { pointBounds } from "./markup-editing";
@@ -5,12 +7,13 @@ import { markupGeometryPoints } from "./model";
 import { visibleCustomCaptionAnchors } from "./viewing/measurement-captions";
 import {
   cloneTool,
+  libraryWithSets,
   drawingOnlyToolKind,
   type SavedTool,
   type ToolLibrary,
   type ToolSet,
 } from "./tool-library";
-function Preview({ tool }: { tool: SavedTool }) {
+function Preview({ tool, assets }: { tool: SavedTool; assets?: ImageAssets }) {
   const b = pointBounds(
     tool.markups.flatMap((m) => [
       ...markupGeometryPoints(m),
@@ -24,7 +27,12 @@ function Preview({ tool }: { tool: SavedTool }) {
       className="tool-preview"
     >
       {tool.markups.map((m) => (
-        <MarkupShape key={m.id} markup={m} projectPoint={(p) => p} />
+        <MarkupShape
+          key={m.id}
+          markup={m}
+          projectPoint={(p) => p}
+          imageAssets={assets}
+        />
       ))}
     </svg>
   );
@@ -33,6 +41,7 @@ export default function ToolChest({
   library,
   error,
   recent,
+  pending,
   repeat,
   busy,
   canSave,
@@ -51,14 +60,15 @@ export default function ToolChest({
 }: {
   library: ToolLibrary;
   error: string;
-  recent: SavedTool[];
+  recent: RecentTools;
+  pending: boolean;
   repeat: boolean;
   busy: boolean;
   canSave: boolean;
   activeId?: string;
   onChange: (library: ToolLibrary) => void;
   onSave: (setId: string, name: string) => void;
-  onUse: (tool: SavedTool, set: ToolSet) => void;
+  onUse: (tool: SavedTool, set: ToolSet, assets?: ImageAssets) => void;
   onRepeat: (repeat: boolean) => void;
   onClearRecent: () => void;
   onBaseline: (setId: string, source: "page" | "selection") => void;
@@ -78,11 +88,14 @@ export default function ToolChest({
       onError(e);
     }
   };
-  const update = (next: ToolSet) =>
-    onChange({
-      ...library,
-      sets: library.sets.map((s) => (s.id === next.id ? next : s)),
-    });
+  const update = (next: ToolSet, assets?: ImageAssets) =>
+    onChange(
+      libraryWithSets(
+        library,
+        library.sets.map((s) => (s.id === next.id ? next : s)),
+        assets,
+      ),
+    );
   const reorder = (index: number, delta: number) => {
     const tools = [...set.tools];
     const next = index + delta;
@@ -90,6 +103,7 @@ export default function ToolChest({
     [tools[index], tools[next]] = [tools[next], tools[index]];
     update({ ...set, tools });
   };
+  if (pending) return <p role="status">Loading tool library…</p>;
   return (
     <section className="tool-chest" aria-label="Tool library">
       <h3>Tool library</h3>
@@ -125,10 +139,10 @@ export default function ToolChest({
             >
               <button
                 className="use-tool"
-                onClick={() => onUse(tool, set)}
+                onClick={() => onUse(tool, set, library.imageAssets)}
                 aria-label={`Use tool ${tool.name}`}
               >
-                <Preview tool={tool} />
+                <Preview tool={tool} assets={library.imageAssets} />
                 <span>
                   {library.sets[0].id === set.id && i < 9 ? `${i + 1}. ` : ""}
                   {tool.name}
@@ -363,7 +377,7 @@ export default function ToolChest({
             onClick={() =>
               onExport(
                 `${set.name}.optools.json`,
-                JSON.stringify({ ...library, sets: [set] }, null, 2),
+                JSON.stringify(libraryWithSets(library, [set]), null, 2),
               )
             }
           >
@@ -394,25 +408,30 @@ export default function ToolChest({
           />
         </label>
         <h4>Recent tools</h4>
-        <button disabled={!recent.length} onClick={onClearRecent}>
+        <button disabled={!recent.tools.length} onClick={onClearRecent}>
           Clear recent tools
         </button>
         <small>
           Latest 20 placements in this session. Save a recent tool to keep it.
         </small>
-        {recent.map((tool) => (
+        {recent.tools.map((tool) => (
           <article key={tool.id} data-testid="recent-tool">
             <button
               className="use-tool"
-              onClick={() => onUse(tool, { ...set, scaleEnabled: false })}
+              onClick={() =>
+                onUse(tool, { ...set, scaleEnabled: false }, recent.imageAssets)
+              }
             >
-              <Preview tool={tool} />
+              <Preview tool={tool} assets={recent.imageAssets} />
               <span>{tool.name}</span>
             </button>
             <button
               onClick={() =>
                 attempt(() =>
-                  update({ ...set, tools: [...set.tools, cloneTool(tool)] }),
+                  update(
+                    { ...set, tools: [...set.tools, cloneTool(tool)] },
+                    recent.imageAssets,
+                  ),
                 )
               }
               aria-label={`Save recent ${tool.name}`}

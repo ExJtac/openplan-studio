@@ -16,7 +16,7 @@ import { PNG } from "pngjs";
 import {
   emptyProject,
   isRadialMeasurementKind,
-  kinds,
+  kinds as markupKinds,
   ratioScale,
   type Markup,
 } from "../../src/model";
@@ -41,7 +41,9 @@ function coloredPixels(bytes: Buffer) {
   return count;
 }
 
-test("exports every markup kind as native annotations and reopens editable without duplication", async ({
+const kinds = markupKinds.filter((kind) => kind !== "image");
+
+test("exports PDF-native and appearance-backed markups and reopens editable without duplication", async ({
   page,
 }, info) => {
   // Three exports of every markup kind include raster appearance generation.
@@ -142,7 +144,7 @@ test("exports every markup kind as native annotations and reopens editable witho
   const exported = await PDFDocument.load(output);
   const annots = exported.getPage(0).node.Annots()!;
   expect(annots.size()).toBe(kinds.length + 1);
-  const expected: Record<Markup["kind"], string> = {
+  const expected: Record<Exclude<Markup["kind"], "image">, string> = {
     "text-highlight": "Highlight",
     underline: "Underline",
     strikeout: "StrikeOut",

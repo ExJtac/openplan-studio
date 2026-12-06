@@ -1,3 +1,5 @@
+import { linkPDFImageAsset } from "./image-markup/pdf-assets";
+import type { ImageAssets } from "./image-markup/assets";
 import { isTextMarkupKind } from "./text-markup";
 import { isBoxedTextKind } from "./callout/markup";
 import { normalizeGroups } from "./markup-groups";
@@ -25,7 +27,7 @@ import {
 } from "./model";
 import {
   appearanceBounds,
-  overlaySVG,
+  renderMarkupSVG,
   prepareMarkupAppearance,
   svgPNG,
 } from "./appearance";
@@ -51,6 +53,7 @@ const subtypes: Record<Markup["kind"], string> = {
   text: "FreeText",
   callout: "Stamp",
   "text-box": "Stamp",
+  image: "Stamp",
   polyline: "PolyLine",
   area: "Polygon",
   perimeter: "PolyLine",
@@ -68,6 +71,7 @@ export async function appendAnnotations(
   view: PageViewport,
   userUnit: number,
   pageScale?: Scale,
+  assets?: ImageAssets,
 ) {
   await prepareMarkupAppearance(marks);
   const context = pdf.context;
@@ -81,7 +85,7 @@ export async function appendAnnotations(
     const bounds = appearanceBounds(m, view, scale);
     const image = await pdf.embedPng(
       await svgPNG(
-        overlaySVG([m], view, scale, bounds),
+        await renderMarkupSVG(m, view, scale, bounds, assets),
         bounds.width,
         bounds.height,
         16_000_000 / marks.length,
@@ -143,7 +147,12 @@ export async function appendAnnotations(
     const boxedText = isBoxedTextKind(m.kind);
     const curvedPolylength = m.kind === "polyline" && !!m.segmentArcs;
     const appearanceStamp =
-      withCutouts || !!wall || arc || curvedPolylength || boxedText;
+      withCutouts ||
+      !!wall ||
+      arc ||
+      curvedPolylength ||
+      boxedText ||
+      m.kind === "image";
     const subtype = appearanceStamp ? "Stamp" : subtypes[m.kind];
     let valuesText: string[] = [];
     if (withCutouts) {
@@ -266,6 +275,11 @@ export async function appendAnnotations(
       );
     if (curvedPolylength)
       dict.set(PDFName.of("Name"), PDFName.of("OpenPlanCurvedPolylength"));
+    if (m.kind === "image") {
+      const id = m.imageAssetId!;
+      dict.set(PDFName.of("Name"), PDFName.of("OpenPlanImage"));
+      linkPDFImageAsset(dict, context, id, assets![id]);
+    }
     if (m.kind === "text")
       dict.set(
         PDFName.of("DA"),

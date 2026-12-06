@@ -1,4 +1,8 @@
 import {
+  expectImages,
+  verifyImageMarkup,
+} from "../src/image-markup/image-markup-check.mjs";
+import {
   readCaptionLayout,
   verifyCaptionEditing,
   verifyHandAndPolylength,
@@ -1077,7 +1081,7 @@ try {
     await duplicateZip.file("project.json").async("string"),
   );
   assert.deepEqual(duplicateProject.pageOrder, [0, 2, 1]);
-  assert.equal(duplicateProject.version, 21);
+  assert.equal(duplicateProject.version, 22);
   assert.equal(duplicateProject.markups.length, 4);
   assert.equal(new Set(duplicateProject.markups.map((m) => m.id)).size, 4);
   assert.deepEqual(
@@ -1360,7 +1364,7 @@ try {
   const storedRise = JSON.parse(
     await riseArchive.file("project.json").async("string"),
   );
-  assert.equal(storedRise.version, 21);
+  assert.equal(storedRise.version, 22);
   assert.equal(storedRise.markups[0].riseDropMeters, 6 * 0.3048);
   await page.getByLabel("Open PDF or project").setInputFiles(riseProject);
   await page.getByText("Document opened locally", { exact: true }).waitFor();
@@ -1415,7 +1419,7 @@ try {
   const storedCutouts = JSON.parse(
     await cutoutArchive.file("project.json").async("string"),
   );
-  assert.equal(storedCutouts.version, 21);
+  assert.equal(storedCutouts.version, 22);
   await page.getByLabel("Open PDF or project").setInputFiles(cutoutProject);
   await page.getByText("Document opened locally", { exact: true }).waitFor();
   await expectCutoutQuantities(page);
@@ -1443,7 +1447,7 @@ try {
     const metadata = JSON.parse(
       annotation.lookup(PDFName.of("OpenPlan"), PDFHexString).decodeText(),
     );
-    assert.equal(metadata.version, 14);
+    assert.equal(metadata.version, 15);
     assert.deepEqual(
       metadata.markup.cutouts,
       storedCutouts.markups[index].cutouts,
@@ -1483,7 +1487,7 @@ try {
   const storedBoolean = JSON.parse(
     await booleanArchive.file("project.json").async("string"),
   );
-  assert.equal(storedBoolean.version, 21);
+  assert.equal(storedBoolean.version, 22);
   assert.equal(storedBoolean.markups[1].cutouts.length, 2);
   assert.equal(storedBoolean.markups[2].cutouts.length, 1);
   assert.equal(storedBoolean.markups[2].showCaption, false);
@@ -1514,7 +1518,7 @@ try {
     const metadata = JSON.parse(
       stamp.lookup(PDFName.of("OpenPlan"), PDFHexString).decodeText(),
     );
-    assert.equal(metadata.version, 14);
+    assert.equal(metadata.version, 15);
     assert.deepEqual(
       metadata.markup.cutouts,
       storedBoolean.markups[index].cutouts,
@@ -1569,7 +1573,7 @@ try {
   const storedEllipses = JSON.parse(
     await ellipseArchive.file("project.json").async("string"),
   );
-  assert.equal(storedEllipses.version, 21);
+  assert.equal(storedEllipses.version, 22);
   assert.deepEqual(storedEllipses.markups[1].cutouts[0], {
     kind: "ellipse",
     center: { x: 68, y: 84 },
@@ -1605,7 +1609,7 @@ try {
     const metadata = JSON.parse(
       annotation.lookup(PDFName.of("OpenPlan"), PDFHexString).decodeText(),
     );
-    assert.equal(metadata.version, 14);
+    assert.equal(metadata.version, 15);
     assert.deepEqual(
       metadata.markup.cutouts,
       storedEllipses.markups[index].cutouts,
@@ -1649,7 +1653,7 @@ try {
   const storedCurved = JSON.parse(
     await curvedArchive.file("project.json").async("string"),
   );
-  assert.equal(storedCurved.version, 21);
+  assert.equal(storedCurved.version, 22);
   const [pipe] = storedCurved.markups;
   assert.equal(pipe.riseDropMeters, 2);
   assert.deepEqual(pipe.points, [
@@ -1683,7 +1687,7 @@ try {
   const curveMetadata = JSON.parse(
     curveStamp.lookup(PDFName.of("OpenPlan"), PDFHexString).decodeText(),
   );
-  assert.equal(curveMetadata.version, 14);
+  assert.equal(curveMetadata.version, 15);
   assert.deepEqual(curveMetadata.markup.segmentArcs, pipe.segmentArcs);
   assert.equal(curveMetadata.markup.riseDropMeters, 2);
   const curvedComment = curveStamp
@@ -1729,7 +1733,7 @@ try {
   const storedArc = JSON.parse(
     await arcArchive.file("project.json").async("string"),
   );
-  assert.equal(storedArc.version, 21);
+  assert.equal(storedArc.version, 22);
   const drawnArc = storedArc.markups.find((markup) => markup.kind === "arc");
   assert.deepEqual(drawnArc.points, expectedArcGeometry.points);
   assert.equal(drawnArc.calibration, undefined);
@@ -1775,7 +1779,7 @@ try {
   const arcMetadata = JSON.parse(
     arcStamp.lookup(PDFName.of("OpenPlan"), PDFHexString).decodeText(),
   );
-  assert.equal(arcMetadata.version, 14);
+  assert.equal(arcMetadata.version, 15);
   assert.equal(arcMetadata.markup.kind, "arc");
   assert.deepEqual(arcMetadata.markup.calibration, {
     kind: "imported",
@@ -1798,6 +1802,72 @@ try {
     "Dedicated Arc passed with three-point input, native keyboard and pointer edits, major sweep, no quantities, preserved source bytes, and both PDF exports.",
   );
   console.log(
+    "Checking local PNG and EXIF JPEG markup in the native renderer.",
+  );
+  const imageInput = await verifyImageMarkup(page);
+  const imageProjectPath = await saveMeasurementFile(
+    "image-detail.ops",
+    "Save project",
+    "Editable project saved",
+  );
+  const imageArchive = await JSZip.loadAsync(
+    await fs.readFile(imageProjectPath),
+  );
+  assert.deepEqual(
+    await imageArchive.file("document.pdf").async("uint8array"),
+    imageInput.bytes,
+  );
+  const imageProject = JSON.parse(
+    await imageArchive.file("project.json").async("string"),
+  );
+  assert.equal(imageProject.version, 22);
+  assert.equal(Object.keys(imageProject.imageAssets).length, 2);
+  for (const [index, image] of imageProject.markups.entries())
+    assert.deepEqual(
+      Buffer.from(
+        imageProject.imageAssets[image.imageAssetId].base64,
+        "base64",
+      ),
+      imageInput.files[index].buffer,
+    );
+  await page.getByLabel("Open PDF or project").setInputFiles(imageProjectPath);
+  await page.getByText("Document opened locally", { exact: true }).waitFor();
+  await expectImages(page);
+  await page.getByLabel("PDF export mode").selectOption("annotations");
+  const imageAnnotated = await saveMeasurementFile(
+    "image-annotated.pdf",
+    "Export PDF",
+    /^PDF exported with editable annotation objects/,
+  );
+  const imagePdf = await PDFDocument.load(await fs.readFile(imageAnnotated));
+  const imageAnnots = imagePdf.getPage(0).node.Annots();
+  assert.equal(imageAnnots.size(), 2);
+  for (let i = 0; i < imageAnnots.size(); i++) {
+    const stamp = imageAnnots.lookup(i, PDFDict);
+    assert.equal(
+      stamp.lookup(PDFName.of("Name"), PDFName).asString(),
+      "/OpenPlanImage",
+    );
+    assert.deepEqual(
+      Buffer.from(stamp.lookup(PDFName.of("OpenPlanImageAsset")).getContents()),
+      imageInput.files[i].buffer,
+    );
+  }
+  await page.getByLabel("PDF export mode").selectOption("flattened");
+  const imageFlat = await saveMeasurementFile(
+    "image-flattened.pdf",
+    "Export PDF",
+    /^PDF exported/,
+  );
+  const flattenedImages = await PDFDocument.load(await fs.readFile(imageFlat));
+  assert.equal(flattenedImages.getPage(0).node.Annots()?.size() ?? 0, 0);
+  await page.getByLabel("Open PDF or project").setInputFiles(imageAnnotated);
+  await page.getByText("Document opened locally", { exact: true }).waitFor();
+  await expectImages(page);
+  console.log(
+    "Image workflow passed with exact original bytes, native app editing, archived project and both PDF modes.",
+  );
+  console.log(
     "Checking standalone Text box on cold fonts and both PDF exports.",
   );
   const textBoxOriginal = await verifyTextBox(page);
@@ -1816,7 +1886,7 @@ try {
   const storedTextBox = JSON.parse(
     await textBoxArchive.file("project.json").async("string"),
   );
-  assert.equal(storedTextBox.version, 21);
+  assert.equal(storedTextBox.version, 22);
   const [drawnTextBox] = storedTextBox.markups;
   assert.equal(drawnTextBox.kind, "text-box");
   assert.equal(drawnTextBox.points.length, 3);
@@ -1853,7 +1923,7 @@ try {
   const textBoxMetadata = JSON.parse(
     textBoxStamp.lookup(PDFName.of("OpenPlan"), PDFHexString).decodeText(),
   );
-  assert.equal(textBoxMetadata.version, 14);
+  assert.equal(textBoxMetadata.version, 15);
   assert.deepEqual(textBoxMetadata.markup.points, drawnTextBox.points);
   assert.deepEqual(textBoxMetadata.markup.calibration, {
     kind: "imported",
@@ -1896,7 +1966,7 @@ try {
   const storedCallout = JSON.parse(
     await calloutArchive.file("project.json").async("string"),
   );
-  assert.equal(storedCallout.version, 21);
+  assert.equal(storedCallout.version, 22);
   const drawnCallout = storedCallout.markups.find(
     (markup) => markup.kind === "callout",
   );
@@ -1931,7 +2001,7 @@ try {
   const calloutMetadata = JSON.parse(
     calloutStamp.lookup(PDFName.of("OpenPlan"), PDFHexString).decodeText(),
   );
-  assert.equal(calloutMetadata.version, 14);
+  assert.equal(calloutMetadata.version, 15);
   assert.deepEqual(calloutMetadata.markup.calibration, {
     kind: "imported",
     scale: null,
@@ -1973,7 +2043,7 @@ try {
   const storedSnap = JSON.parse(
     await snapArchive.file("project.json").async("string"),
   );
-  assert.equal(storedSnap.version, 21);
+  assert.equal(storedSnap.version, 22);
   assert.equal(Object.hasOwn(storedSnap, "snapToMarkup"), false);
   assert.equal(Object.hasOwn(storedSnap, "snapGuide"), false);
   assert.deepEqual(
@@ -2011,7 +2081,7 @@ try {
   const storedWall = JSON.parse(
     await wallArchive.file("project.json").async("string"),
   );
-  assert.equal(storedWall.version, 21);
+  assert.equal(storedWall.version, 22);
   assert.equal(storedWall.markups[0].wall.heightMeters, 8 * 0.3048);
   assert.equal(storedWall.markups[0].wall.openings.length, 2);
   await page.getByLabel("Open PDF or project").setInputFiles(wallProject);
@@ -2037,7 +2107,7 @@ try {
   const wallMetadata = JSON.parse(
     wallStamp.lookup(PDFName.of("OpenPlan"), PDFHexString).decodeText(),
   );
-  assert.equal(wallMetadata.version, 14);
+  assert.equal(wallMetadata.version, 15);
   assert.deepEqual(wallMetadata.markup.wall, storedWall.markups[0].wall);
   assert.match(
     wallStamp.lookup(PDFName.of("Contents"), PDFHexString).decodeText(),

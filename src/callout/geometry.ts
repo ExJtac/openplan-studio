@@ -7,12 +7,12 @@ type BoxControls = [Point, Point, Point];
 type Corners = [Point, Point, Point, Point];
 type Frame = Pick<PageViewport, "convertToViewportPoint" | "convertToPdfPoint">;
 
-function resolveTextBox(points: Point[]) {
+export function resolveRectangleFrame(points: Point[], label = "text box") {
   const [top, right, bottom] = points;
   if (points.length !== 3)
     return {
       ok: false as const,
-      message: "A text box needs three ordered corners.",
+      message: `A ${label} needs three ordered corners.`,
     };
   const horizontal = top.y === right.y && top.x === bottom.x;
   const vertical = top.x === right.x && top.y === bottom.y;
@@ -26,7 +26,7 @@ function resolveTextBox(points: Point[]) {
   )
     return {
       ok: false as const,
-      message: "Choose a rectangular text box with positive width and height.",
+      message: `Choose a rectangular ${label} with positive width and height.`,
     };
   const corner = horizontal
     ? { x: right.x, y: bottom.y }
@@ -41,13 +41,13 @@ function resolveTextBox(points: Point[]) {
   };
 }
 
-export type TextBoxFrame = Extract<
-  ReturnType<typeof resolveTextBox>,
+export type RectangleFrame = Extract<
+  ReturnType<typeof resolveRectangleFrame>,
   { ok: true }
 >;
 type BoxedTextGeometry = {
   ok: true;
-  box: TextBoxFrame;
+  box: RectangleFrame;
   leader?: { tip: Point; attach: Point };
 };
 
@@ -56,7 +56,9 @@ export function resolveBoxedText(
   points: Point[],
 ): BoxedTextGeometry | { ok: false; message: string } {
   const tip = kind === "callout" ? points[0] : undefined;
-  const box = resolveTextBox(kind === "callout" ? points.slice(1) : points);
+  const box = resolveRectangleFrame(
+    kind === "callout" ? points.slice(1) : points,
+  );
   if (!box.ok) return box;
   if (!tip) return { ok: true, box };
   const [top, , corner] = box.corners;
@@ -90,13 +92,11 @@ export function resolveBoxedText(
   };
 }
 
-export function boxedTextFromCorners(
-  kind: BoxedTextKind,
-  staged: Point[],
+export function rectangleFrameFromCorners(
+  a: Point,
   b: Point,
   frame: Frame,
-): Point[] {
-  const a = staged.at(-1)!;
+): BoxControls {
   const [ax, ay] = frame.convertToViewportPoint(a.x, a.y),
     [bx, by] = frame.convertToViewportPoint(b.x, b.y);
   const left = Math.min(ax, bx),
@@ -107,7 +107,16 @@ export function boxedTextFromCorners(
     const [px, py] = frame.convertToPdfPoint(x, y);
     return { x: px, y: py };
   };
-  const box = [pdf(left, top), pdf(right, top), pdf(left, bottom)];
+  return [pdf(left, top), pdf(right, top), pdf(left, bottom)];
+}
+
+export function boxedTextFromCorners(
+  kind: BoxedTextKind,
+  staged: Point[],
+  b: Point,
+  frame: Frame,
+): Point[] {
+  const box = rectangleFrameFromCorners(staged.at(-1)!, b, frame);
   return kind === "callout" ? [staged[0], ...box] : box;
 }
 
@@ -156,7 +165,7 @@ export function moveBoxedTextHandle(
 }
 
 export function textBoxPaperFrame(
-  geometry: TextBoxFrame,
+  geometry: RectangleFrame,
   project: (point: Point) => Point,
 ) {
   const [top, right, , bottom] = geometry.corners.map(project);

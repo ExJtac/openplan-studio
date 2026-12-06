@@ -69,7 +69,7 @@ In the system print dialog, choose matching paper and 100% scale for scale drawi
 
 ## File behavior and limitations
 
-Opening or marking a drawing does not modify the original file. `.ops` files are ZIP archives with `document.pdf` and versioned `project.json`. Before PDF insertion or sheet duplication, `document.pdf` is the original PDF. Projects with either operation store the working PDF there and retain each unchanged original under `sources/<id>.pdf`. The manifest maps every working sheet to its original file and page and records SHA-256 digests; missing or changed source files are rejected on reopening. Use **Source files** to download original PDFs. This version writes project format 21 for Text box markups and migrates formats 1–20 on opening. Older app versions reject format 21. Undo history stays in the current session.
+Opening or marking a drawing does not modify the original file. `.ops` files are ZIP archives with `document.pdf` and versioned `project.json`. Before PDF insertion or sheet duplication, `document.pdf` is the original PDF. Projects with either operation store the working PDF there and retain each unchanged original under `sources/<id>.pdf`. The manifest maps every working sheet to its original file and page and records SHA-256 digests; missing or changed source files are rejected on reopening. Use **Source files** to download original PDFs. This version writes project format 22 for Image markups and migrates formats 1–21 on opening. Older app versions reject format 22. Undo history stays in the current session.
 
 Choose **Flattened** or **Editable annotations** beside Export PDF. Flattened exports paint visible OpenPlan markups into transparent image overlays. Annotation exports contain standard PDF geometry, comments and appearance streams, plus bound OpenPlan data for editing on reopen. Annotation appearances currently use raster images; other editors may regenerate their appearance differently. Boxed highlights are rectangular Square annotations; text highlights use Highlight with QuadPoints, and count marks are Stamps. Hidden OpenPlan layers remain in `.ops` projects and CSV registers but are omitted from PDF exports.
 
@@ -264,6 +264,14 @@ Select an Arc to drag either endpoint or its midpoint handle. These handles resh
 
 Arc is an open stroke with an editable comment. It has no measurement quantity or caption. Editable PDF export uses a Stamp carrying the shared appearance and OpenPlan’s bound editable geometry. Other viewers can display the saved appearance and comment. A flattened PDF keeps the visible stroke, and an unchanged annotated PDF reopens with its Arc controls in OpenPlan.
 
+## Images
+
+Choose **Image**, use **Choose image** to open a local static PNG or JPEG, then click two opposite corners. The preview fits the upright picture inside the requested corners and keeps its aspect ratio. Escape cancels placement. Select a placed image to move it or resize it from its far corner. Snap to Markup can target the corners and edge midpoints of a placed image. It can also set the first placement corner. Aspect ratio controls the opposite corner and resize handle.
+
+PNG transparency and JPEG orientation are preserved in the workspace and rendered output. Editable projects, the markup clipboard and Tool Chest keep one copy of each referenced original by SHA-256 digest. Normal transfers preserve the paper frame. Tool sets with **Match drawing scale** can resize it on each axis. The editable PDF exports an appearance-backed Image Stamp and an original-byte resource linked to OpenPlan's editable data. For general PDF sharing, the flattened option paints the visible image into page content. Flattening a previously annotated PDF does not sanitize existing private PDF objects.
+
+Each original is limited to 8 MiB, 16 megapixels and 8,192 pixels on either side. A project accepts up to 32 MiB and 64 megapixels of distinct originals. A clipboard selection accepts up to 16 MiB and 32 megapixels. Tool Chest storage is subject to the local library quota. PDF output uses the app's existing raster resolution policy. Original image files remain available in editable project data at their admitted resolution.
+
 ## Text boxes and callouts
 
 Choose **Text box**, then click two opposite box corners. Use **Callout** when you need an arrow and click its tip before placing the corners. Enter the note, choose a whole-box text size and alignment, and apply. Blank lines and construction symbols such as `⌀`, `±`, and `°` are supported by the bundled font faces. Words wrap at ordinary spaces. **Fit height** expands the box around the wrapped lines. Each applied edit adds one project undo step, and text Undo inside the editor applies to typing.
@@ -318,7 +326,7 @@ Properties shows the plan run, height, gross area, opening deduction, and net ar
 
 Editable PDF export uses an ordinary stamp with the wall appearance, the calculated components and named openings in its comment, and bound OpenPlan metadata for exact editing on reopen. OpenPlan preserves the native stamp if the metadata is missing. Third-party editing or appearance regeneration can change the presentation. Use flattened export for the visible drawing without editable wall data.
 
-Image, snapshot and stamp-authoring tools remain unfinished. Text box and Callout support plain multiline notes. Mixed formatting and additional leader styles remain open. Point Text, cloud, arrow and reusable saved drawings cover parts of the other workflows.
+Snapshot and independent stamp-authoring tools remain unfinished. Text box and Callout support plain multiline notes. Mixed formatting and additional leader styles remain open. Point Text, cloud, arrow and reusable saved drawings cover parts of the other workflows.
 
 ## Development and validation
 

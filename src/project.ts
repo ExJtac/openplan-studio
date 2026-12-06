@@ -4,6 +4,7 @@ import { PDFDocument } from "pdf-lib";
 import { projectSchema, validateProjectPages, type Project } from "./model";
 import { sourceFingerprint } from "./digest";
 import { validatedPageCrops } from "./page-crop";
+import { verifyImageAssets } from "./image-markup/assets";
 export type SourceFiles = Record<string, Uint8Array>;
 export type DocumentSnapshot = {
   project: Project;
@@ -16,6 +17,7 @@ export async function validateSourceFiles(
   originals: SourceFiles,
 ) {
   projectSchema.parse(project);
+  await verifyImageAssets(project.imageAssets);
   // Unmodified originals may be encrypted. Archiving their bytes does not
   // require the editing library; the viewer validates their page references.
   if (

@@ -103,7 +103,7 @@ test("format 9 projects preserve text annotations and reject them under legacy f
     );
   expect(
     projectSchema.parse({ ...emptyProject("old.pdf"), version: 8 }).version,
-  ).toBe(21);
+  ).toBe(22);
 });
 test("current and legacy text-aware clipboard and drawing tools preserve all text fragments", () => {
   const m = {
@@ -114,19 +114,19 @@ test("current and legacy text-aware clipboard and drawing tools preserve all tex
   const frame = { transform: [0, 2, 2, 0, -40, -20], width: 600, height: 800 };
   const captured = captureMarkups(project, [m], frame)[0];
   const payload = copyMarkups(project, [m], frame);
-  expect(JSON.parse(payload).version).toBe(13);
+  expect(JSON.parse(payload).version).toBe(14);
   expect(
     pasteMarkups(
       JSON.stringify({ ...JSON.parse(payload), version: 3 }),
       frame,
       1,
-    )[0].kind,
+    ).markups[0].kind,
   ).toBe(m.kind);
   const pasted = pasteMarkups(
     payload,
     { transform: [1, 0, 0, -1, 0, 400], width: 600, height: 400 },
     1,
-  )[0];
+  ).markups[0];
   const result = captureMarkups({ ...project, markups: [pasted] }, [pasted], {
     transform: [1, 0, 0, -1, 0, 400],
     width: 600,
@@ -166,7 +166,7 @@ test("current and legacy text-aware clipboard and drawing tools preserve all tex
   expect(
     parseToolLibrary(JSON.stringify({ ...emptyToolLibrary(), version: 1 }))
       .version,
-  ).toBe(12);
+  ).toBe(13);
 });
 test("current and legacy metadata preserve text annotations starting with version 4", async () => {
   const pdf = await PDFDocument.create(),
@@ -186,7 +186,7 @@ test("current and legacy metadata preserve text annotations starting with versio
   const data = JSON.parse(
     annotation.lookup(PDFName.of("OpenPlan"), PDFHexString).decodeText(),
   );
-  expect(data.version).toBe(14);
+  expect(data.version).toBe(15);
   for (const version of [4, 5, 6, 7, 8, 9]) {
     annotation.set(
       PDFName.of("OpenPlan"),

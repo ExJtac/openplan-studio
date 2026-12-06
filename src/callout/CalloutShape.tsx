@@ -1,5 +1,5 @@
 import type { Point } from "../model";
-import { textBoxPaperFrame, type TextBoxFrame } from "./geometry";
+import { textBoxPaperFrame, type RectangleFrame } from "./geometry";
 import { useBoxedTextFonts } from "./fonts";
 import { layoutBoxedText } from "./layout";
 import { boxedTextLabel, type BoxedTextMarkup } from "./markup";
@@ -10,7 +10,7 @@ export function BoxedTextInk({
   projectPoint,
 }: {
   entry: BoxedTextMarkup;
-  box: TextBoxFrame;
+  box: RectangleFrame;
   projectPoint: (point: Point) => Point;
 }) {
   const fonts = useBoxedTextFonts();
