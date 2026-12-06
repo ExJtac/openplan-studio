@@ -82,6 +82,13 @@ function midpoint([start, end]: [Point, Point]): Point {
   return { x: start.x / 2 + end.x / 2, y: start.y / 2 + end.y / 2 };
 }
 
+function captionCenter(markup: Markup, target: CaptionTarget): Point {
+  return (
+    (target === "total" ? undefined : markup.segmentArcs?.[target]?.midpoint) ??
+    midpoint(captionPoints(markup, target))
+  );
+}
+
 function placedAnchor(center: Point, { offset }: CaptionPlacement): Point {
   return { x: center.x + offset.x, y: center.y + offset.y };
 }
@@ -91,7 +98,7 @@ export function visibleCustomCaptionAnchors(markup: Markup): Point[] {
   return visibleCaptionTargets(markup).flatMap((target) => {
     const placement = captionPlacement(markup, target);
     return placement
-      ? [placedAnchor(midpoint(captionPoints(markup, target)), placement)]
+      ? [placedAnchor(captionCenter(markup, target), placement)]
       : [];
   });
 }
@@ -107,7 +114,7 @@ function direction(degrees: number): Point {
 }
 
 export function captionGeometry(
-  points: [Point, Point],
+  markup: Markup,
   target: CaptionTarget,
   placement: CaptionPlacement | undefined,
   project: (p: Point) => Point,
@@ -116,7 +123,7 @@ export function captionGeometry(
   rotation: number;
   alignment: CaptionPlacement["alignment"];
 } {
-  const center = midpoint(points);
+  const center = captionCenter(markup, target);
   if (placement) {
     return {
       anchor: project(placedAnchor(center, placement)),
@@ -134,7 +141,7 @@ export function captionGeometry(
       rotation: 0,
       alignment: "start",
     };
-  const [start, end] = points.map(project);
+  const [start, end] = captionPoints(markup, target).map(project);
   const vertical = Math.abs(end.y - start.y) > Math.abs(end.x - start.x);
   return {
     anchor: {
@@ -152,11 +159,10 @@ export function captureCaptionPlacement(
   view: PageViewport,
   rotation?: number,
 ): CaptionPlacement {
-  const points = captionPoints(markup, target);
   const prior = captionPlacement(markup, target);
   if (prior && rotation === undefined) return prior;
   const geometry = captionViewportGeometry(markup, target, view);
-  const center = midpoint(points);
+  const center = captionCenter(markup, target);
   const [x, y] = view.convertToPdfPoint(geometry.anchor.x, geometry.anchor.y);
   const [u, v] = view.convertToPdfPoint(0, 0);
   const baseline = direction(rotation ?? geometry.rotation);
@@ -174,7 +180,7 @@ export function captionViewportGeometry(
   view: PageViewport,
 ) {
   return captionGeometry(
-    captionPoints(markup, target),
+    markup,
     target,
     captionPlacement(markup, target),
     ({ x, y }) => {

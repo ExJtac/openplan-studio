@@ -106,8 +106,8 @@ test("inscribed ellipses disclose a one-sided bound for exact, clipped and overl
     expect(area.net).toBeGreaterThan(trueNet * 0.1);
     if (estimatedNet !== undefined)
       expect(area.net).toBeCloseTo(estimatedNet * 0.1, 12);
-    expect(area.curveOverestimate).toBeCloseTo(maxGap * 0.1, 12);
-    expect(area.net - area.curveOverestimate!).toBeLessThanOrEqual(
+    expect(area.areaCurveBounds?.below).toBeCloseTo(maxGap * 0.1, 12);
+    expect(area.net - area.areaCurveBounds!.below).toBeLessThanOrEqual(
       trueNet * 0.1 + 1e-13,
     );
   }
@@ -115,7 +115,7 @@ test("inscribed ellipses disclose a one-sided bound for exact, clipped and overl
   expect(measurement(volume)).toMatchObject({
     unit: "m³",
     value: expect.closeTo((16 - inscribed) * 0.3, 12),
-    curveOverestimate: expect.closeTo(circleDeficit * 0.3, 12),
+    curveBounds: { below: expect.closeTo(circleDeficit * 0.3, 12), above: 0 },
   });
   const exactSegment = {
     ...mark,
@@ -123,7 +123,7 @@ test("inscribed ellipses disclose a one-sided bound for exact, clipped and overl
     points: mark.points.slice(0, 2),
   };
   expect(label(exactSegment)).toBe("0.8 m");
-  expect(measurement(exactSegment)?.curveOverestimate).toBeUndefined();
+  expect(measurement(exactSegment)?.curveBounds).toBeUndefined();
   const fullyCovered = { ...mark, cutouts: [circle(0, 0, 4)] };
   expect(cutoutMaterial(fullyCovered)).toMatchObject({
     ok: true,
@@ -131,7 +131,7 @@ test("inscribed ellipses disclose a one-sided bound for exact, clipped and overl
   });
   expect(measurement(fullyCovered)).toMatchObject({
     value: 0,
-    curveOverestimate: 0,
+    curveBounds: { below: 0, above: 0 },
   });
   expect(measurement({ ...fullyCovered, calibration: undefined })).toBeNull();
   const angle = Math.PI / 256;
@@ -146,14 +146,14 @@ test("inscribed ellipses disclose a one-sided bound for exact, clipped and overl
   };
   const near = measurement(nearCover)!;
   expect(near.value).toBeGreaterThan(0);
-  expect(near.curveOverestimate).toBeCloseTo(near.value, 12);
+  expect(near.curveBounds?.below).toBeCloseTo(near.value, 12);
 });
 
 test("curve quantities are numeric in both CSVs and aggregate their before-rounding bounds", () => {
   const other = { ...mark, id: "other", cutouts: [circle(0, 0, 0.5)] };
   const data = { ...project, markups: [mark, other] };
   const [total] = quantitySummary(data).totals;
-  expect(total.curveOverestimate).toBeCloseTo(circleDeficit * 0.125, 12);
+  expect(total.curveBounds?.below).toBeCloseTo(circleDeficit * 0.125, 12);
   expect(total.value).toBeCloseTo((32 - 1.25 * inscribed) * 0.1, 12);
   expect(label(mark)).toBe("≈1.29 m²");
   const rows = (text: string) =>
@@ -165,18 +165,20 @@ test("curve quantities are numeric in both CSVs and aggregate their before-round
     [
       markupCSV(data),
       measurement(mark)!.value,
-      measurement(mark)!.curveOverestimate,
+      measurement(mark)!.curveBounds?.below,
       3,
     ],
-    [quantityCSV(data), total.value, total.curveOverestimate, 2],
+    [quantityCSV(data), total.value, total.curveBounds?.below, 2],
   ] as const) {
     const [headers, first] = rows(csv);
-    expect(headers.at(-1)).toBe(
-      "Curve approximation bound before rounding (in Unit)",
-    );
+    expect(headers.slice(-2)).toEqual([
+      "Curve bound below estimate before rounding (in Unit)",
+      "Curve bound above estimate before rounding (in Unit)",
+    ]);
     expect(Number(first[column])).toBe(value);
-    expect(first.at(-2)).toBe("Approximate (ellipse cutout)");
-    expect(Number(first.at(-1))).toBe(bound);
+    expect(first.at(-3)).toBe("Approximate (ellipse cutout)");
+    expect(Number(first.at(-2))).toBe(bound);
+    expect(first.at(-1)).toBe("0");
   }
   const tiny = 0.0000123456;
   const display = formatCurveBound(tiny, "m²");
@@ -268,8 +270,8 @@ test("affine transfers preserve the analytic basis and reject invalid or older-v
       measurement(source)!.value,
       12,
     );
-    expect(measurement(copy)?.curveOverestimate).toBeCloseTo(
-      measurement(source)!.curveOverestimate!,
+    expect(measurement(copy)?.curveBounds?.below).toBeCloseTo(
+      measurement(source)!.curveBounds!.below,
       12,
     );
   };
@@ -308,7 +310,7 @@ test("affine transfers preserve the analytic basis and reject invalid or older-v
   };
   const to = { transform: [0, 2, 2, 0, 64, 30], width: 500, height: 800 };
   const clipboard = copyMarkups(current, [source], from);
-  expect(JSON.parse(clipboard).version).toBe(9);
+  expect(JSON.parse(clipboard).version).toBe(10);
   expect(() =>
     pasteMarkups(
       JSON.stringify({ ...JSON.parse(clipboard), version: 8 }),
@@ -373,7 +375,7 @@ test("affine transfers preserve the analytic basis and reject invalid or older-v
   await setAnnotationMetadata(dict, pdf.context, source);
   const key = PDFName.of("OpenPlan");
   const metadata = JSON.parse(dict.lookup(key, PDFHexString).decodeText());
-  expect(metadata.version).toBe(10);
+  expect(metadata.version).toBe(11);
   expect(
     (await inspectAnnotations(await pdf.save(), "curves.pdf")).project.markups,
   ).toEqual([source]);

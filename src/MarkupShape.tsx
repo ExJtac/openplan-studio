@@ -16,7 +16,11 @@ import {
   formatCurveBound,
   hasEllipseCutoutGeometry,
   measurement,
+  markupArc,
+  markupGeometryPoints,
+  polylengthLabels,
 } from "./model";
+import { arcSvgCommands } from "./viewing/arc-segment";
 import {
   captionGeometry,
   captionPlacement,
@@ -24,6 +28,19 @@ import {
   visibleCaptionTargets,
   type CaptionTarget,
 } from "./viewing/measurement-captions";
+export function markupSegmentCommand(
+  markup: Markup,
+  index: number,
+  project: (p: Point) => Point,
+) {
+  const next = markup.points[index + 1];
+  if (!next) return null;
+  const end = project(next);
+  if (!markup.segmentArcs?.[index]) return `L ${end.x},${end.y}`;
+  const arc = markupArc(markup, index);
+  return arc ? arcSvgCommands(arc, project) : null;
+}
+
 export function MarkupShape({
   markup: m,
   projectPoint,
@@ -48,6 +65,8 @@ export function MarkupShape({
   const approximate = hasEllipseCutoutGeometry(m)
     ? measurement(m, scale)
     : null;
+  const polylength =
+    m.kind === "polyline" ? polylengthLabels(m, scale) : undefined;
   const p = m.points.map(projectPoint),
     a = p[0],
     b = p.at(-1)!;
@@ -56,6 +75,8 @@ export function MarkupShape({
     w = Math.abs(a.x - b.x),
     h = Math.abs(a.y - b.y);
   const path = p.map((v) => `${v.x},${v.y}`).join(" ");
+  const selectionPoints =
+    selected && m.segmentArcs ? markupGeometryPoints(m).map(projectPoint) : p;
   let shape;
   switch (m.kind) {
     case "text-highlight":
@@ -236,6 +257,24 @@ export function MarkupShape({
         );
       break;
     }
+    case "polyline":
+      shape = m.segmentArcs ? (
+        <path
+          data-curved-polylength=""
+          fill="none"
+          d={`M ${a.x},${a.y} ${p
+            .slice(1)
+            .map(
+              (end, index) =>
+                markupSegmentCommand(m, index, projectPoint) ??
+                `M ${end.x},${end.y}`,
+            )
+            .join(" ")}`}
+        />
+      ) : (
+        <polyline points={path} />
+      );
+      break;
     case "wall-area":
       shape = closesMarkupPath(m) ? (
         <polygon points={path} fill="none" />
@@ -314,23 +353,26 @@ export function MarkupShape({
         mixBlendMode: style.blendMode,
       }}
     >
-      {approximate?.curveOverestimate !== undefined && (
-        <title>{`Ellipse cutout net curve overestimate at most ${formatCurveBound(approximate.curveOverestimate, approximate.unit)} before numeric and display rounding.`}</title>
+      {approximate?.curveBounds && approximate.curveBounds.above === 0 && (
+        <title>{`Ellipse cutout net curve overestimate at most ${formatCurveBound(approximate.curveBounds.below, approximate.unit)} before numeric and display rounding.`}</title>
+      )}
+      {polylength?.curveBound && (
+        <title>{`Curved Polylength tolerance ±${polylength.curveBound} before numeric and display rounding.`}</title>
       )}
       {selected && (
         <rect
-          x={Math.min(...p.map((v) => v.x)) - 6}
-          y={Math.min(...p.map((v) => v.y)) - 10}
+          x={Math.min(...selectionPoints.map((v) => v.x)) - 6}
+          y={Math.min(...selectionPoints.map((v) => v.y)) - 10}
           width={Math.max(
             16,
-            Math.max(...p.map((v) => v.x)) -
-              Math.min(...p.map((v) => v.x)) +
+            Math.max(...selectionPoints.map((v) => v.x)) -
+              Math.min(...selectionPoints.map((v) => v.x)) +
               12,
           )}
           height={Math.max(
             22,
-            Math.max(...p.map((v) => v.y)) -
-              Math.min(...p.map((v) => v.y)) +
+            Math.max(...selectionPoints.map((v) => v.y)) -
+              Math.min(...selectionPoints.map((v) => v.y)) +
               20,
           )}
           stroke="#2563eb"
@@ -363,18 +405,24 @@ export function MarkupShape({
       {(!radial || m.points.length > 1) &&
         visibleCaptionTargets(m).map((target) => {
           const total = target === "total";
-          const points = captionPoints(m, target);
           const { anchor, rotation, alignment } = captionGeometry(
-            points,
+            m,
             target,
             captionPlacement(m, target),
             projectPoint,
           );
           const caption = total
-            ? [m.showLabel ? m.text : "", dimensionLabel(m, scale)]
+            ? [
+                m.showLabel ? m.text : "",
+                polylength?.total ?? dimensionLabel(m, scale),
+              ]
                 .filter(Boolean)
                 .join(" · ")
-            : label({ ...m, kind: "length", points }, scale);
+            : (polylength?.segments[target] ??
+              label(
+                { ...m, kind: "length", points: captionPoints(m, target) },
+                scale,
+              ));
           return (
             caption && (
               <text

@@ -9,6 +9,7 @@ import { annotationInventory } from "../annotation-inventory";
 import { remapGroups } from "../markup-groups";
 import {
   freezeCalibration,
+  markupGeometryPoints,
   orderedPages,
   projectSchema,
   transformMarkupCoordinates,
@@ -148,18 +149,19 @@ export async function applySheetRevisions(
       const frame = to.transform;
       if (
         copies.some((mark) =>
-          [...mark.points, ...visibleCustomCaptionAnchors(mark)].some(
-            ({ x, y }) => {
-              const px = frame[0] * x + frame[2] * y + frame[4],
-                py = frame[1] * x + frame[3] * y + frame[5];
-              return (
-                px < -1e-7 ||
-                py < -1e-7 ||
-                px > to.width + 1e-7 ||
-                py > to.height + 1e-7
-              );
-            },
-          ),
+          [
+            ...markupGeometryPoints(mark),
+            ...visibleCustomCaptionAnchors(mark),
+          ].some(({ x, y }) => {
+            const px = frame[0] * x + frame[2] * y + frame[4],
+              py = frame[1] * x + frame[3] * y + frame[5];
+            return (
+              px < -1e-7 ||
+              py < -1e-7 ||
+              px > to.width + 1e-7 ||
+              py > to.height + 1e-7
+            );
+          }),
         )
       )
         outside.push(pair.revised);

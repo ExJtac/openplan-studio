@@ -8,6 +8,8 @@ import {
 import MeasurementCaptionProperties from "./viewing/MeasurementCaptionProperties";
 import RiseDropProperties from "./viewing/RiseDropProperties";
 import CutoutProperties from "./viewing/CutoutProperties";
+import CurvedPolylengthProperties from "./viewing/CurvedPolylengthProperties";
+import { fitArcThroughPoint } from "./viewing/arc-segment";
 import WallDimensionsDialog, {
   WallAreaProperties,
 } from "./viewing/WallDimensionsDialog";
@@ -154,6 +156,7 @@ import {
   measurementKinds,
   isRadialMeasurementKind,
   supportsCutouts,
+  withSegmentArc,
   wallAreaBreakdown,
   wallAreaLabels,
   wallDimensionsError,
@@ -326,6 +329,17 @@ export default function App({
       })
     | null
   >(null);
+  const [segmentSelection, setSegmentSelection] = useState<{
+    parent: string;
+    index: number;
+  } | null>(null);
+  const [arcDraft, setArcDraft] = useState<{
+    parent: string;
+    index: number;
+    base: Project;
+    page: number;
+    pinned?: Point;
+  } | null>(null);
   const [cutoutSelection, setCutoutSelection] = useState<{
     parent: string;
     index: number;
@@ -386,6 +400,7 @@ export default function App({
   } | null>(null);
   const insertInput = useRef<HTMLInputElement>(null);
   const workspace = useRef<HTMLDivElement>(null);
+  const drawingSurface = useRef<SVGSVGElement>(null);
   const [followLinks, setFollowLinks] = useState(true);
   const [drawingLink, setDrawingLink] = useState(false);
   const [navigationSession, setNavigationSession] = useState<{
@@ -1138,6 +1153,105 @@ export default function App({
     if (cutoutSelection && selectedCutout === undefined)
       setCutoutSelection(null);
   }, [cutoutDraft, activeCutoutDraft, cutoutSelection, selectedCutout]);
+  const selectedSegment =
+    selectedMarkup?.kind === "polyline" &&
+    selectedMarkup.page === page &&
+    segmentSelection?.parent === selectedMarkup.id &&
+    segmentSelection.index < selectedMarkup.points.length - 1
+      ? segmentSelection.index
+      : undefined;
+  const activeArcDraft =
+    active &&
+    !blocked &&
+    tool === "select" &&
+    !drawingLink &&
+    arcDraft?.parent === selectedMarkup?.id &&
+    arcDraft?.base === project &&
+    arcDraft?.page === page &&
+    arcDraft?.index === selectedSegment
+      ? arcDraft
+      : null;
+  useLayoutEffect(() => {
+    if (arcDraft && !activeArcDraft) {
+      setArcDraft(null);
+      setHoverPoint(null);
+    }
+    if (segmentSelection && selectedSegment === undefined)
+      setSegmentSelection(null);
+  }, [arcDraft, activeArcDraft, segmentSelection, selectedSegment]);
+  const beginArc = () => {
+    if (
+      busyRef.current ||
+      !active ||
+      blocked ||
+      !selectedMarkup ||
+      selectedSegment === undefined
+    )
+      return false;
+    setError("");
+    setActiveSaved(null);
+    setDrawingLink(false);
+    setWorkingDraft(null);
+    setTool("select");
+    setArcDraft({
+      parent: selectedMarkup.id,
+      index: selectedSegment,
+      base: project,
+      page,
+    });
+    return true;
+  };
+  const cancelArc = () => {
+    setArcDraft(null);
+    setHoverPoint(null);
+  };
+  const pinArc = (point: Point) => {
+    if (busyRef.current || !activeArcDraft) return;
+    setArcDraft({ ...activeArcDraft, pinned: point });
+    setHoverPoint(null);
+  };
+  const fitSelectedArc = (point?: Point) =>
+    point && activeArcDraft && selectedMarkup
+      ? fitArcThroughPoint(
+          selectedMarkup.points[activeArcDraft.index],
+          point,
+          selectedMarkup.points[activeArcDraft.index + 1],
+        )
+      : null;
+  const pinnedArc = fitSelectedArc(activeArcDraft?.pinned);
+  const applyArc = () => {
+    if (busyRef.current || !activeArcDraft || !selectedMarkup || !pinnedArc)
+      return;
+    const { index } = activeArcDraft;
+    const prior = selectedMarkup.segmentArcs?.[index];
+    if (
+      prior &&
+      prior.halfSweep === pinnedArc.halfSweep &&
+      prior.midpoint.x === pinnedArc.midpoint.x &&
+      prior.midpoint.y === pinnedArc.midpoint.y
+    ) {
+      cancelArc();
+      return;
+    }
+    if (
+      editMarkup(activeArcDraft.parent, {
+        segmentArcs: withSegmentArc(selectedMarkup, index, pinnedArc),
+      })
+    )
+      cancelArc();
+  };
+  const restoreStraightSegment = () => {
+    if (
+      busyRef.current ||
+      !selectedMarkup ||
+      selectedSegment === undefined ||
+      !selectedMarkup.segmentArcs?.[selectedSegment]
+    )
+      return false;
+    return editMarkup(selectedMarkup.id, {
+      segmentArcs: withSegmentArc(selectedMarkup, selectedSegment),
+    });
+  };
   const beginCutout = (parent: Markup, kind: CutoutKind) => {
     if (busyRef.current || selectedMarkup?.id !== parent.id) return false;
     if (!isSimplePolygon(parent.points)) {
@@ -1838,6 +1952,11 @@ export default function App({
       setSearchFocus((value) => value + 1);
       return;
     }
+    if (e.key === "Escape" && activeArcDraft) {
+      e.preventDefault();
+      cancelArc();
+      return;
+    }
     if (input) return;
     // Cancel the interactive tool even while a save/copy/export is finishing.
     // This does not cancel that operation or change its captured document.
@@ -1894,7 +2013,7 @@ export default function App({
       pickTool("hand");
       return;
     }
-    if (tool === "text-select") return;
+    if (tool === "text-select" || activeArcDraft) return;
     if (activeCutoutDraft) {
       if (
         e.key === "Enter" &&
@@ -2028,6 +2147,23 @@ export default function App({
         ? [...activeCutoutDraft.points, hoverPoint]
         : activeCutoutDraft.points,
   };
+  const arcThrough = activeArcDraft
+    ? (activeArcDraft.pinned ?? hoverPoint ?? undefined)
+    : undefined;
+  const displayedArc = activeArcDraft?.pinned
+    ? pinnedArc
+    : fitSelectedArc(hoverPoint ?? undefined);
+  const arcPreview =
+    activeArcDraft && displayedArc && selectedMarkup
+      ? {
+          ...selectedMarkup,
+          segmentArcs: withSegmentArc(
+            selectedMarkup,
+            activeArcDraft.index,
+            displayedArc,
+          ),
+        }
+      : undefined;
   const radialTool = isRadialMeasurementKind(tool);
   const fit = () =>
     navigation.navigate({ kind: "page", page, view: { kind: "Fit" } });
@@ -2667,7 +2803,11 @@ export default function App({
           <div
             className={`viewport ${handNavigation.className}`}
             ref={workspace}
-            onPointerDownCapture={handNavigation.onPointerDownCapture}
+            onPointerDownCapture={(event) => {
+              handNavigation.onPointerDownCapture(event);
+              if (activeArcDraft && event.isPropagationStopped())
+                setHoverPoint(null);
+            }}
             onPointerMoveCapture={handNavigation.onPointerMoveCapture}
             onPointerUpCapture={handNavigation.onPointerUpCapture}
             onPointerCancelCapture={handNavigation.onPointerCancelCapture}
@@ -2680,6 +2820,7 @@ export default function App({
           >
             {doc ? (
               <DocumentView
+                surface={drawingSurface}
                 onViewReady={onViewReady}
                 links={followLinks ? navigationSource.links : []}
                 onNavigate={followDestination}
@@ -2697,6 +2838,12 @@ export default function App({
                 draft={drawingPreview}
                 cutoutDraft={cutoutPreview ?? undefined}
                 selectedCutout={selectedCutout}
+                selectedSegment={selectedSegment}
+                arcEditing={
+                  activeArcDraft
+                    ? { through: arcThrough, preview: arcPreview }
+                    : undefined
+                }
                 onHover={setHoverPoint}
                 draftAnchor={
                   activeCutoutDraft?.points.at(-1) ?? draft?.points.at(-1)
@@ -2711,7 +2858,13 @@ export default function App({
                     ? placeSavedTool
                     : undefined
                 }
-                onPoint={activeCutoutDraft ? addCutoutPoint : start}
+                onPoint={
+                  activeArcDraft
+                    ? pinArc
+                    : activeCutoutDraft
+                      ? addCutoutPoint
+                      : start
+                }
                 onDrag={drag}
                 onFinish={activeCutoutDraft ? finishCutout : finish}
                 onSelect={setSelected}
@@ -2721,7 +2874,11 @@ export default function App({
                 showRegions={highlightRegions}
                 onError={navigation.onViewError}
                 onCancel={
-                  activeCutoutDraft ? cancelCutout : () => setWorkingDraft(null)
+                  activeArcDraft
+                    ? cancelArc
+                    : activeCutoutDraft
+                      ? cancelCutout
+                      : () => setWorkingDraft(null)
                 }
                 onEdit={(updates) => {
                   if (busyRef.current) return;
@@ -2987,6 +3144,36 @@ export default function App({
                     onEdit={edit}
                   />
                 )}
+              {selectedMarkup?.kind === "polyline" && (
+                <CurvedPolylengthProperties
+                  key={`segments-${selectedMarkup.id}`}
+                  surface={drawingSurface}
+                  markup={selectedMarkup}
+                  pageScale={project.scales[page]}
+                  disabled={!!busy}
+                  segment={selectedSegment}
+                  drawing={
+                    activeArcDraft
+                      ? {
+                          pinned: !!activeArcDraft.pinned,
+                          valid: !!pinnedArc,
+                          preview: arcPreview,
+                        }
+                      : undefined
+                  }
+                  onSelect={(index) =>
+                    setSegmentSelection(
+                      index === undefined
+                        ? null
+                        : { parent: selectedMarkup.id, index },
+                    )
+                  }
+                  onBegin={beginArc}
+                  onApply={applyArc}
+                  onCancel={cancelArc}
+                  onRestore={restoreStraightSegment}
+                />
+              )}
               {selectedMarkup?.kind === "polyline" && (
                 <RiseDropProperties
                   key={selectedMarkup.id}

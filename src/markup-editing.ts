@@ -12,6 +12,8 @@ import {
   hasCutoutField,
   hasAdvancedCutoutGeometry,
   hasEllipseCutoutGeometry,
+  hasSegmentArcField,
+  markupGeometryPoints,
   usesWallArea,
   hasRiseDropField,
   isRadialMeasurementKind,
@@ -52,6 +54,7 @@ export function applyMarkupEdits(
       const next = {
         ...(update.points ||
         "cutouts" in update ||
+        "segmentArcs" in update ||
         (update.wall && update.wall.closed !== m.wall?.closed)
           ? freezeCalibration(m, project)
           : m),
@@ -83,10 +86,16 @@ const clipboardSchema = z
       z.literal(7),
       z.literal(8),
       z.literal(9),
+      z.literal(10),
     ]),
     markups: z.array(markupSchema).min(1),
   })
   .superRefine((data, ctx) => {
+    if (data.version < 10 && data.markups.some(hasSegmentArcField))
+      ctx.addIssue({
+        code: "custom",
+        message: "Curved Polylength requires clipboard version 10.",
+      });
     if (data.version < 9 && data.markups.some(hasEllipseCutoutGeometry))
       ctx.addIssue({
         code: "custom",
@@ -164,7 +173,7 @@ export function copyMarkups(project: Project, marks: Markup[], frame: Frame) {
   return JSON.stringify(
     clipboardSchema.parse({
       format: "openplan-markups",
-      version: 9,
+      version: 10,
       markups: captureMarkups(project, marks, frame),
     }),
   );
@@ -211,7 +220,7 @@ export function placePaperMarkups(
     throw new Error(
       "Copied measurements are missing their calibration snapshots.",
     );
-  const bounds = pointBounds(source.flatMap((m) => m.points));
+  const bounds = pointBounds(source.flatMap(markupGeometryPoints));
   const dx = anchor.x - (bounds.left + bounds.right) / 2;
   const dy = anchor.y - (bounds.top + bounds.bottom) / 2;
   const inverse = inverseFrame(frame);
@@ -270,8 +279,8 @@ export function alignMarkups(
   if (units.length < 2) return project;
   const bounds = units.map((unit) =>
     pointBounds(
-      unit.flatMap(
-        (m) => transformMarkupCoordinates(m, frame.transform).points,
+      unit.flatMap((m) =>
+        markupGeometryPoints(transformMarkupCoordinates(m, frame.transform)),
       ),
     ),
   );

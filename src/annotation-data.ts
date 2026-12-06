@@ -21,6 +21,7 @@ import {
   hasCutoutField,
   hasAdvancedCutoutGeometry,
   hasEllipseCutoutGeometry,
+  hasSegmentArcField,
   usesWallArea,
   hasRiseDropField,
   isRadialMeasurementKind,
@@ -32,7 +33,11 @@ import {
   markupScale,
 } from "./model";
 const metadataKey = PDFName.of("OpenPlan");
-const metadataV9Markup = markupSchema.refine(
+const metadataV10Markup = markupSchema.refine(
+  (m) => !hasSegmentArcField(m),
+  "Curved Polylength requires metadata version 11.",
+);
+const metadataV9Markup = metadataV10Markup.refine(
   (m) => !hasEllipseCutoutGeometry(m),
   "Ellipse cutouts require metadata version 10.",
 );
@@ -73,51 +78,58 @@ const metadataV1 = z
       v.markup.calibration === undefined && v.markup.groupPath === undefined,
     "Version 1 annotations cannot contain calibration snapshots or groups.",
   );
-const metadataV10 = z.object({
+const metadataV11 = z.object({
   format: z.literal("openplan-annotation"),
-  version: z.literal(10),
+  version: z.literal(11),
   markup: markupSchema.refine(
     (m) => m.calibration !== undefined,
     "Annotation calibration snapshot is required.",
   ),
   fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
 });
-const metadataV9 = metadataV10.extend({
+const metadataV10 = metadataV11.extend({
+  version: z.literal(10),
+  markup: metadataV10Markup.refine(
+    (m) => m.calibration !== undefined,
+    "Annotation calibration snapshot is required.",
+  ),
+});
+const metadataV9 = metadataV11.extend({
   version: z.literal(9),
   markup: metadataV9Markup.refine(
     (m) => m.calibration !== undefined,
     "Annotation calibration snapshot is required.",
   ),
 });
-const metadataV8 = metadataV10.extend({
+const metadataV8 = metadataV11.extend({
   version: z.literal(8),
   markup: metadataV8Markup.refine(
     (m) => m.calibration !== undefined,
     "Annotation calibration snapshot is required.",
   ),
 });
-const metadataV7 = metadataV10.extend({
+const metadataV7 = metadataV11.extend({
   version: z.literal(7),
   markup: metadataV7Markup.refine(
     (m) => m.calibration !== undefined,
     "Annotation calibration snapshot is required.",
   ),
 });
-const metadataV6 = metadataV10.extend({
+const metadataV6 = metadataV11.extend({
   version: z.literal(6),
   markup: metadataV6Markup.refine(
     (m) => m.calibration !== undefined,
     "Annotation calibration snapshot is required.",
   ),
 });
-const metadataV5 = metadataV10.extend({
+const metadataV5 = metadataV11.extend({
   version: z.literal(5),
   markup: metadataV5Markup.refine(
     (m) => m.calibration !== undefined,
     "Annotation calibration snapshot is required.",
   ),
 });
-const metadataV4 = metadataV10.extend({
+const metadataV4 = metadataV11.extend({
   version: z.literal(4),
   markup: metadataV4Markup.refine(
     (m) => m.calibration !== undefined,
@@ -148,6 +160,7 @@ const metadataSchema = z.union([
   metadataV8,
   metadataV9,
   metadataV10,
+  metadataV11,
 ]);
 // Bind private editable data to the actual PDF fields and appearance. Reference numbers
 // are dereferenced, so ordinary object renumbering does not invalidate a document.
@@ -170,7 +183,7 @@ export async function setAnnotationMetadata(
     PDFHexString.fromText(
       JSON.stringify({
         format: "openplan-annotation",
-        version: 10,
+        version: 11,
         markup: {
           ...markup,
           calibration: markup.calibration ?? {

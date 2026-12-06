@@ -121,6 +121,17 @@ export async function verifyHandAndPolylength(page) {
   await expect(live).toHaveCount(0);
   await expect(page.locator("tbody tr")).toContainText("3'-0\"");
   await page.getByRole("button", { name: "Select", exact: true }).click();
+  await page.mouse.click(cursor.x - 45, cursor.y + 25);
+  await expect(surface).toBeFocused();
+  const selectPanStart = await host.evaluate((e) => e.scrollLeft);
+  await page.keyboard.down("Space");
+  await page.mouse.down();
+  await page.mouse.move(cursor.x - 75, cursor.y + 25, { steps: 3 });
+  await page.mouse.up();
+  await page.keyboard.up("Space");
+  await expect
+    .poll(() => host.evaluate((e) => e.scrollLeft))
+    .toBeGreaterThan(selectPanStart + 20);
   await page.locator("tbody tr").click();
   await page.getByLabel("Show segment lengths", { exact: true }).check();
   await expect(

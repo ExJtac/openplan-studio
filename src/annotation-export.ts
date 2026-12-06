@@ -129,8 +129,9 @@ export async function appendAnnotations(
     const withRise = m.kind === "polyline" && (m.riseDropMeters ?? 0) > 0;
     const withCutouts = !!m.cutouts?.length;
     const wall = wallAreaLabels(m, scale);
-    const appearanceStamp = withCutouts || !!wall;
-    const subtype = withCutouts ? "Stamp" : subtypes[m.kind];
+    const withArcs = !!m.segmentArcs;
+    const appearanceStamp = withCutouts || !!wall || withArcs;
+    const subtype = appearanceStamp ? "Stamp" : subtypes[m.kind];
     let valuesText: string[] = [];
     if (withCutouts) {
       const parts = areaBreakdownLabels(m, scale);
@@ -163,12 +164,17 @@ export async function appendAnnotations(
         ...wall.openings,
         `Net wall area ${wall.net}`,
       ];
-    } else if (withRise) {
+    } else if (withRise || withArcs) {
       const parts = polylengthLabels(m, scale);
       valuesText = [
         `Plan length ${parts.plan}`,
         `Rise/drop ${parts.riseDrop}`,
         `Total ${parts.total}`,
+        ...(withArcs && parts.curveBound
+          ? [
+              `Curved Polylength tolerance ±${parts.curveBound} before numeric and display rounding.`,
+            ]
+          : []),
       ];
     } else if (measurementKinds.has(m.kind)) {
       valuesText = [dimensionLabel(m, scale)];
@@ -237,6 +243,8 @@ export async function appendAnnotations(
       dict.set(PDFName.of("Name"), PDFName.of("OpenPlanCount"));
     if (withCutouts) dict.set(PDFName.of("Name"), PDFName.of("OpenPlanCutout"));
     if (wall) dict.set(PDFName.of("Name"), PDFName.of("OpenPlanWallArea"));
+    if (withArcs)
+      dict.set(PDFName.of("Name"), PDFName.of("OpenPlanCurvedPolylength"));
     if (m.kind === "text")
       dict.set(
         PDFName.of("DA"),

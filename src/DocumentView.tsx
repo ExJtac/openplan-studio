@@ -15,14 +15,22 @@ import {
   useRef,
   useState,
   type Ref,
+  type RefObject,
 } from "react";
 import type { PageViewport, PDFDocumentProxy } from "pdfjs-dist";
 import type { CaptionPlacement, Markup, Point, Project, Tool } from "./model";
-import { cutoutMaterial, mapCutoutPoints, mapMarkupPoints } from "./model";
+import {
+  cutoutMaterial,
+  mapCutoutPoints,
+  mapMarkupPoints,
+  markupArc,
+  markupGeometryPoints,
+  withSegmentArc,
+} from "./model";
 import { ellipseFromCorners, type EllipseCutout } from "./ellipse-geometry";
 import type { Cutout } from "./polygon-geometry";
 import { pointBounds, sheetMarkups } from "./markup-editing";
-import { MarkupShape } from "./MarkupShape";
+import { MarkupShape, markupSegmentCommand } from "./MarkupShape";
 import {
   fixedVertexCounts,
   vertexTools,
@@ -82,6 +90,7 @@ function moveCutoutHandle(
 }
 
 export default function DocumentView({
+  surface,
   doc,
   page,
   rotation,
@@ -91,6 +100,8 @@ export default function DocumentView({
   draft,
   cutoutDraft,
   selectedCutout,
+  selectedSegment,
+  arcEditing,
   selected,
   groupMembers,
   textSelectionRef,
@@ -113,6 +124,7 @@ export default function DocumentView({
   onNavigate,
   onLinkRectangle,
 }: {
+  surface: RefObject<SVGSVGElement | null>;
   doc: PDFDocumentProxy;
   page: number;
   rotation: number;
@@ -122,6 +134,8 @@ export default function DocumentView({
   draft: Markup | null;
   cutoutDraft?: CutoutDrawing;
   selectedCutout?: number;
+  selectedSegment?: number;
+  arcEditing?: { through?: Point; preview?: Markup };
   selected: string[];
   groupMembers: boolean;
   textSelectionRef: Ref<PDFTextSelection>;
@@ -152,12 +166,12 @@ export default function DocumentView({
     zoom,
     onError,
   );
-  const surface = useRef<SVGSVGElement>(null);
   const edit = useRef<{
     markups: Markup[];
     start: Point;
     vertex?: number;
     cutout?: number;
+    segment?: number;
     caption?: { target: CaptionTarget; placement: CaptionPlacement };
   } | null>(null);
   const previewRef = useRef<Markup[]>([]);
@@ -172,6 +186,7 @@ export default function DocumentView({
     end: Point;
   } | null>(null);
   const drawingCutout = cutoutDraft !== undefined;
+  const drawingArc = arcEditing !== undefined;
   const resetEdit = () => {
     edit.current = null;
     previewRef.current = [];
@@ -191,7 +206,9 @@ export default function DocumentView({
     project,
     groupMembers,
     selectedCutout,
+    selectedSegment,
     drawingCutout,
+    drawingArc,
   ]);
   useEffect(() => {
     if (
@@ -248,11 +265,15 @@ export default function DocumentView({
   const startEdit = (
     e: React.PointerEvent<SVGElement>,
     m: Markup,
-    handle?: { vertex: number; cutout?: number } | { caption: CaptionTarget },
+    handle?:
+      | { vertex: number; cutout?: number }
+      | { caption: CaptionTarget }
+      | { segment: number },
   ) => {
     if (e.button !== 0) return;
     e.preventDefault();
     e.stopPropagation();
+    surface.current?.focus({ preventScroll: true });
     let ids: string[];
     try {
       ids = selectMarkup(project, m, selected, false, groupMembers);
@@ -284,6 +305,7 @@ export default function DocumentView({
       start: point(e),
       vertex: handle && "vertex" in handle ? handle.vertex : undefined,
       cutout: handle && "vertex" in handle ? handle.cutout : undefined,
+      segment: handle && "segment" in handle ? handle.segment : undefined,
       caption,
     };
     surface.current!.setPointerCapture(e.pointerId);
@@ -309,7 +331,24 @@ export default function DocumentView({
     tool === "text" ||
     tool === "count" ||
     vertexTools.has(tool);
-  const selecting = tool === "select" && !onPlace && !drawingCutout;
+  const selecting =
+    tool === "select" && !onPlace && !drawingCutout && !drawingArc;
+  const segmentMarkup = arcEditing?.preview ?? selectedShape;
+  const segmentCommand =
+    view && segmentMarkup && selectedSegment !== undefined
+      ? markupSegmentCommand(segmentMarkup, selectedSegment, projectPoint)
+      : null;
+  const segmentStart =
+    segmentCommand && segmentMarkup && selectedSegment !== undefined
+      ? projectPoint(segmentMarkup.points[selectedSegment])
+      : null;
+  const arcMidpoint =
+    selectedSegment === undefined
+      ? undefined
+      : selectedShape?.segmentArcs?.[selectedSegment]?.midpoint;
+  const midpointHandle = view && arcMidpoint && projectPoint(arcMidpoint);
+  const through =
+    view && arcEditing?.through && projectPoint(arcEditing.through);
   return (
     <div
       className="sheet"
@@ -326,6 +365,7 @@ export default function DocumentView({
           ref={surface}
           style={tool === "text-select" ? { pointerEvents: "none" } : undefined}
           data-testid="drawing-surface"
+          tabIndex={-1}
           data-source-page={page + 1}
           className={"drawing-surface " + (selecting ? "" : "crosshair")}
           viewBox={`0 0 ${view.width} ${view.height}`}
@@ -335,6 +375,11 @@ export default function DocumentView({
             e.preventDefault();
             if (cutoutDraft) {
               onPoint(drawingPoint(e));
+              return;
+            }
+            e.currentTarget.focus({ preventScroll: true });
+            if (drawingArc) {
+              onPoint(point(e));
               return;
             }
             if (onPlace) {
@@ -356,7 +401,8 @@ export default function DocumentView({
           }}
           onPointerMove={(e) => {
             if (edit.current) {
-              const { markups, start, vertex, cutout, caption } = edit.current;
+              const { markups, start, vertex, cutout, caption, segment } =
+                edit.current;
               const p = point(e);
               const dx = p.x - start.x,
                 dy = p.y - start.y;
@@ -379,6 +425,21 @@ export default function DocumentView({
                             },
                           ),
                         };
+                      if (segment !== undefined) {
+                        const arc = markup.segmentArcs?.[segment];
+                        return arc
+                          ? {
+                              ...markup,
+                              segmentArcs: withSegmentArc(markup, segment, {
+                                ...arc,
+                                midpoint: {
+                                  x: arc.midpoint.x + dx,
+                                  y: arc.midpoint.y + dy,
+                                },
+                              }),
+                            }
+                          : markup;
+                      }
                       if (vertex === undefined)
                         return {
                           ...markup,
@@ -408,6 +469,7 @@ export default function DocumentView({
               marquee.current.end = point(e);
               setSelectionBox({ ...marquee.current });
             } else if (dragging.current) onDrag(point(e));
+            else if (drawingArc) onHover(point(e));
             else if (cutoutDraft || (isClickTool && draft))
               onHover(drawingPoint(e));
           }}
@@ -423,7 +485,7 @@ export default function DocumentView({
           }}
           onPointerUp={() => {
             if (edit.current) {
-              const { caption, cutout, vertex } = edit.current;
+              const { caption, cutout, vertex, segment } = edit.current;
               if (previewRef.current.length)
                 onEdit(
                   new Map(
@@ -431,13 +493,19 @@ export default function DocumentView({
                       m.id,
                       caption
                         ? { captionPlacements: m.captionPlacements }
-                        : cutout !== undefined
-                          ? { cutouts: m.cutouts }
-                          : {
-                              points: m.points,
-                              ...(vertex === undefined &&
-                                m.cutouts && { cutouts: m.cutouts }),
-                            },
+                        : segment !== undefined
+                          ? { segmentArcs: m.segmentArcs }
+                          : cutout !== undefined
+                            ? { cutouts: m.cutouts }
+                            : {
+                                points: m.points,
+                                ...(vertex === undefined &&
+                                  m.cutouts && { cutouts: m.cutouts }),
+                                ...(vertex === undefined &&
+                                  m.segmentArcs && {
+                                    segmentArcs: m.segmentArcs,
+                                  }),
+                              },
                     ]),
                   ),
                 );
@@ -452,7 +520,7 @@ export default function DocumentView({
                   : selectableUnits(project, page, groupMembers)
                       .filter((unit) =>
                         unit
-                          .flatMap((m) => m.points)
+                          .flatMap(markupGeometryPoints)
                           .every(
                             (p) =>
                               p.x >= b.left &&
@@ -526,12 +594,22 @@ export default function DocumentView({
               (m) => m.page === page && !project.hiddenLayers.includes(m.layer),
             )
             .map((m) => {
-              const candidate = preview.find((v) => v.id === m.id);
+              const candidate =
+                preview.find((v) => v.id === m.id) ??
+                (arcEditing?.preview?.id === m.id
+                  ? arcEditing.preview
+                  : undefined);
               const material = candidate && cutoutMaterial(candidate);
-              // A handle can temporarily cross a ring edge during dragging.
-              // Keep the last valid material visible until that edit passes.
+              const invalidArc =
+                candidate?.segmentArcs &&
+                Object.keys(candidate.segmentArcs).some(
+                  (index) => !markupArc(candidate, Number(index)),
+                );
+              // Retain committed geometry during an invalid handle drag.
               const displayed =
-                candidate && (!material || material.ok) ? candidate : m;
+                candidate && (!material || material.ok) && !invalidArc
+                  ? candidate
+                  : m;
               return (
                 <MarkupShape
                   key={m.id}
@@ -575,6 +653,47 @@ export default function DocumentView({
                 />
               );
             })}
+          {(selecting || drawingArc) && segmentStart && (
+            <path
+              data-testid="selected-polylength-segment"
+              d={`M ${segmentStart.x},${segmentStart.y} ${segmentCommand}`}
+              fill="none"
+              stroke="#2563eb"
+              strokeWidth={1.5 / zoom}
+              strokeDasharray={`${5 / zoom} ${4 / zoom}`}
+              pointerEvents="none"
+            />
+          )}
+          {selecting &&
+            selectedShape &&
+            selectedSegment !== undefined &&
+            midpointHandle && (
+              <circle
+                data-testid="arc-midpoint-handle"
+                cx={midpointHandle.x}
+                cy={midpointHandle.y}
+                r={5 / zoom}
+                fill="#fff6c9"
+                stroke="#9a5700"
+                strokeWidth={1.5 / zoom}
+                style={{ cursor: "crosshair" }}
+                onPointerDown={(e) =>
+                  startEdit(e, selectedShape, { segment: selectedSegment })
+                }
+              >
+                <title>Move arc midpoint</title>
+              </circle>
+            )}
+          {through && (
+            <circle
+              data-testid="arc-through-point"
+              cx={through.x}
+              cy={through.y}
+              r={4 / zoom}
+              fill={arcEditing?.preview ? "#2563eb" : "#9a5700"}
+              pointerEvents="none"
+            />
+          )}
           {selecting && selectedEllipse && (
             <EllipseOutline
               shape={selectedEllipse}

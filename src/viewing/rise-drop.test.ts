@@ -80,6 +80,8 @@ test("rise/drop adds total vertical travel to calibrated polylength and feeds bo
     plan: "7 ft",
     riseDrop: "6 ft",
     total: "13 ft",
+    segments: ["3 ft", "4 ft"],
+    curveBound: undefined,
   });
   const unresolved: Markup = {
     ...mark,
@@ -91,6 +93,8 @@ test("rise/drop adds total vertical travel to calibrated polylength and feeds bo
     plan: "Choose measurement scale",
     riseDrop: "1.8288 m",
     total: "Choose measurement scale",
+    segments: ["Choose measurement scale", "Choose measurement scale"],
+    curveBound: undefined,
   });
   const project = {
     ...emptyProject("conduit.pdf"),
@@ -144,7 +148,7 @@ test("current project, clipboard and library formats preserve rise/drop and reje
   };
   const to = { transform: [0, 2, 2, 0, -60, -30], width: 500, height: 800 };
   const data = JSON.parse(copyMarkups(project, [mark], from));
-  expect(data.version).toBe(9);
+  expect(data.version).toBe(10);
   const clipboard = pasteMarkups(JSON.stringify(data), to, 1);
   expect(() =>
     pasteMarkups(
@@ -162,7 +166,7 @@ test("current project, clipboard and library formats preserve rise/drop and reje
   expect(toolProperties(tool)).not.toHaveProperty("riseDropMeters");
   expect(tool.markups[0].riseDropMeters).toBe(rise);
   const library = emptyToolLibrary();
-  expect(library.version).toBe(8);
+  expect(library.version).toBe(9);
   library.sets[0] = {
     ...library.sets[0],
     baseline: transformScale(scale, from.transform),
@@ -243,7 +247,7 @@ test("bound PDF metadata migrates old plan-only polylines but keeps rejected or 
   const key = PDFName.of("OpenPlan");
   const original = dict.lookup(key, PDFHexString);
   const data = JSON.parse(original.decodeText());
-  expect(data.version).toBe(10);
+  expect(data.version).toBe(11);
   expect(
     (await inspectAnnotations(await pdf.save(), "riser.pdf")).project.markups,
   ).toEqual([mark]);

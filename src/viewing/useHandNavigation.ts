@@ -47,9 +47,11 @@ export function useHandNavigation({
   useEffect(() => {
     const element = host.current;
     if (!enabled || !element) return;
-    const editable = (target: EventTarget | null) =>
+    const ownsSpace = (target: EventTarget | null) =>
       target instanceof Element &&
-      !!target.closest("input,textarea,select,[contenteditable]");
+      !!target.closest(
+        "button,[role=button],input,textarea,select,[contenteditable]",
+      );
     const keyDown = (e: KeyboardEvent) => {
       if (
         !element.matches(":hover") ||
@@ -57,7 +59,7 @@ export function useHandNavigation({
         e.ctrlKey ||
         e.metaKey ||
         e.altKey ||
-        editable(e.target) ||
+        ownsSpace(e.target) ||
         document.querySelector('[role="dialog"]')
       )
         return;

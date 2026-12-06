@@ -70,16 +70,24 @@ export default function QuantitySummary({
                   <td>{row.kind === "wall-area" ? "Wall area" : row.kind}</td>
                   <td>{row.layer}</td>
                   <td>
-                    {row.curveOverestimate !== undefined && "≈"}
+                    {row.curveBounds !== undefined && "≈"}
                     {row.value.toLocaleString("en-US", {
                       maximumFractionDigits: 2,
                     })}{" "}
                     {row.unit}
-                    {row.curveOverestimate !== undefined && (
+                    {row.curveBounds !== undefined && (
                       <small className="quantity-curve-bound">
-                        Curve overestimate at most{" "}
+                        {row.kind === "polyline"
+                          ? "Curve length tolerance"
+                          : "Curve overestimate at most"}{" "}
                         <span className="curve-bound-value">
-                          {formatCurveBound(row.curveOverestimate, row.unit)}
+                          {row.kind === "polyline" && "±"}
+                          {formatCurveBound(
+                            row.kind === "polyline"
+                              ? row.curveBounds.above
+                              : row.curveBounds.below,
+                            row.unit,
+                          )}
                         </span>
                       </small>
                     )}
@@ -97,10 +105,9 @@ export default function QuantitySummary({
             </p>
           )}
         </div>
-        {summary.totals.some((row) => row.curveOverestimate !== undefined) && (
+        {summary.totals.some((row) => row.curveBounds !== undefined) && (
           <p>
-            Ellipse cutouts are approximate. Curve bounds are before numeric and
-            display rounding.
+            Curve estimates and bounds are before numeric and display rounding.
           </p>
         )}
         <button className="primary" onClick={onExport}>

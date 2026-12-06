@@ -23,10 +23,7 @@ import {
   matchRevisionPages,
 } from "./sheet-revisions";
 import { revisionFrame } from "./revision-geometry";
-import {
-  captionGeometry,
-  captionPoints,
-} from "../viewing/measurement-captions";
+import { captionGeometry } from "../viewing/measurement-captions";
 
 async function fixture() {
   const { source, project } = await cropFixture();
@@ -228,12 +225,7 @@ test("paper-aligned revisions preserve custom caption geometry and report anchor
       return { x: a * x + c * y + e, y: b * x + d * y + f };
     };
   const appearance = (mark: typeof original, frame: typeof from) =>
-    captionGeometry(
-      captionPoints(mark, "total"),
-      "total",
-      mark.captionPlacements?.total,
-      paper(frame),
-    );
+    captionGeometry(mark, "total", mark.captionPlacements?.total, paper(frame));
   const previous = appearance(original, from);
   const next = appearance(revised, to);
   expect(next.anchor.x).toBeCloseTo(previous.anchor.x, 10);
@@ -273,7 +265,7 @@ test("label matching leaves ambiguous or missing labels unassigned and revision 
     { previous: 1, revised: 3 },
   ]);
   const old = { ...emptyProject("v10"), version: 10 };
-  expect(projectSchema.parse(old).version).toBe(17);
+  expect(projectSchema.parse(old).version).toBe(18);
   const revision = {
     previous: 1,
     revised: 0,

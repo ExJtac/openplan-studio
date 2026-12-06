@@ -20,6 +20,10 @@ import {
   verifyEllipseCutouts,
 } from "../src/viewing/cutout-check.mjs";
 import {
+  expectCurvedPolylength,
+  verifyCurvedPolylength,
+} from "../src/viewing/curved-polylength-check.mjs";
+import {
   expectWallArea,
   verifyWallArea,
 } from "../src/viewing/wall-area-check.mjs";
@@ -1053,7 +1057,7 @@ try {
     await duplicateZip.file("project.json").async("string"),
   );
   assert.deepEqual(duplicateProject.pageOrder, [0, 2, 1]);
-  assert.equal(duplicateProject.version, 17);
+  assert.equal(duplicateProject.version, 18);
   assert.equal(duplicateProject.markups.length, 4);
   assert.equal(new Set(duplicateProject.markups.map((m) => m.id)).size, 4);
   assert.deepEqual(
@@ -1336,7 +1340,7 @@ try {
   const storedRise = JSON.parse(
     await riseArchive.file("project.json").async("string"),
   );
-  assert.equal(storedRise.version, 17);
+  assert.equal(storedRise.version, 18);
   assert.equal(storedRise.markups[0].riseDropMeters, 6 * 0.3048);
   await page.getByLabel("Open PDF or project").setInputFiles(riseProject);
   await page.getByText("Document opened locally", { exact: true }).waitFor();
@@ -1391,7 +1395,7 @@ try {
   const storedCutouts = JSON.parse(
     await cutoutArchive.file("project.json").async("string"),
   );
-  assert.equal(storedCutouts.version, 17);
+  assert.equal(storedCutouts.version, 18);
   await page.getByLabel("Open PDF or project").setInputFiles(cutoutProject);
   await page.getByText("Document opened locally", { exact: true }).waitFor();
   await expectCutoutQuantities(page);
@@ -1419,7 +1423,7 @@ try {
     const metadata = JSON.parse(
       annotation.lookup(PDFName.of("OpenPlan"), PDFHexString).decodeText(),
     );
-    assert.equal(metadata.version, 10);
+    assert.equal(metadata.version, 11);
     assert.deepEqual(
       metadata.markup.cutouts,
       storedCutouts.markups[index].cutouts,
@@ -1459,7 +1463,7 @@ try {
   const storedBoolean = JSON.parse(
     await booleanArchive.file("project.json").async("string"),
   );
-  assert.equal(storedBoolean.version, 17);
+  assert.equal(storedBoolean.version, 18);
   assert.equal(storedBoolean.markups[1].cutouts.length, 2);
   assert.equal(storedBoolean.markups[2].cutouts.length, 1);
   assert.equal(storedBoolean.markups[2].showCaption, false);
@@ -1490,7 +1494,7 @@ try {
     const metadata = JSON.parse(
       stamp.lookup(PDFName.of("OpenPlan"), PDFHexString).decodeText(),
     );
-    assert.equal(metadata.version, 10);
+    assert.equal(metadata.version, 11);
     assert.deepEqual(
       metadata.markup.cutouts,
       storedBoolean.markups[index].cutouts,
@@ -1545,7 +1549,7 @@ try {
   const storedEllipses = JSON.parse(
     await ellipseArchive.file("project.json").async("string"),
   );
-  assert.equal(storedEllipses.version, 17);
+  assert.equal(storedEllipses.version, 18);
   assert.deepEqual(storedEllipses.markups[1].cutouts[0], {
     kind: "ellipse",
     center: { x: 68, y: 84 },
@@ -1581,7 +1585,7 @@ try {
     const metadata = JSON.parse(
       annotation.lookup(PDFName.of("OpenPlan"), PDFHexString).decodeText(),
     );
-    assert.equal(metadata.version, 10);
+    assert.equal(metadata.version, 11);
     assert.deepEqual(
       metadata.markup.cutouts,
       storedEllipses.markups[index].cutouts,
@@ -1608,6 +1612,86 @@ try {
   console.log(
     "Ellipse cutouts passed with independent polygon overlap, editable handles, bounded Area and Volume, preserved source bytes, and both PDF exports.",
   );
+  console.log(
+    "Checking curved Polylength, length bounds and both PDF exports.",
+  );
+  const curvedOriginal = await verifyCurvedPolylength(page);
+  const curvedProject = await saveMeasurementFile(
+    "curved-pipe.ops",
+    "Save project",
+    "Editable project saved",
+  );
+  const curvedArchive = await JSZip.loadAsync(await fs.readFile(curvedProject));
+  assert.deepEqual(
+    await curvedArchive.file("document.pdf").async("uint8array"),
+    curvedOriginal,
+  );
+  const storedCurved = JSON.parse(
+    await curvedArchive.file("project.json").async("string"),
+  );
+  assert.equal(storedCurved.version, 18);
+  const [pipe] = storedCurved.markups;
+  assert.equal(pipe.riseDropMeters, 2);
+  assert.deepEqual(pipe.points, [
+    { x: 70, y: 65 },
+    { x: 70, y: 95 },
+    { x: 86, y: 95 },
+  ]);
+  assert.equal(Object.keys(pipe.segmentArcs).length, 1);
+  assert.ok(Math.abs(pipe.segmentArcs[0].halfSweep - Math.PI / 2) <= 1e-12);
+  await page.getByLabel("Open PDF or project").setInputFiles(curvedProject);
+  await page.getByText("Document opened locally", { exact: true }).waitFor();
+  await expectCurvedPolylength(page);
+
+  await page.getByLabel("PDF export mode").selectOption("annotations");
+  const curvedNative = await saveMeasurementFile(
+    "curved-pipe-annotated.pdf",
+    "Export PDF",
+    /^PDF exported with editable annotation objects/,
+  );
+  const curvedPDF = await PDFDocument.load(await fs.readFile(curvedNative));
+  const curvedAnnots = curvedPDF.getPage(0).node.Annots();
+  assert.equal(curvedAnnots.size(), 1);
+  const curveStamp = curvedPDF.context.lookup(curvedAnnots.get(0), PDFDict);
+  assert.equal(
+    curveStamp.lookup(PDFName.of("Subtype"), PDFName).asString(),
+    "/Stamp",
+  );
+  assert.equal(curveStamp.has(PDFName.of("AP")), true);
+  for (const key of ["IT", "Measure", "Vertices", "IC", "BS"])
+    assert.equal(curveStamp.has(PDFName.of(key)), false);
+  const curveMetadata = JSON.parse(
+    curveStamp.lookup(PDFName.of("OpenPlan"), PDFHexString).decodeText(),
+  );
+  assert.equal(curveMetadata.version, 11);
+  assert.deepEqual(curveMetadata.markup.segmentArcs, pipe.segmentArcs);
+  assert.equal(curveMetadata.markup.riseDropMeters, 2);
+  const curvedComment = curveStamp
+    .lookup(PDFName.of("Contents"), PDFHexString)
+    .decodeText();
+  assert.match(
+    curvedComment,
+    /Plan length ≈5.23 m\nRise\/drop 2 m\nTotal ≈7.23 m/,
+  );
+  assert.match(
+    curvedComment,
+    /Curved Polylength tolerance ±.* m before numeric and display rounding/,
+  );
+
+  await page.getByLabel("PDF export mode").selectOption("flattened");
+  const curvedFlat = await saveMeasurementFile(
+    "curved-pipe-flattened.pdf",
+    "Export PDF",
+    /^PDF exported with visible markups flattened/,
+  );
+  const flatCurvedPDF = await PDFDocument.load(await fs.readFile(curvedFlat));
+  assert.equal(flatCurvedPDF.getPage(0).node.Annots()?.size() ?? 0, 0);
+  await page.getByLabel("Open PDF or project").setInputFiles(curvedNative);
+  await page.getByText("Document opened locally", { exact: true }).waitFor();
+  await expectCurvedPolylength(page);
+  console.log(
+    "Curved Polylength passed with pinned curves, native keyboard and pointer edits, independent X/Y scale, preserved rise/drop, bounds, and both PDF exports.",
+  );
   console.log("Checking wall area, opening deductions and both PDF exports.");
   const wallOriginal = await verifyWallArea(page, {
     nativeEdit: (command) =>
@@ -1629,7 +1713,7 @@ try {
   const storedWall = JSON.parse(
     await wallArchive.file("project.json").async("string"),
   );
-  assert.equal(storedWall.version, 17);
+  assert.equal(storedWall.version, 18);
   assert.equal(storedWall.markups[0].wall.heightMeters, 8 * 0.3048);
   assert.equal(storedWall.markups[0].wall.openings.length, 2);
   await page.getByLabel("Open PDF or project").setInputFiles(wallProject);
@@ -1655,7 +1739,7 @@ try {
   const wallMetadata = JSON.parse(
     wallStamp.lookup(PDFName.of("OpenPlan"), PDFHexString).decodeText(),
   );
-  assert.equal(wallMetadata.version, 10);
+  assert.equal(wallMetadata.version, 11);
   assert.deepEqual(wallMetadata.markup.wall, storedWall.markups[0].wall);
   assert.match(
     wallStamp.lookup(PDFName.of("Contents"), PDFHexString).decodeText(),

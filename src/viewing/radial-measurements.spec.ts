@@ -42,7 +42,7 @@ test("radius and diameter draw, edit and export exact directional quantities on 
   const archive = await download(page, "Save project", filename);
   const { project, pdf } = await loadProject(Uint8Array.from(archive).buffer);
   expect(pdf).toEqual(original);
-  expect(project.version).toBe(17);
+  expect(project.version).toBe(18);
   const [radius, diameter] = project.markups;
   expect(radius.kind).toBe("radius");
   expect(diameter.kind).toBe("diameter");
@@ -99,7 +99,7 @@ test("radius and diameter draw, edit and export exact directional quantities on 
     const data = JSON.parse(
       dict.lookup(PDFName.of("OpenPlan"), PDFHexString).decodeText(),
     );
-    expect(data.version).toBe(10);
+    expect(data.version).toBe(11);
     expect(data.markup.kind).toBe(mark.kind);
     const coords = dict.lookup(PDFName.of("L"), PDFArray);
     expect(

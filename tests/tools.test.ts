@@ -7,10 +7,7 @@ import {
 } from "../src/model";
 import { groupMarkups } from "../src/markup-groups";
 import { type Frame } from "../src/markup-editing";
-import {
-  captionGeometry,
-  captionPoints,
-} from "../src/viewing/measurement-captions";
+import { captionGeometry } from "../src/viewing/measurement-captions";
 import {
   saveTool,
   placeTool,
@@ -171,15 +168,10 @@ test("tool-set scaling converts physical drawing dimensions across independent a
         10,
       );
       const angle = (before.rotation * Math.PI) / 180;
-      const paper = captionGeometry(
-        captionPoints(m, "total"),
-        "total",
-        after,
-        ({ x, y }) => ({
-          x: a * x + c * y,
-          y: b * x + d * y,
-        }),
-      );
+      const paper = captionGeometry(m, "total", after, ({ x, y }) => ({
+        x: a * x + c * y,
+        y: b * x + d * y,
+      }));
       expect(paper.rotation).toBeCloseTo(
         (Math.atan2(sy * Math.sin(angle), sx * Math.cos(angle)) * 180) /
           Math.PI,
@@ -260,7 +252,7 @@ test("portable libraries validate group and calibration semantics, merge without
   writeToolLibrary(storage, merged);
   expect(readToolLibrary(storage)).toEqual(merged);
   for (const invalid of [
-    { ...library, version: 9 },
+    { ...library, version: 10 },
     { ...library, sets: [library.sets[0], library.sets[0]] },
     {
       ...library,

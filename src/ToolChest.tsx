@@ -2,6 +2,7 @@ import { isTextMarkupKind } from "./text-markup";
 import { useState } from "react";
 import { MarkupShape } from "./MarkupShape";
 import { pointBounds } from "./markup-editing";
+import { markupGeometryPoints } from "./model";
 import { visibleCustomCaptionAnchors } from "./viewing/measurement-captions";
 import {
   cloneTool,
@@ -12,7 +13,7 @@ import {
 function Preview({ tool }: { tool: SavedTool }) {
   const b = pointBounds(
     tool.markups.flatMap((m) => [
-      ...m.points,
+      ...markupGeometryPoints(m),
       ...visibleCustomCaptionAnchors(m),
     ]),
   );

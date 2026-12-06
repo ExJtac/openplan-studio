@@ -14,6 +14,14 @@ import {
   segmentCaptionCount,
   transformCaptionPlacements,
 } from "./viewing/measurement-captions";
+import {
+  arcExtrema,
+  arcInsideBox,
+  arcLength,
+  arcTouchesBox,
+  resolveArc,
+  type SegmentArc,
+} from "./viewing/arc-segment";
 export const pointSchema = z.object({
   x: z.number().finite(),
   y: z.number().finite(),
@@ -52,6 +60,11 @@ export function isRadialMeasurementKind(
 }
 export function hasRiseDropField(markup: unknown): boolean {
   return !!markup && typeof markup === "object" && "riseDropMeters" in markup;
+}
+const invalidArcGeometryMessage =
+  "An arc needs distinct endpoints, a midpoint off their line, and an outline within the PDF coordinate range.";
+export function hasSegmentArcField(markup: unknown): boolean {
+  return !!markup && typeof markup === "object" && "segmentArcs" in markup;
 }
 export function hasCutoutField(markup: unknown): boolean {
   return !!markup && typeof markup === "object" && "cutouts" in markup;
@@ -196,6 +209,15 @@ export const markupSchema = z
     points: z.array(pointSchema).min(1),
     wall: wallDimensionsSchema.optional(),
     cutouts: cuttersSchema.optional(),
+    segmentArcs: z
+      .record(
+        z.string().regex(/^(0|[1-9]\d*)$/),
+        z.object({
+          midpoint: pointSchema,
+          halfSweep: z.number().gt(0).lt(Math.PI),
+        }),
+      )
+      .optional(),
     color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
     width: z.number().nonnegative().finite(),
     opacity: z.number().min(0).max(1).optional(),
@@ -275,6 +297,27 @@ export const markupSchema = z
       const message = material.ok ? null : material.message;
       if (message) ctx.addIssue({ code: "custom", path: ["cutouts"], message });
     }
+    if (m.segmentArcs) {
+      const entries = Object.entries(m.segmentArcs);
+      if (m.kind !== "polyline" || !entries.length)
+        ctx.addIssue({
+          code: "custom",
+          path: ["segmentArcs"],
+          message: "Curves must belong to existing Polylength segments.",
+        });
+      for (const [key, arc] of entries) {
+        const index = Number(key);
+        if (
+          index >= m.points.length - 1 ||
+          !resolveArc(m.points[index], m.points[index + 1], arc)
+        )
+          ctx.addIssue({
+            code: "custom",
+            path: ["segmentArcs", key],
+            message: invalidArcGeometryMessage,
+          });
+      }
+    }
     if (hasRiseDropField(m) && m.kind !== "polyline")
       ctx.addIssue({
         code: "custom",
@@ -340,6 +383,35 @@ export const markupSchema = z
       });
   });
 export type Markup = z.infer<typeof markupSchema>;
+export function markupArc(
+  markup: Pick<Markup, "points" | "segmentArcs">,
+  index: number,
+) {
+  const arc = markup.segmentArcs?.[index];
+  return arc && markup.points[index + 1]
+    ? resolveArc(markup.points[index], markup.points[index + 1], arc)
+    : null;
+}
+export function withSegmentArc(
+  markup: Markup,
+  index: number,
+  arc?: SegmentArc,
+): Markup["segmentArcs"] {
+  const arcs = { ...markup.segmentArcs };
+  if (arc) arcs[index] = arc;
+  else delete arcs[index];
+  return Object.keys(arcs).length ? arcs : undefined;
+}
+export function markupGeometryPoints(markup: Markup) {
+  if (!markup.segmentArcs) return markup.points;
+  return [
+    ...markup.points,
+    ...Object.keys(markup.segmentArcs).flatMap((key) => {
+      const arc = markupArc(markup, Number(key));
+      return arc ? arcExtrema(arc) : [];
+    }),
+  ];
+}
 export function cutoutMaterial(markup: Pick<Markup, "points" | "cutouts">) {
   return markup.cutouts
     ? resolveCutoutMaterial(markup.points, markup.cutouts)
@@ -398,7 +470,7 @@ const sourceDocumentSchema = z.object({
   digest: z.string().regex(/^[a-f0-9]{64}$/),
   pageCount: z.number().int().positive(),
 });
-const currentProjectVersion = 17;
+const currentProjectVersion = 18;
 const currentProjectSchema = z
   .object({
     format: z.literal("openplan-studio"),
@@ -664,6 +736,16 @@ export const projectSchema = z
       if (value.version === currentProjectVersion) return value;
       const markups =
         "markups" in value && Array.isArray(value.markups) ? value.markups : [];
+      if (markups.some(hasSegmentArcField)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["markups"],
+          message: "Curved Polylength requires project format 18.",
+        });
+        return z.NEVER;
+      }
+      if (value.version === 17)
+        return { ...value, version: currentProjectVersion };
       if (markups.some(hasEllipseCutoutGeometry)) {
         ctx.addIssue({
           code: "custom",
@@ -975,37 +1057,114 @@ export function areaBreakdown(m: Markup, pageScale?: Scale) {
     clippedFootprints:
       cutouts?.clippedFootprints.map((value) => value * squarePoint) ?? [],
     netVolume: depth === undefined ? undefined : net * depth,
-    curveOverestimate:
+    areaCurveBounds:
       curveOverestimateMetersSquared === undefined
         ? undefined
-        : curveOverestimateMetersSquared * areaFactor,
-    volumeCurveOverestimate:
+        : { below: curveOverestimateMetersSquared * areaFactor, above: 0 },
+    volumeCurveBounds:
       curveOverestimateMetersSquared === undefined || depth === undefined
         ? undefined
-        : (curveOverestimateMetersSquared * m.depthMeters) /
-          units[scale.unit] ** 3,
+        : {
+            below:
+              (curveOverestimateMetersSquared * m.depthMeters) /
+              units[scale.unit] ** 3,
+            above: 0,
+          },
     scale,
   };
+}
+export type CurveBounds = { below: number; above: number };
+type Quantity = { value: number; unit: string; curveBounds?: CurveBounds };
+type PolylengthBreakdown = {
+  plan: number;
+  riseDrop: number;
+  total: number;
+  scale: Scale;
+  segments: Quantity[];
+  curveBounds?: CurveBounds;
+};
+type PolylengthResult =
+  | { parts: PolylengthBreakdown; issue?: never }
+  | { parts: null; issue: QuantityIssue };
+
+const invalidArc: QuantityIssue = {
+  kind: "arc-geometry",
+  label: "Invalid arc geometry",
+  reason: invalidArcGeometryMessage,
+};
+const arcPrecisionUnavailable: QuantityIssue = {
+  kind: "arc-precision",
+  label: "Arc length unavailable",
+  reason:
+    "The curved segment could not reach the numerical length tolerance. Adjust its shape or review the calibration.",
+};
+
+function calculatePolylength(m: Markup, scale: Scale): PolylengthResult {
+  const scaledPoints = pointsInMeters(m.points, scale);
+  const sx = scale.metersPerPoint,
+    sy = scale.metersPerPointY ?? sx;
+  const factor = 1 / units[scale.unit];
+  const segments: Quantity[] = [];
+  let planMeters = 0;
+  let errorMeters = 0;
+  for (let i = 0; i < scaledPoints.length - 1; i++) {
+    let meters: number;
+    let curveBounds: CurveBounds | undefined;
+    if (m.segmentArcs?.[i]) {
+      const arc = markupArc(m, i);
+      if (!arc) return { parts: null, issue: invalidArc };
+      const estimate = arcLength(arc, sx, sy);
+      if (!estimate) return { parts: null, issue: arcPrecisionUnavailable };
+      meters = estimate.meters;
+      errorMeters += estimate.error;
+      const bound = estimate.error * factor;
+      curveBounds = { below: bound, above: bound };
+    } else meters = distance(scaledPoints[i], scaledPoints[i + 1]);
+    planMeters += meters;
+    segments.push({
+      value: meters * factor,
+      unit: scale.unit,
+      ...(curveBounds && { curveBounds }),
+    });
+  }
+  const riseDropMeters = m.riseDropMeters ?? 0;
+  const bound = errorMeters * factor;
+  return {
+    parts: {
+      plan: planMeters * factor,
+      riseDrop: riseDropMeters * factor,
+      total: (planMeters + riseDropMeters) * factor,
+      scale,
+      segments,
+      ...(m.segmentArcs && { curveBounds: { below: bound, above: bound } }),
+    },
+  };
+}
+
+// Immutable markup snapshots are shared by captions, register and reports.
+const curvedPolylengthCache = new WeakMap<
+  Markup,
+  { scale: Scale; result: PolylengthResult }
+>();
+function resolvePolylength(m: Markup, pageScale?: Scale): PolylengthResult {
+  const scale = markupScale(m, pageScale);
+  if (!scale) return { parts: null, issue: missingScale(m, pageScale) };
+  if (!m.segmentArcs) return calculatePolylength(m, scale);
+  const cached = curvedPolylengthCache.get(m);
+  if (cached?.scale === scale) return cached.result;
+  const result = calculatePolylength(m, scale);
+  curvedPolylengthCache.set(m, { scale, result });
+  return result;
 }
 export function polylengthBreakdown(m: Markup, pageScale?: Scale) {
-  if (m.kind !== "polyline") return null;
-  const scale = markupScale(m, pageScale);
-  if (!scale) return null;
-  const planMeters = pathLength(pointsInMeters(m.points, scale));
-  const riseDropMeters = m.riseDropMeters ?? 0;
-  const factor = 1 / units[scale.unit];
-  return {
-    plan: planMeters * factor,
-    riseDrop: riseDropMeters * factor,
-    total: (planMeters + riseDropMeters) * factor,
-    scale,
-  };
+  return m.kind === "polyline" ? resolvePolylength(m, pageScale).parts : null;
 }
-type Quantity = { value: number; unit: string; curveOverestimate?: number };
 type QuantityIssue = {
   kind:
     | "calibration"
     | "cutout-geometry"
+    | "arc-geometry"
+    | "arc-precision"
     | "wall-height"
     | "wall-deduction"
     | "wall-opening-size"
@@ -1106,19 +1265,14 @@ export function wallDimensionsError(issue?: QuantityIssue) {
 function otherMeasurement(m: Markup, scale?: Scale): Quantity | null {
   if (m.kind === "count") return { value: 1, unit: "count" };
   if (m.calibration?.kind === "unresolved") return null;
-  if (m.kind === "polyline") {
-    const parts = polylengthBreakdown(m, scale);
-    return parts ? { value: parts.total, unit: parts.scale.unit } : null;
-  }
   if (supportsCutouts(m.kind)) {
     const parts = areaBreakdown(m, scale);
     if (!parts) return null;
-    const curveOverestimate =
-      parts.volumeCurveOverestimate ?? parts.curveOverestimate;
+    const curveBounds = parts.volumeCurveBounds ?? parts.areaCurveBounds;
     return {
       value: parts.netVolume ?? parts.net,
       unit: parts.scale.unit + (m.kind === "volume" ? "³" : "²"),
-      ...(curveOverestimate !== undefined && { curveOverestimate }),
+      ...(curveBounds && { curveBounds }),
     };
   }
   scale = markupScale(m, scale);
@@ -1156,6 +1310,18 @@ function resolveMeasurement(
         unit: unit + "²",
       },
     };
+  }
+  if (m.kind === "polyline") {
+    const { parts, issue } = resolvePolylength(m, pageScale);
+    return parts
+      ? {
+          quantity: {
+            value: parts.total,
+            unit: parts.scale.unit,
+            ...(parts.curveBounds && { curveBounds: parts.curveBounds }),
+          },
+        }
+      : { quantity: null, issue };
   }
   const quantity = otherMeasurement(m, pageScale);
   return {
@@ -1197,7 +1363,7 @@ export function formatMeasurement(
 export function label(m: Markup, scale?: Scale) {
   const result = resolveMeasurement(m, scale);
   return result.quantity
-    ? (result.quantity.curveOverestimate === undefined ? "" : "≈") +
+    ? (result.quantity.curveBounds === undefined ? "" : "≈") +
         formatMeasurement(result.quantity, markupScale(m, scale))
     : (result.issue?.label ?? m.text);
 }
@@ -1207,21 +1373,28 @@ export function dimensionLabel(m: Markup, scale?: Scale) {
   return `${m.kind === "radius" ? "R" : "⌀"} ${value}`;
 }
 export function polylengthLabels(m: Markup, pageScale?: Scale) {
-  const parts = polylengthBreakdown(m, pageScale);
-  if (!parts) {
-    const missing = label(m, pageScale);
+  const { parts, issue } = resolvePolylength(m, pageScale);
+  if (!parts)
     return {
-      plan: missing,
+      plan: issue.label,
       riseDrop: `${physicalDistanceText(m.riseDropMeters ?? 0, "m")} m`,
-      total: missing,
+      total: issue.label,
+      segments: m.points.slice(1).map(() => issue.label),
+      curveBound: undefined,
     };
-  }
-  const format = (value: number) =>
+  const format = (value: number, curveBounds?: CurveBounds) =>
+    (curveBounds ? "≈" : "") +
     formatMeasurement({ value, unit: parts.scale.unit }, parts.scale);
   return {
-    plan: format(parts.plan),
+    plan: format(parts.plan, parts.curveBounds),
     riseDrop: format(parts.riseDrop),
-    total: format(parts.total),
+    total: format(parts.total, parts.curveBounds),
+    segments: parts.segments.map(({ value, curveBounds }) =>
+      format(value, curveBounds),
+    ),
+    curveBound: parts.curveBounds
+      ? formatCurveBound(parts.curveBounds.above, parts.scale.unit)
+      : undefined,
   };
 }
 export function areaBreakdownLabels(m: Markup, pageScale?: Scale) {
@@ -1264,14 +1437,14 @@ export function areaBreakdownLabels(m: Markup, pageScale?: Scale) {
           ),
     hasEllipses,
     curveOverestimate:
-      parts.curveOverestimate === undefined
+      parts.areaCurveBounds === undefined
         ? undefined
-        : formatCurveBound(parts.curveOverestimate, parts.scale.unit + "²"),
+        : formatCurveBound(parts.areaCurveBounds.below, parts.scale.unit + "²"),
     volumeCurveOverestimate:
-      parts.volumeCurveOverestimate === undefined
+      parts.volumeCurveBounds === undefined
         ? undefined
         : formatCurveBound(
-            parts.volumeCurveOverestimate,
+            parts.volumeCurveBounds.below,
             parts.scale.unit + "³",
           ),
   };
@@ -1475,6 +1648,14 @@ export function calibrationForMarkup(
       : bounds;
   if (remaining?.length === 0)
     return { kind: "page", scale: project.scales[markup.page] ?? null };
+  const arcs =
+    markup.segmentArcs &&
+    markup.points.slice(1).map((_, index) => {
+      const arc = markupArc(markup, index);
+      if (!arc && markup.segmentArcs?.[index])
+        throw new Error(invalidArc.reason);
+      return arc;
+    });
   const touching = candidates.filter((r) => {
     if (!r.bounds) return true;
     const bounds = localBounds(r.bounds);
@@ -1486,6 +1667,16 @@ export function calibrationForMarkup(
           holes.some((ring) => boundaryTouchesRegion(ring, bounds, true)) ||
           (polygonContains(shell, corner) &&
             !holes.some((ring) => polygonContains(ring, corner))),
+      );
+    if (arcs)
+      return arcs.some((arc, index) =>
+        arc
+          ? arcTouchesBox(arc, bounds)
+          : segmentTouchesRegion(
+              markup.points[index],
+              markup.points[index + 1],
+              bounds,
+            ),
       );
     if (boundaryTouchesRegion(markup.points, bounds, closed)) return true;
     return (
@@ -1511,7 +1702,8 @@ export function calibrationForMarkup(
   const region = touching[0].region!;
   const vertices = remaining ? remaining.flat(2) : markup.points;
   const bounds = localBounds(region.bounds);
-  return vertices.every((p) => pointInRegion(p, bounds))
+  return vertices.every((p) => pointInRegion(p, bounds)) &&
+    (!arcs || arcs.every((arc) => !arc || arcInsideBox(arc, bounds)))
     ? snapshot(region)
     : { kind: "unresolved", reason: "crossing", regionIds: [region.id] };
 }
@@ -1677,6 +1869,17 @@ export function csvRows(rows: unknown[][]): string {
   };
   return rows.map((r) => r.map(quote).join(",")).join("\r\n");
 }
+const curveBoundsColumns = [
+  "Curve bound below estimate before rounding (in Unit)",
+  "Curve bound above estimate before rounding (in Unit)",
+];
+function quantityStatus(kind: Kind, quantity?: Quantity | null) {
+  if (!quantity) return "";
+  if (!quantity.curveBounds) return "Measured";
+  return kind === "polyline"
+    ? "Approximate (curved Polylength)"
+    : "Approximate (ellipse cutout)";
+}
 export function markupCSV(project: Project): string {
   const rows = [
     [
@@ -1692,7 +1895,7 @@ export function markupCSV(project: Project): string {
       "Subject",
       "Calibration",
       "Quantity status",
-      "Curve approximation bound before rounding (in Unit)",
+      ...curveBoundsColumns,
     ],
     ...includedMarkups(project).map((m) => {
       const { quantity: v, issue } = resolveMeasurement(
@@ -1713,13 +1916,9 @@ export function markupCSV(project: Project): string {
         measurementKinds.has(m.kind) && m.kind !== "count"
           ? calibrationDescription(m, project.scales[m.page])
           : "",
-        issue?.reason ??
-          (v?.curveOverestimate !== undefined
-            ? "Approximate (ellipse cutout)"
-            : v
-              ? "Measured"
-              : ""),
-        v?.curveOverestimate ?? "",
+        issue?.reason ?? quantityStatus(m.kind, v),
+        v?.curveBounds?.below ?? "",
+        v?.curveBounds?.above ?? "",
       ];
     }),
   ];
@@ -1732,7 +1931,7 @@ export type QuantityTotal = {
   unit: string;
   value: number;
   markupIds: string[];
-  curveOverestimate?: number;
+  curveBounds?: CurveBounds;
 };
 export function quantitySummary(project: Project, markups = project.markups) {
   const groups = new Map<string, QuantityTotal>();
@@ -1761,9 +1960,11 @@ export function quantitySummary(project: Project, markups = project.markups) {
     const existing = groups.get(key);
     if (existing) {
       existing.value += result.value;
-      if (result.curveOverestimate !== undefined)
-        existing.curveOverestimate =
-          (existing.curveOverestimate ?? 0) + result.curveOverestimate;
+      if (result.curveBounds)
+        existing.curveBounds = {
+          below: (existing.curveBounds?.below ?? 0) + result.curveBounds.below,
+          above: (existing.curveBounds?.above ?? 0) + result.curveBounds.above,
+        };
       existing.markupIds.push(markup.id);
     } else
       groups.set(key, {
@@ -1786,7 +1987,7 @@ export function quantityCSV(project: Project, markups = project.markups) {
       "Markup count",
       "Markup IDs",
       "Coverage",
-      "Curve approximation bound before rounding (in Unit)",
+      ...curveBoundsColumns,
     ],
     ...summary.totals.map((row) => [
       row.kind,
@@ -1795,10 +1996,9 @@ export function quantityCSV(project: Project, markups = project.markups) {
       row.unit,
       row.markupIds.length,
       row.markupIds.join(";"),
-      row.curveOverestimate === undefined
-        ? "Measured"
-        : "Approximate (ellipse cutout)",
-      row.curveOverestimate ?? "",
+      quantityStatus(row.kind, row),
+      row.curveBounds?.below ?? "",
+      row.curveBounds?.above ?? "",
     ]),
     ...summary.excluded.map(({ id, kind, layer, issue }) => [
       kind,
@@ -1808,6 +2008,7 @@ export function quantityCSV(project: Project, markups = project.markups) {
       1,
       id,
       issue.reason,
+      "",
       "",
     ]),
   ]);
@@ -1855,6 +2056,14 @@ export function mapMarkupPoints(markup: Markup, map: (point: Point) => Point) {
     points: markup.points.map(map),
     ...(markup.cutouts && {
       cutouts: markup.cutouts.map((cutout) => mapCutoutPoints(cutout, map)),
+    }),
+    ...(markup.segmentArcs && {
+      segmentArcs: Object.fromEntries(
+        Object.entries(markup.segmentArcs).map(([index, arc]) => [
+          index,
+          { ...arc, midpoint: map(arc.midpoint) },
+        ]),
+      ),
     }),
   };
 }
