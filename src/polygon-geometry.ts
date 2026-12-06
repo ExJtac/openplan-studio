@@ -1,4 +1,5 @@
 import type { Point } from "./model";
+import { difference, intersection } from "polyclip-ts";
 
 export function polygonArea(points: Point[]) {
   if (points.length < 3) return 0;
@@ -88,14 +89,22 @@ export function isSimplePolygon(points: Point[]) {
   return true;
 }
 
-export function polygonCutoutIssue(outer: Point[], cutouts: Point[][]) {
+function cutterRingIssue(outer: Point[], cutouts: Point[][]) {
   if (!isSimplePolygon(outer))
     return "The measurement outline must be a simple polygon before it can contain cutouts.";
   for (const [index, ring] of cutouts.entries()) {
     if (!isSimplePolygon(ring))
       return `Cutout ${index + 1} must have at least three distinct corners, without crossed or retraced edges.`;
-    if (!polygonContains(outer, ring[0]) || ringsMeet(outer, ring))
-      return `Cutout ${index + 1} must stay strictly inside the measurement, clear of its outer edge.`;
+  }
+  return null;
+}
+
+export function usesAdvancedPolygonCutouts(outer: Point[], cutouts: Point[][]) {
+  // Malformed rings are rejected by the current geometry validator regardless
+  // of container version. Only otherwise valid legacy placements differ.
+  if (cutterRingIssue(outer, cutouts)) return false;
+  for (const [index, ring] of cutouts.entries()) {
+    if (!polygonContains(outer, ring[0]) || ringsMeet(outer, ring)) return true;
     for (let i = 0; i < index; i++) {
       const other = cutouts[i];
       if (
@@ -103,8 +112,91 @@ export function polygonCutoutIssue(outer: Point[], cutouts: Point[][]) {
         polygonContains(ring, other[0]) ||
         ringsMeet(other, ring)
       )
-        return `Cutouts ${i + 1} and ${index + 1} must stay separate without touching or overlapping.`;
+        return true;
     }
   }
-  return null;
+  return false;
+}
+
+// Each polygon contains a shell followed by any voids. All rings are
+// implicitly closed, like the originating PDF-space cutter outlines.
+export type PolygonMaterial = Point[][][];
+type ResolvedCutouts =
+  | {
+      ok: true;
+      remaining: PolygonMaterial;
+      grossArea: number;
+      netArea: number;
+      clippedFootprints: number[];
+    }
+  | { ok: false; message: string };
+
+const toRing = (ring: Point[]): [number, number][] =>
+  ring.map(({ x, y }) => [x, y]);
+function fromClippedGeometry(
+  geometry: ReturnType<typeof difference>,
+): PolygonMaterial {
+  return geometry.map((polygon) =>
+    polygon.map((ring) => ring.slice(0, -1).map(([x, y]) => ({ x, y }))),
+  );
+}
+function materialArea(material: PolygonMaterial) {
+  return material.reduce(
+    (sum, [shell, ...holes]) =>
+      sum +
+      (polygonArea(shell) -
+        holes.reduce((deduction, hole) => deduction + polygonArea(hole), 0)),
+    0,
+  );
+}
+function checkedArea(area: number, gross: number) {
+  if (
+    !Number.isFinite(area) ||
+    area < 0 ||
+    area - gross > 8 * Number.EPSILON * gross
+  )
+    throw new Error("Cutout geometry produced an unrepresentable area.");
+  return Math.min(area, gross);
+}
+function computeCutouts(outer: Point[], cutouts: Point[][]): ResolvedCutouts {
+  const issue = cutterRingIssue(outer, cutouts);
+  if (issue) return { ok: false, message: issue };
+  try {
+    const subject = [toRing(outer)];
+    const cutters = cutouts.map((ring) => [toRing(ring)]);
+    const remaining = fromClippedGeometry(difference(subject, ...cutters));
+    const grossArea = polygonArea(outer);
+    const netArea = checkedArea(materialArea(remaining), grossArea);
+    const clippedFootprints = cutters.map((cutter) =>
+      checkedArea(
+        materialArea(fromClippedGeometry(intersection(subject, cutter))),
+        grossArea,
+      ),
+    );
+    return { ok: true, remaining, grossArea, netArea, clippedFootprints };
+  } catch {
+    return {
+      ok: false,
+      message:
+        "Could not calculate the cutout geometry. Adjust the measurement outline or cutter corners.",
+    };
+  }
+}
+
+// Committed geometry, translated copies and gesture candidates all own their
+// point arrays immutably. Let both identities release cached geometry when
+// the markup and its undo/preview snapshots are no longer referenced.
+const cutoutCache = new WeakMap<Point[], WeakMap<Point[][], ResolvedCutouts>>();
+export function resolvePolygonCutouts(outer: Point[], cutouts: Point[][]) {
+  let byCutters = cutoutCache.get(outer);
+  if (!byCutters) {
+    byCutters = new WeakMap();
+    cutoutCache.set(outer, byCutters);
+  }
+  let result = byCutters.get(cutouts);
+  if (!result) {
+    result = computeCutouts(outer, cutouts);
+    byCutters.set(cutouts, result);
+  }
+  return result;
 }

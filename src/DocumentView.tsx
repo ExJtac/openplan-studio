@@ -18,7 +18,7 @@ import {
 } from "react";
 import type { PageViewport, PDFDocumentProxy } from "pdfjs-dist";
 import type { CaptionPlacement, Markup, Point, Project, Tool } from "./model";
-import { mapMarkupPoints } from "./model";
+import { cutoutMaterial, mapMarkupPoints } from "./model";
 import { pointBounds, sheetMarkups } from "./markup-editing";
 import { MarkupShape } from "./MarkupShape";
 import { fixedVertexCounts, vertexTools } from "./viewing/drawing-gestures";
@@ -238,6 +238,10 @@ export default function DocumentView({
       ? (preview.find((m) => m.id === selected[0]) ??
         sheetMarkups(project, page).find((m) => m.id === selected[0]))
       : undefined;
+  const selectedRing =
+    selectedCutout === undefined
+      ? undefined
+      : selectedShape?.cutouts?.[selectedCutout];
   const isClickTool =
     tool === "select" ||
     tool === "text" ||
@@ -457,21 +461,29 @@ export default function DocumentView({
             .filter(
               (m) => m.page === page && !project.hiddenLayers.includes(m.layer),
             )
-            .map((m) => (
-              <MarkupShape
-                key={m.id}
-                markup={preview.find((v) => v.id === m.id) ?? m}
-                projectPoint={projectPoint}
-                scale={project.scales[page]}
-                selected={selected.includes(m.id)}
-                onSelect={selecting ? (e) => startEdit(e, m) : undefined}
-                onSelectCaption={
-                  selecting
-                    ? (e, caption) => startEdit(e, m, { caption })
-                    : undefined
-                }
-              />
-            ))}
+            .map((m) => {
+              const candidate = preview.find((v) => v.id === m.id);
+              const material = candidate && cutoutMaterial(candidate);
+              // A handle can temporarily cross a ring edge during dragging.
+              // Keep the last valid material visible until that edit passes.
+              const displayed =
+                candidate && (!material || material.ok) ? candidate : m;
+              return (
+                <MarkupShape
+                  key={m.id}
+                  markup={displayed}
+                  projectPoint={projectPoint}
+                  scale={project.scales[page]}
+                  selected={selected.includes(m.id)}
+                  onSelect={selecting ? (e) => startEdit(e, m) : undefined}
+                  onSelectCaption={
+                    selecting
+                      ? (e, caption) => startEdit(e, m, { caption })
+                      : undefined
+                  }
+                />
+              );
+            })}
           {selecting &&
             selectedShape &&
             selectedShape.points.map((p, i) => {
@@ -499,10 +511,24 @@ export default function DocumentView({
                 />
               );
             })}
+          {selecting && selectedRing && (
+            <polygon
+              data-testid="selected-cutout-outline"
+              points={selectedRing
+                .map(projectPoint)
+                .map(({ x, y }) => `${x},${y}`)
+                .join(" ")}
+              fill="none"
+              stroke="#9a5700"
+              strokeWidth={1.5 / zoom}
+              strokeDasharray={`${5 / zoom} ${4 / zoom}`}
+              pointerEvents="none"
+            />
+          )}
           {selecting &&
             selectedShape &&
             selectedCutout !== undefined &&
-            selectedShape.cutouts?.[selectedCutout]?.map((p, i) => {
+            selectedRing?.map((p, i) => {
               const v = projectPoint(p);
               return (
                 <circle

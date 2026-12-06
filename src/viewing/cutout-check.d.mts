@@ -9,3 +9,6 @@ export function verifyCutouts(
   page: Page,
   capture?: (name: "edit" | "summary") => Promise<unknown>,
 ): Promise<Uint8Array>;
+
+export function expectAdvancedCutouts(page: Page): Promise<void>;
+export function verifyAdvancedCutouts(page: Page): Promise<Uint8Array>;

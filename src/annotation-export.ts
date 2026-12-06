@@ -136,7 +136,7 @@ export async function appendAnnotations(
       const parts = areaBreakdownLabels(m, scale);
       valuesText = [
         `Gross area ${parts.gross}`,
-        `Cutout area ${parts.deduction}`,
+        `Total cutout deduction ${parts.deduction}`,
         `Net area ${parts.net}`,
         ...(parts.netVolume ? [`Net volume ${parts.netVolume}`] : []),
       ];

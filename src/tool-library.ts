@@ -3,6 +3,7 @@ import { z } from "zod";
 import {
   markupSchema,
   hasCutoutField,
+  hasAdvancedCutoutGeometry,
   usesWallArea,
   hasRiseDropField,
   isRadialMeasurementKind,
@@ -11,6 +12,7 @@ import {
   transformScale,
   transformMarkupCoordinates,
   calibrationForMarkup,
+  cutoutMaterial,
   type Markup,
   type Project,
   type Point,
@@ -86,6 +88,7 @@ export const toolLibrarySchema = z
       z.literal(4),
       z.literal(5),
       z.literal(6),
+      z.literal(7),
     ]),
     sets: z.array(toolSetSchema).min(1),
   })
@@ -106,6 +109,16 @@ export const toolLibrarySchema = z
       ctx.addIssue({
         code: "custom",
         message: "Measurement cutouts require tool library version 5.",
+      });
+    if (
+      library.version >= 5 &&
+      library.version < 7 &&
+      tools.some((tool) => tool.markups.some(hasAdvancedCutoutGeometry))
+    )
+      ctx.addIssue({
+        code: "custom",
+        message:
+          "Overlapping, touching or edge-crossing cutouts require tool library version 7.",
       });
     if (
       library.version < 4 &&
@@ -138,13 +151,13 @@ export const toolLibrarySchema = z
     if (new Set(tools.map((t) => t.id)).size !== tools.length)
       ctx.addIssue({ code: "custom", message: "Tool IDs must be unique." });
   })
-  .transform((library) => ({ ...library, version: 6 as const }));
+  .transform((library) => ({ ...library, version: 7 as const }));
 export type ToolLibrary = z.infer<typeof toolLibrarySchema>;
 export const toolLibraryKey = "openplan.tool-library.v1";
 export function emptyToolLibrary(): ToolLibrary {
   return {
     format: "openplan-tools",
-    version: 6,
+    version: 7,
     sets: [
       {
         id: crypto.randomUUID(),
@@ -262,7 +275,7 @@ export function placeTool(
       );
     target = calibrationForMarkup(
       project,
-      { ...marks[0], page, points: [anchor] },
+      { ...marks[0], page, points: [anchor], cutouts: undefined },
       scope,
     );
     if (target.kind === "unresolved" || !target.scale)
@@ -281,6 +294,8 @@ export function placeTool(
   const placed = placePaperMarkups(marks, frame, page, paperAnchor);
   if (target && target.kind !== "unresolved" && target.scale) {
     for (const m of placed) {
+      const material = cutoutMaterial(m);
+      if (material?.ok && !material.remaining.length) continue;
       const resolved = calibrationForMarkup(project, m, scope);
       if (
         resolved.kind === "unresolved" ||

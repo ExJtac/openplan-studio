@@ -144,7 +144,7 @@ test("current project, clipboard and library formats preserve rise/drop and reje
   };
   const to = { transform: [0, 2, 2, 0, -60, -30], width: 500, height: 800 };
   const data = JSON.parse(copyMarkups(project, [mark], from));
-  expect(data.version).toBe(7);
+  expect(data.version).toBe(8);
   const clipboard = pasteMarkups(JSON.stringify(data), to, 1);
   expect(() =>
     pasteMarkups(
@@ -162,7 +162,7 @@ test("current project, clipboard and library formats preserve rise/drop and reje
   expect(toolProperties(tool)).not.toHaveProperty("riseDropMeters");
   expect(tool.markups[0].riseDropMeters).toBe(rise);
   const library = emptyToolLibrary();
-  expect(library.version).toBe(6);
+  expect(library.version).toBe(7);
   library.sets[0] = {
     ...library.sets[0],
     baseline: transformScale(scale, from.transform),
@@ -243,7 +243,7 @@ test("bound PDF metadata migrates old plan-only polylines but keeps rejected or 
   const key = PDFName.of("OpenPlan");
   const original = dict.lookup(key, PDFHexString);
   const data = JSON.parse(original.decodeText());
-  expect(data.version).toBe(8);
+  expect(data.version).toBe(9);
   expect(
     (await inspectAnnotations(await pdf.save(), "riser.pdf")).project.markups,
   ).toEqual([mark]);

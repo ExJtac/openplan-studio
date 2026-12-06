@@ -1,7 +1,7 @@
 import { isTextMarkupKind } from "./text-markup";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { PageViewport } from "pdfjs-dist";
-import type { Markup, Scale } from "./model";
+import { cutoutMaterial, type Markup, type Scale } from "./model";
 import { MarkupShape } from "./MarkupShape";
 export type ViewBounds = {
   x: number;
@@ -51,18 +51,29 @@ export function appearanceBounds(
   try {
     const svg = host.firstElementChild as SVGSVGElement;
     const rendered = svg.getBBox();
-    const vertices = isTextMarkupKind(markup.kind)
-      ? markup.points.map((p) => view.convertToViewportPoint(p.x, p.y))
-      : [];
-    const left = Math.min(rendered.x, ...vertices.map((p) => p[0])),
-      top = Math.min(rendered.y, ...vertices.map((p) => p[1]));
+    const material = cutoutMaterial(markup);
+    // A wholly removed measurement can still be reopened as a bound Stamp.
+    // Anchor its transparent appearance to its source instead of page origin.
+    const invisibleCutout =
+      material?.ok &&
+      !material.remaining.length &&
+      !rendered.width &&
+      !rendered.height;
+    const vertices =
+      isTextMarkupKind(markup.kind) || invisibleCutout
+        ? markup.points.map((p) => view.convertToViewportPoint(p.x, p.y))
+        : [];
+    const xs = vertices.map((p) => p[0]),
+      ys = vertices.map((p) => p[1]);
+    const left = Math.min(invisibleCutout ? Infinity : rendered.x, ...xs),
+      top = Math.min(invisibleCutout ? Infinity : rendered.y, ...ys);
     const right = Math.max(
-        rendered.x + rendered.width,
-        ...vertices.map((p) => p[0]),
+        invisibleCutout ? -Infinity : rendered.x + rendered.width,
+        ...xs,
       ),
       bottom = Math.max(
-        rendered.y + rendered.height,
-        ...vertices.map((p) => p[1]),
+        invisibleCutout ? -Infinity : rendered.y + rendered.height,
+        ...ys,
       );
     const box = { x: left, y: top, width: right - left, height: bottom - top };
     const padding = Math.max(3, markup.width * 2);

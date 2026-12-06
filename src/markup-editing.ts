@@ -10,6 +10,7 @@ import { z } from "zod";
 import {
   markupSchema,
   hasCutoutField,
+  hasAdvancedCutoutGeometry,
   usesWallArea,
   hasRiseDropField,
   isRadialMeasurementKind,
@@ -79,6 +80,7 @@ const clipboardSchema = z
       z.literal(5),
       z.literal(6),
       z.literal(7),
+      z.literal(8),
     ]),
     markups: z.array(markupSchema).min(1),
   })
@@ -92,6 +94,16 @@ const clipboardSchema = z
       ctx.addIssue({
         code: "custom",
         message: "Measurement cutouts require clipboard version 6.",
+      });
+    if (
+      data.version >= 6 &&
+      data.version < 8 &&
+      data.markups.some(hasAdvancedCutoutGeometry)
+    )
+      ctx.addIssue({
+        code: "custom",
+        message:
+          "Overlapping, touching or edge-crossing cutouts require clipboard version 8.",
       });
     if (data.version < 5 && data.markups.some(hasRiseDropField))
       ctx.addIssue({
@@ -145,7 +157,7 @@ export function copyMarkups(project: Project, marks: Markup[], frame: Frame) {
   return JSON.stringify(
     clipboardSchema.parse({
       format: "openplan-markups",
-      version: 7,
+      version: 8,
       markups: captureMarkups(project, marks, frame),
     }),
   );

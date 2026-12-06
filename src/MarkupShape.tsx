@@ -12,6 +12,7 @@ import {
   appearanceStyle,
   dimensionLabel,
   isRadialMeasurementKind,
+  cutoutMaterial,
 } from "./model";
 import {
   captionGeometry,
@@ -189,26 +190,37 @@ export function MarkupShape({
     case "polygon":
     case "area":
     case "volume":
-    case "perimeter":
-      shape = m.cutouts ? (
-        <path
-          d={[p, ...m.cutouts.map((ring) => ring.map(projectPoint))]
-            .map(
-              (ring) => `M ${ring.map((v) => `${v.x},${v.y}`).join(" L ")} Z`,
-            )
-            .join(" ")}
-          fillRule="evenodd"
-          fill={style.fill ?? "none"}
-          fillOpacity={style.fillOpacity}
-        />
-      ) : (
-        <polygon
-          points={path}
-          fill={style.fill ?? "none"}
-          fillOpacity={style.fillOpacity}
-        />
-      );
+    case "perimeter": {
+      const material = cutoutMaterial(m);
+      if (material) {
+        shape =
+          material.ok && material.remaining.length ? (
+            <path
+              d={material.remaining
+                .flat()
+                .map(
+                  (ring) =>
+                    `M ${ring
+                      .map(projectPoint)
+                      .map((v) => `${v.x},${v.y}`)
+                      .join(" L ")} Z`,
+                )
+                .join(" ")}
+              fillRule="evenodd"
+              fill={style.fill ?? "none"}
+              fillOpacity={style.fillOpacity}
+            />
+          ) : null;
+      } else
+        shape = (
+          <polygon
+            points={path}
+            fill={style.fill ?? "none"}
+            fillOpacity={style.fillOpacity}
+          />
+        );
       break;
+    }
     case "wall-area":
       shape = closesMarkupPath(m) ? (
         <polygon points={path} fill="none" />

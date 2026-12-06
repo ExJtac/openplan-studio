@@ -4,7 +4,8 @@ import { groupIssues, normalizeGroups } from "./markup-groups";
 import {
   polygonArea,
   polygonContains,
-  polygonCutoutIssue,
+  usesAdvancedPolygonCutouts,
+  resolvePolygonCutouts,
 } from "./polygon-geometry";
 import { closesMarkupPath, enclosesMarkupArea } from "./measurement-geometry";
 import {
@@ -53,6 +54,19 @@ export function hasRiseDropField(markup: unknown): boolean {
 }
 export function hasCutoutField(markup: unknown): boolean {
   return !!markup && typeof markup === "object" && "cutouts" in markup;
+}
+const cutoutRingsSchema = z.array(z.array(pointSchema).min(3)).min(1);
+const cutoutGeometrySchema = z.object({
+  points: z.array(pointSchema),
+  cutouts: cutoutRingsSchema,
+});
+export function hasAdvancedCutoutGeometry(markup: unknown) {
+  if (!hasCutoutField(markup)) return false;
+  const parsed = cutoutGeometrySchema.safeParse(markup);
+  return (
+    parsed.success &&
+    usesAdvancedPolygonCutouts(parsed.data.points, parsed.data.cutouts)
+  );
 }
 export function usesWallArea(markup: unknown): boolean {
   return (
@@ -156,7 +170,7 @@ export const markupSchema = z
     kind: z.enum(kinds),
     points: z.array(pointSchema).min(1),
     wall: wallDimensionsSchema.optional(),
-    cutouts: z.array(z.array(pointSchema).min(3)).min(1).optional(),
+    cutouts: cutoutRingsSchema.optional(),
     color: z.string().regex(/^#[0-9a-fA-F]{6}$/),
     width: z.number().nonnegative().finite(),
     opacity: z.number().min(0).max(1).optional(),
@@ -227,9 +241,13 @@ export const markupSchema = z
         message: "Choose distinct points for each wall segment.",
       });
     if (m.cutouts) {
-      const message = supportsCutouts(m.kind)
-        ? polygonCutoutIssue(m.points, m.cutouts)
-        : "Cutouts belong to Area and Volume measurements.";
+      const material = supportsCutouts(m.kind)
+        ? resolvePolygonCutouts(m.points, m.cutouts)
+        : {
+            ok: false as const,
+            message: "Cutouts belong to Area and Volume measurements.",
+          };
+      const message = material.ok ? null : material.message;
       if (message) ctx.addIssue({ code: "custom", path: ["cutouts"], message });
     }
     if (hasRiseDropField(m) && m.kind !== "polyline")
@@ -297,6 +315,11 @@ export const markupSchema = z
       });
   });
 export type Markup = z.infer<typeof markupSchema>;
+export function cutoutMaterial(markup: Pick<Markup, "points" | "cutouts">) {
+  return markup.cutouts
+    ? resolvePolygonCutouts(markup.points, markup.cutouts)
+    : null;
+}
 export const annotationSourceSchema = z.object({
   page: z.number().int().nonnegative(),
   ref: z.string().regex(/^\d+ \d+ R$/),
@@ -350,7 +373,7 @@ const sourceDocumentSchema = z.object({
   digest: z.string().regex(/^[a-f0-9]{64}$/),
   pageCount: z.number().int().positive(),
 });
-const currentProjectVersion = 15;
+const currentProjectVersion = 16;
 const currentProjectSchema = z
   .object({
     format: z.literal("openplan-studio"),
@@ -616,6 +639,20 @@ export const projectSchema = z
       if (value.version === currentProjectVersion) return value;
       const markups =
         "markups" in value && Array.isArray(value.markups) ? value.markups : [];
+      if (
+        (value.version === 14 || value.version === 15) &&
+        markups.some(hasAdvancedCutoutGeometry)
+      ) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["markups"],
+          message:
+            "Overlapping, touching or edge-crossing cutouts require project format 16.",
+        });
+        return z.NEVER;
+      }
+      if (value.version === 15)
+        return { ...value, version: currentProjectVersion };
       if (markups.some(usesWallArea)) {
         ctx.addIssue({
           code: "custom",
@@ -877,22 +914,28 @@ export function areaBreakdown(m: Markup, pageScale?: Scale) {
   if (!supportsCutouts(m.kind)) return null;
   const scale = markupScale(m, pageScale);
   if (!scale) return null;
-  const grossMeters = polygonArea(pointsInMeters(m.points, scale));
-  const cutoutMeters = (m.cutouts ?? []).map((ring) =>
-    polygonArea(pointsInMeters(ring, scale)),
-  );
-  const deductionMeters = cutoutMeters.reduce((sum, value) => sum + value, 0);
-  const netMeters = grossMeters - deductionMeters;
-  const factor = 1 / units[scale.unit];
-  const areaFactor = factor ** 2;
+  const cutouts = cutoutMaterial(m);
+  if (cutouts && !cutouts.ok) return null;
+  const areaFactor = (1 / units[scale.unit]) ** 2;
+  const squarePoint =
+    scale.metersPerPoint *
+    (scale.metersPerPointY ?? scale.metersPerPoint) *
+    areaFactor;
+  const gross = cutouts
+    ? cutouts.grossArea * squarePoint
+    : polygonArea(pointsInMeters(m.points, scale)) * areaFactor;
+  const net = cutouts ? cutouts.netArea * squarePoint : gross;
   return {
-    gross: grossMeters * areaFactor,
-    deduction: deductionMeters * areaFactor,
-    net: netMeters * areaFactor,
-    cutouts: cutoutMeters.map((value) => value * areaFactor),
+    gross,
+    deduction: cutouts
+      ? (cutouts.grossArea - cutouts.netArea) * squarePoint
+      : 0,
+    net,
+    clippedFootprints:
+      cutouts?.clippedFootprints.map((value) => value * squarePoint) ?? [],
     netVolume:
       m.kind === "volume"
-        ? netMeters * areaFactor * (m.depthMeters / units[scale.unit])
+        ? net * (m.depthMeters / units[scale.unit])
         : undefined,
     scale,
   };
@@ -915,6 +958,7 @@ type Quantity = { value: number; unit: string };
 type QuantityIssue = {
   kind:
     | "calibration"
+    | "cutout-geometry"
     | "wall-height"
     | "wall-deduction"
     | "wall-opening-size"
@@ -1042,6 +1086,16 @@ function resolveMeasurement(
   m: Markup,
   pageScale?: Scale,
 ): { quantity: Quantity | null; issue?: QuantityIssue } {
+  const material = cutoutMaterial(m);
+  if (material && !material.ok)
+    return {
+      quantity: null,
+      issue: {
+        kind: "cutout-geometry",
+        label: "Invalid cutout geometry",
+        reason: material.message,
+      },
+    };
   const wall = wallAreaBreakdown(m, pageScale);
   if (wall) {
     if (!wall.scale || wall.netMetersSquared === null)
@@ -1128,7 +1182,7 @@ export function areaBreakdownLabels(m: Markup, pageScale?: Scale) {
       gross: missing,
       deduction: missing,
       net: missing,
-      cutouts: (m.cutouts ?? []).map(() => missing),
+      clippedFootprints: (m.cutouts ?? []).map(() => missing),
       netVolume: m.kind === "volume" ? missing : undefined,
     };
   }
@@ -1138,7 +1192,7 @@ export function areaBreakdownLabels(m: Markup, pageScale?: Scale) {
     gross: formatArea(parts.gross),
     deduction: formatArea(parts.deduction),
     net: formatArea(parts.net),
-    cutouts: parts.cutouts.map(formatArea),
+    clippedFootprints: parts.clippedFootprints.map(formatArea),
     netVolume:
       parts.netVolume === undefined
         ? undefined
@@ -1328,18 +1382,28 @@ export function calibrationForMarkup(
   }
   const closed = closesMarkupPath(markup);
   const filled = enclosesMarkupArea(markup.kind);
+  const material = cutoutMaterial(markup);
+  if (material && !material.ok) throw new Error(material.message);
+  const remaining = material?.remaining;
+  if (remaining?.length === 0)
+    return { kind: "page", scale: project.scales[markup.page] ?? null };
   const touching = candidates.filter((r) => {
     if (!r.bounds) return true;
     const bounds = r.bounds;
     const corner = { x: bounds.x, y: bounds.y };
+    if (remaining)
+      return remaining.some(
+        ([shell, ...holes]) =>
+          boundaryTouchesRegion(shell, bounds, true) ||
+          holes.some((ring) => boundaryTouchesRegion(ring, bounds, true)) ||
+          (polygonContains(shell, corner) &&
+            !holes.some((ring) => polygonContains(ring, corner))),
+      );
     if (boundaryTouchesRegion(markup.points, bounds, closed)) return true;
-    const cutouts = markup.cutouts ?? [];
     return (
       filled &&
       markup.points.length > 2 &&
-      (cutouts.some((ring) => boundaryTouchesRegion(ring, bounds, true)) ||
-        (polygonContains(markup.points, corner) &&
-          !cutouts.some((ring) => polygonContains(ring, corner))))
+      polygonContains(markup.points, corner)
     );
   });
   if (!touching.length)
@@ -1357,7 +1421,8 @@ export function calibrationForMarkup(
       regionIds: touching.map((r) => r.id),
     };
   const region = touching[0].region!;
-  return markup.points.every((p) => pointInRegion(p, region.bounds))
+  const vertices = remaining ? remaining.flat(2) : markup.points;
+  return vertices.every((p) => pointInRegion(p, region.bounds))
     ? snapshot(region)
     : { kind: "unresolved", reason: "crossing", regionIds: [region.id] };
 }

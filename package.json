@@ -1,6 +1,6 @@
 {
   "name": "openplan-studio",
-  "version": "0.29.0-alpha.1",
+  "version": "0.30.0-alpha.1",
   "private": true,
   "description": "Open-source desktop PDF drawing review, markup and calibrated takeoff",
   "author": "OpenPlan Studio contributors",
@@ -61,6 +61,7 @@
     "lucide-react": "1.83.0",
     "pdf-lib": "1.17.1",
     "pdfjs-dist": "6.5.438",
+    "polyclip-ts": "0.16.8",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "zod": "4.6.7"

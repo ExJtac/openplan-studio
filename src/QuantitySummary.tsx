@@ -15,7 +15,7 @@ export default function QuantitySummary({
   const exclusions = [
     ...new Set(summary.excluded.map(({ issue }) => issue.reason)),
   ];
-  const wallExcluded = summary.excluded.some(
+  const hasNonCalibrationExclusion = summary.excluded.some(
     ({ issue }) => issue.kind !== "calibration",
   );
   return (
@@ -77,7 +77,7 @@ export default function QuantitySummary({
           </table>
           {!summary.totals.length && (
             <p>
-              {wallExcluded
+              {hasNonCalibrationExclusion
                 ? "No reportable quantities in this view."
                 : "No calibrated quantities in this view."}
             </p>

@@ -188,9 +188,9 @@ export async function verifyCutouts(page, capture) {
     await capture("summary");
   }
 
-  await drag(page, surface.getByTestId("vertex-0"), { x: 152, y: 109 });
+  await drag(page, surface.getByTestId("vertex-0"), { x: 198, y: 138 });
   await expect(page.getByRole("alert")).toContainText(
-    /simple polygon|strictly inside/,
+    "outline must be a simple polygon",
   );
   await expect(area).toContainText("52 ft²");
   await button("Undo").click();
@@ -207,13 +207,15 @@ export async function verifyCutouts(page, capture) {
   await add.click();
   for (const position of [
     { x: 80, y: 70 },
-    { x: 112, y: 70 },
     { x: 112, y: 92 },
+    { x: 112, y: 70 },
     { x: 80, y: 92 },
   ])
     await surface.click({ position });
   await finish.press("Enter");
-  await expect(page.getByRole("alert")).toContainText("must stay separate");
+  await expect(page.getByRole("alert")).toContainText(
+    "without crossed or retraced edges",
+  );
   await expect(corners).toHaveText("4 placed");
   await button("Cancel cutout").press("Enter");
   await expect(add).toBeFocused();
@@ -263,5 +265,105 @@ export async function verifyCutouts(page, capture) {
   await area.click();
   await expect(add).toBeVisible();
   await expectCutoutQuantities(page);
+  return original;
+}
+
+export async function expectAdvancedCutouts(page) {
+  await expectCutoutQuantities(page, "36 ft²", "0 ft³");
+  const surface = page.getByTestId("drawing-surface");
+  await expect(
+    surface.locator('[data-measurement-caption="total"]'),
+  ).toHaveText(["36 ft²"]);
+}
+
+export async function verifyAdvancedCutouts(page) {
+  const original = await openCutoutFixture(page);
+  const button = (name) => page.getByRole("button", { name, exact: true });
+  const surface = page.getByTestId("drawing-surface");
+  const rows = page.locator("tbody tr");
+  const area = rows.filter({ hasText: "Floor opening" });
+  const volume = rows.filter({ hasText: "Slab opening" });
+  const props = page.getByRole("group", { name: "Cutouts", exact: true });
+  const outline = surface.getByTestId("selected-cutout-outline");
+  const cutter = props.getByRole("combobox", {
+    name: "Selected cutout",
+    exact: true,
+  });
+  const draw = async (left, top, right, bottom) => {
+    await button("Add polygon cutout").press("Enter");
+    for (const position of [
+      { x: left, y: top },
+      { x: right, y: top },
+      { x: right, y: bottom },
+      { x: left, y: bottom },
+    ])
+      await surface.click({ position });
+    await expect(props.getByLabel("Cutout corners")).toHaveText("4 placed");
+    await button("Finish cutout").press("Enter");
+    await expect(button("Add polygon cutout")).toBeFocused();
+  };
+  await button("Zoom in").click();
+  await expect(
+    page.locator(".view-controls").getByText("100%", { exact: true }),
+  ).toBeVisible();
+  await expectCutoutQuantities(page, "60 ft²", "120 ft³");
+
+  await area.click();
+  await draw(54, 78, 126, 132);
+  await expect(props.locator("dd")).toHaveText(["60 ft²", "18 ft²", "42 ft²"]);
+  await draw(108, 96, 198, 114);
+  await expect(props.locator("dd")).toHaveText(["60 ft²", "24 ft²", "36 ft²"]);
+  await expect(
+    cutter.getByRole("option", { name: "Cutout 1 · 18 ft² clipped footprint" }),
+  ).toHaveCount(1);
+  await expect(
+    cutter.getByRole("option", { name: "Cutout 2 · 8 ft² clipped footprint" }),
+  ).toHaveCount(1);
+  await expectCutoutControlsFit(props);
+  await expect(outline).toHaveAttribute(
+    "points",
+    "108,96 198,96 198,114 108,114",
+  );
+  const fill = surface.locator('path[fill-rule="evenodd"]').last();
+  // Two move commands give two separated painted islands.
+  await expect(fill).toHaveAttribute("d", /^M [^M]+M [^M]+$/);
+
+  await drag(page, surface.getByTestId("cutout-vertex-0"), { x: 108, y: 90 });
+  await expect(area).toContainText("35 ft²");
+  await button("Undo").click();
+  await expect(area).toContainText("36 ft²");
+  await area.click();
+  await cutter.selectOption("1");
+  await expect(outline).toHaveAttribute(
+    "points",
+    "108,96 198,96 198,114 108,114",
+  );
+  await button("Remove selected cutout").press("Enter");
+  await expect(area).toContainText("42 ft²");
+  await button("Undo").click();
+  await expect(area).toContainText("36 ft²");
+
+  await area.click();
+  await draw(60, 48, 192, 162);
+  await expect(props.locator("dd")).toHaveText(["60 ft²", "60 ft²", "0 ft²"]);
+  await expect(surface.locator('path[fill-rule="evenodd"]')).toHaveCount(0);
+  await expect(outline).toBeVisible();
+  await button("Undo").click();
+  await expect(area).toContainText("36 ft²");
+
+  await volume.click();
+  await draw(188, 48, 318, 162);
+  await expect(props.locator("dd")).toHaveText([
+    "60 ft²",
+    "60 ft²",
+    "0 ft²",
+    "0 ft³",
+  ]);
+  await page.getByLabel("Show caption", { exact: true }).uncheck();
+  await page
+    .getByRole("button", { name: "Clear selection", exact: true })
+    .click();
+  await expect(outline).toHaveCount(0);
+  await expectAdvancedCutouts(page);
   return original;
 }

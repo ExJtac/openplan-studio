@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef } from "react";
+import { Fragment, useLayoutEffect, useRef } from "react";
 import { areaBreakdownLabels, type Markup, type Scale } from "../model";
 
 export default function CutoutProperties({
@@ -44,7 +44,7 @@ export default function CutoutProperties({
       <dl className="cutout-values">
         <dt>Gross area</dt>
         <dd>{labels.gross}</dd>
-        <dt>Cutout area</dt>
+        <dt>Total cutout deduction</dt>
         <dd>{labels.deduction}</dd>
         <dt>Net area</dt>
         <dd>{labels.net}</dd>
@@ -56,7 +56,7 @@ export default function CutoutProperties({
         )}
       </dl>
       {drawing === undefined ? (
-        <>
+        <Fragment key="summary">
           {count > 0 && (
             <label>
               Selected cutout
@@ -68,13 +68,16 @@ export default function CutoutProperties({
                 }}
               >
                 <option value="">None</option>
-                {labels.cutouts.map((area, index) => (
+                {labels.clippedFootprints.map((area, index) => (
                   <option value={index} key={index}>
-                    Cutout {index + 1} · {area}
+                    Cutout {index + 1} · {area} clipped footprint
                   </option>
                 ))}
               </select>
             </label>
+          )}
+          {count > 0 && (
+            <small>Overlapping footprints are deducted once.</small>
           )}
           <div className="field-row cutout-actions">
             <button
@@ -95,12 +98,13 @@ export default function CutoutProperties({
               </button>
             )}
           </div>
-        </>
+        </Fragment>
       ) : (
-        <>
+        <Fragment key="drawing">
           <p className="cutout-instructions">
-            Click corners strictly inside the outline. Enter finishes, Backspace
-            removes a corner, and Escape cancels.
+            Click the cutter corners. Portions outside the measurement are
+            clipped. Enter finishes, Backspace removes a corner, and Escape
+            cancels.
           </p>
           <output aria-label="Cutout corners">{drawing} placed</output>
           <div className="field-row cutout-actions">
@@ -113,7 +117,7 @@ export default function CutoutProperties({
             </button>
             <button onClick={onCancel}>Cancel cutout</button>
           </div>
-        </>
+        </Fragment>
       )}
     </fieldset>
   );

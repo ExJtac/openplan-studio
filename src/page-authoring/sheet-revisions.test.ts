@@ -273,7 +273,7 @@ test("label matching leaves ambiguous or missing labels unassigned and revision 
     { previous: 1, revised: 3 },
   ]);
   const old = { ...emptyProject("v10"), version: 10 };
-  expect(projectSchema.parse(old).version).toBe(15);
+  expect(projectSchema.parse(old).version).toBe(16);
   const revision = {
     previous: 1,
     revised: 0,

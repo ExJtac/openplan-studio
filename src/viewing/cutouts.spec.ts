@@ -1,6 +1,7 @@
 import { expect, test, type Page } from "@playwright/test";
 import fs from "node:fs/promises";
 import {
+  PDFArray,
   PDFDict,
   PDFDocument,
   PDFHexString,
@@ -8,9 +9,14 @@ import {
   PDFNumber,
 } from "pdf-lib";
 import { PNG } from "pngjs";
-import { areaBreakdown, measurement } from "../model";
+import { areaBreakdown, cutoutMaterial, measurement } from "../model";
 import { loadProject } from "../project";
-import { expectCutoutQuantities, verifyCutouts } from "./cutout-check.mjs";
+import {
+  expectAdvancedCutouts,
+  expectCutoutQuantities,
+  verifyAdvancedCutouts,
+  verifyCutouts,
+} from "./cutout-check.mjs";
 
 async function download(page: Page, command: string, filename: string) {
   const event = page.waitForEvent("download");
@@ -27,14 +33,18 @@ async function reopen(page: Page, path: string) {
   await expect(page.getByTestId("drawing-surface")).toBeVisible();
 }
 
-function stripeSamples(bytes: Buffer) {
+function paperSampler(bytes: Buffer) {
   const image = PNG.sync.read(bytes);
-  const sample = (x: number) => {
+  return (x: number, y: number) => {
     const px = Math.round((x * image.width) / 440);
-    const py = Math.round((106 * image.height) / 500);
+    const py = Math.round((y * image.height) / 500);
     const i = (py * image.width + px) * 4;
     return [image.data[i], image.data[i + 1], image.data[i + 2]];
   };
+}
+function stripeSamples(bytes: Buffer) {
+  const paper = paperSampler(bytes);
+  const sample = (x: number) => paper(x, 106);
   return [
     { hole: sample(125), fill: sample(156) },
     { hole: sample(244), fill: sample(273) },
@@ -67,7 +77,7 @@ test("editable Area and Volume cutouts retain transparent holes, geometry, and n
   const archive = await download(page, "Save project", projectPath);
   const snapshot = await loadProject(Uint8Array.from(archive).buffer);
   expect(snapshot.pdf).toEqual(original);
-  expect(snapshot.project.version).toBe(15);
+  expect(snapshot.project.version).toBe(16);
   const [, area, volume] = snapshot.project.markups;
   expect(area.cutouts).toHaveLength(1);
   expect(areaBreakdown(area)?.deduction).toBeCloseTo(10);
@@ -162,7 +172,7 @@ test("editable Area and Volume cutouts retain transparent holes, geometry, and n
     const key = PDFName.of("OpenPlan");
     const metadata = JSON.parse(dict.lookup(key, PDFHexString).decodeText());
     expect(metadata).toMatchObject({
-      version: 8,
+      version: 9,
       markup: { cutouts: mark.cutouts },
     });
     const components = dict
@@ -170,8 +180,8 @@ test("editable Area and Volume cutouts retain transparent holes, geometry, and n
       .decodeText();
     expect(components).toContain(
       index === 0
-        ? "Gross area 60 ft²\nCutout area 10 ft²\nNet area 50 ft²\nFloor opening"
-        : "Gross area 60 ft²\nCutout area 8 ft²\nNet area 52 ft²\nNet volume 156 ft³\nSlab opening",
+        ? "Gross area 60 ft²\nTotal cutout deduction 10 ft²\nNet area 50 ft²\nFloor opening"
+        : "Gross area 60 ft²\nTotal cutout deduction 8 ft²\nNet area 52 ft²\nNet volume 156 ft³\nSlab opening",
     );
     dict.delete(key);
   }
@@ -199,5 +209,174 @@ test("editable Area and Volume cutouts retain transparent holes, geometry, and n
           expect(
             Math.abs(original - appearance[index][location][channel]),
           ).toBeLessThanOrEqual(10);
+  }
+});
+
+test("Boolean cutouts keep editable cutters, separate islands and transparent fully removed measurements in PDF", async ({
+  page,
+}, info) => {
+  await page.setViewportSize({ width: 980, height: 700 });
+  await page.goto("/");
+  const original = await verifyAdvancedCutouts(page);
+  await page.setViewportSize({ width: 1440, height: 1050 });
+  const projectPath = info.outputPath("boolean-cutouts.ops");
+  const archive = await download(page, "Save project", projectPath);
+  const snapshot = await loadProject(Uint8Array.from(archive).buffer);
+  expect(snapshot.pdf).toEqual(original);
+  expect(snapshot.project.version).toBe(16);
+  const [, area, volume] = snapshot.project.markups;
+  expect(area.cutouts).toEqual([
+    [
+      { x: 59, y: 57 },
+      { x: 59, y: 93 },
+      { x: 86, y: 93 },
+      { x: 86, y: 57 },
+    ],
+    [
+      { x: 68, y: 84 },
+      { x: 68, y: 129 },
+      { x: 77, y: 129 },
+      { x: 77, y: 84 },
+    ],
+  ]);
+  expect(cutoutMaterial(area)).toMatchObject({
+    ok: true,
+    remaining: [expect.any(Array), expect.any(Array)],
+  });
+  expect(volume.showCaption).toBe(false);
+  expect(volume.cutouts).toHaveLength(1);
+  expect(cutoutMaterial(volume)).toMatchObject({
+    ok: true,
+    remaining: [],
+    netArea: 0,
+  });
+  const csv = await download(
+    page,
+    "CSV",
+    info.outputPath("boolean-cutouts.csv"),
+  );
+  expect(
+    Number(csv.toString().match(/"area","Floor opening","([^"]+)","ft²"/)?.[1]),
+  ).toBeCloseTo(36, 8);
+  expect(csv.toString()).toMatch(/"volume","Slab opening","0","ft³"/);
+
+  await reopen(page, projectPath);
+  await expectAdvancedCutouts(page);
+  const paper = page.getByTestId("sheet");
+  const samples = [
+    [150, 72],
+    [150, 140], // both painted islands
+    [152, 106],
+    [251, 106], // original blue stripe in split and fully removed material
+    [115, 111],
+    [62, 91], // overlapping void and outside the original outline
+  ];
+  const colors = (bytes: Buffer) => {
+    const pixel = paperSampler(bytes);
+    return samples.map(([x, y]) => pixel(x, y));
+  };
+  const editor = colors(
+    await paper.screenshot({
+      path: info.outputPath("boolean-editor-paper.png"),
+    }),
+  );
+  for (const [red, green, blue] of editor.slice(0, 2)) {
+    expect(red - Math.max(green, blue)).toBeGreaterThan(25);
+  }
+  for (const [red, , blue] of editor.slice(2, 4)) {
+    expect(blue).toBeGreaterThan(160);
+    expect(red).toBeLessThan(48);
+  }
+  for (const sample of editor.slice(4)) expect(sample).toEqual([255, 255, 255]);
+
+  const nativePath = info.outputPath("boolean-cutouts-annotated.pdf");
+  await page.getByLabel("PDF export mode").selectOption("annotations");
+  const native = await PDFDocument.load(
+    await download(page, "Export PDF", nativePath),
+  );
+  const sheet = native.getPage(0);
+  expect(sheet.getRotation().angle).toBe(90);
+  expect(sheet.getCropBox()).toEqual({ x: 20, y: 30, width: 250, height: 220 });
+  expect(sheet.node.lookup(PDFName.of("UserUnit"), PDFNumber).asNumber()).toBe(
+    2,
+  );
+  const annotations = sheet.node.Annots()!;
+  expect(annotations.size()).toBe(3);
+  for (const [index, mark] of [area, volume].entries()) {
+    const stamp = native.context.lookup(annotations.get(index + 1), PDFDict);
+    expect(stamp.lookup(PDFName.of("Subtype"), PDFName).asString()).toBe(
+      "/Stamp",
+    );
+    expect(stamp.has(PDFName.of("AP"))).toBe(true);
+    for (const name of ["IT", "Measure", "Vertices", "IC", "BS"])
+      expect(stamp.has(PDFName.of(name))).toBe(false);
+    const key = PDFName.of("OpenPlan");
+    const data = JSON.parse(stamp.lookup(key, PDFHexString).decodeText());
+    expect(data).toMatchObject({
+      version: 9,
+      markup: { cutouts: mark.cutouts },
+    });
+    const contents = stamp
+      .lookup(PDFName.of("Contents"), PDFHexString)
+      .decodeText();
+    if (index === 0)
+      expect(contents).toContain(
+        "Total cutout deduction 24 ft²\nNet area 36 ft²",
+      );
+    else {
+      expect(contents).toContain(
+        "Total cutout deduction 60 ft²\nNet area 0 ft²\nNet volume 0 ft³",
+      );
+      expect(data.markup.showCaption).toBe(false);
+      const rect = stamp.lookup(PDFName.of("Rect"), PDFArray);
+      expect(
+        rect.asArray().map((value) => (value as PDFNumber).asNumber()),
+      ).toEqual([48, 127, 97, 185]);
+    }
+    stamp.delete(key);
+  }
+  const ordinaryPath = info.outputPath("boolean-cutouts-ordinary-stamps.pdf");
+  await fs.writeFile(ordinaryPath, await native.save());
+
+  await page.getByLabel("PDF export mode").selectOption("flattened");
+  const flatPath = info.outputPath("boolean-cutouts-flattened.pdf");
+  const flat = await PDFDocument.load(
+    await download(page, "Export PDF", flatPath),
+  );
+  expect(flat.getPage(0).node.Annots()?.size() ?? 0).toBe(0);
+  await reopen(page, nativePath);
+  await expectAdvancedCutouts(page);
+  const volumeRow = page
+    .locator("tbody tr")
+    .filter({ hasText: "Slab opening" });
+  await volumeRow.click();
+  await page
+    .getByRole("combobox", { name: "Selected cutout", exact: true })
+    .selectOption("0");
+  await expect(page.getByTestId("selected-cutout-outline")).toBeVisible();
+  await page
+    .getByRole("button", { name: "Remove selected cutout", exact: true })
+    .press("Enter");
+  await expect(volumeRow).toContainText("120 ft³");
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expectAdvancedCutouts(page);
+
+  for (const [mode, path, rows] of [
+    ["stamp", ordinaryPath, 1],
+    ["flat", flatPath, 0],
+  ] as const) {
+    await reopen(page, path);
+    await expect(page.locator("tbody tr")).toHaveCount(rows);
+    const rendered = colors(
+      await paper.screenshot({
+        path: info.outputPath(`boolean-${mode}-paper.png`),
+      }),
+    );
+    for (const [index, pixel] of rendered.entries())
+      for (const [channel, value] of pixel.entries())
+        expect(
+          Math.abs(value - editor[index][channel]),
+          `${mode} sample ${samples[index]}`,
+        ).toBeLessThanOrEqual(10);
   }
 });
