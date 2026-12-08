@@ -33,28 +33,31 @@ const columnIds = new Set<string>(listColumns.map((c) => c.id));
 const isColumn = (value: unknown): value is ListColumn =>
   typeof value === "string" && columnIds.has(value);
 
+/** A well-formed view with known columns, or null. */
+export function listViewFrom(value: unknown): ListView | null {
+  if (!value || typeof value !== "object") return null;
+  const { hidden, sort } = value as { hidden?: unknown; sort?: unknown };
+  if (!Array.isArray(hidden) || !hidden.every(isColumn)) return null;
+  const unique = listColumns
+    .map((c) => c.id)
+    .filter((id) => hidden.includes(id));
+  // A list with no columns cannot be read or restored from its own header.
+  if (unique.length === listColumns.length) return null;
+  const s = sort as { column?: unknown; descending?: unknown } | null;
+  return {
+    hidden: unique,
+    sort:
+      s && isColumn(s.column) && typeof s.descending === "boolean"
+        ? { column: s.column, descending: s.descending }
+        : null,
+  };
+}
+
 /** Accepts only a well-formed stored view; anything else yields the default. */
 export function parseListView(raw: string | null): ListView {
   if (!raw) return defaultListView;
   try {
-    const value: unknown = JSON.parse(raw);
-    if (!value || typeof value !== "object") return defaultListView;
-    const { hidden, sort } = value as { hidden?: unknown; sort?: unknown };
-    if (!Array.isArray(hidden) || !hidden.every(isColumn))
-      return defaultListView;
-    const unique = listColumns
-      .map((c) => c.id)
-      .filter((id) => hidden.includes(id));
-    // A list with no columns cannot be read or restored from its own header.
-    if (unique.length === listColumns.length) return defaultListView;
-    const s = sort as { column?: unknown; descending?: unknown } | null;
-    return {
-      hidden: unique,
-      sort:
-        s && isColumn(s.column) && typeof s.descending === "boolean"
-          ? { column: s.column, descending: s.descending }
-          : null,
-    };
+    return listViewFrom(JSON.parse(raw)) ?? defaultListView;
   } catch {
     return defaultListView;
   }

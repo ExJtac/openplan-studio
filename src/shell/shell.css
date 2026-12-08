@@ -413,3 +413,60 @@ html {
 .app.hide-markups .panel-resizer[data-side="bottom"] {
   display: none;
 }
+
+.profiles-dialog {
+  width: min(520px, 94vw);
+}
+.profiles-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 18px 18px;
+  overflow-y: auto;
+  font-size: 12px;
+}
+.profiles-body p {
+  margin: 0;
+  line-height: 1.5;
+}
+.profiles-body form {
+  display: flex;
+  align-items: flex-end;
+  gap: 8px;
+}
+.profiles-body label {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 11px;
+}
+.profiles-body button {
+  border: 1px solid #3c423e;
+}
+.profiles-body ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.profiles-body li {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 0;
+  border-bottom: 1px solid #2a2d2a;
+}
+.profiles-body li span {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.profiles-error {
+  color: #f0a48f;
+}
+.profiles-note,
+.profiles-empty {
+  color: #8e9692;
+}

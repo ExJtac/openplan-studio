@@ -9,6 +9,7 @@ import {
   type DocumentSeed,
   type DocumentStatus,
 } from "./session";
+import { commandChord } from "../shell/shortcuts";
 import "./documents.css";
 
 type Entry = DocumentStatus & { id: string; seed?: DocumentSeed };
@@ -280,6 +281,46 @@ function Workspace() {
       window.removeEventListener("keydown", keydown);
     };
   });
+  // The document editor shows these in its Window menu; the commands stay here.
+  const windowMenu = {
+    commands: [
+      {
+        label: "New Document Tab",
+        shortcut: commandChord("N"),
+        disabled: unavailable,
+        onSelect: newDocument,
+      },
+      {
+        label: "Close Document",
+        shortcut: commandChord("W"),
+        disabled: unavailable,
+        onSelect: () => requestClose(active),
+      },
+      {
+        label: "Next Document",
+        shortcut: "Ctrl+Tab",
+        disabled: unavailable || documents.length < 2,
+        onSelect: () => adjacent(1),
+      },
+      {
+        label: "Previous Document",
+        shortcut: "Ctrl+Shift+Tab",
+        disabled: unavailable || documents.length < 2,
+        onSelect: () => adjacent(-1),
+      },
+      {
+        label: "Review Side by Side",
+        disabled: unavailable || !current.loaded,
+        onSelect: openReview,
+      },
+    ],
+    documents: documents.map((item, index) => ({
+      label: `${index + 1} ${item.name}`,
+      checked: item.id === active,
+      disabled: unavailable,
+      onSelect: () => activate(item.id),
+    })),
+  };
   const tabs = (
     <div className="document-bar">
       <div role="tablist" aria-label="Open documents" className="document-tabs">
@@ -374,6 +415,7 @@ function Workspace() {
             blocked={blocked}
             seed={item.seed}
             tabs={tabs}
+            windowMenu={windowMenu}
             onOpen={openPicker}
             onFiles={open}
             onSample={() => open(["sample"])}

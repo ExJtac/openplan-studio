@@ -41,21 +41,24 @@ export function clampPanelSize(
   return Math.round(Math.max(min, Math.min(size, max, room)));
 }
 
+/** A well-formed size record with each size inside its limits, or null. */
+export function panelSizesFrom(value: unknown): PanelSizes | null {
+  if (!value || typeof value !== "object") return null;
+  const record = value as Record<string, unknown>;
+  const sizes = { ...defaultPanelSizes };
+  for (const side of panelSides) {
+    const size = record[side];
+    if (typeof size !== "number" || !Number.isFinite(size)) return null;
+    sizes[side] = clampPanelSize(side, size);
+  }
+  return sizes;
+}
+
 /** Accepts only a well-formed stored record; anything else yields defaults. */
 export function parsePanelSizes(raw: string | null): PanelSizes {
   if (!raw) return defaultPanelSizes;
   try {
-    const value: unknown = JSON.parse(raw);
-    if (!value || typeof value !== "object") return defaultPanelSizes;
-    const record = value as Record<string, unknown>;
-    const sizes = { ...defaultPanelSizes };
-    for (const side of panelSides) {
-      const size = record[side];
-      if (typeof size !== "number" || !Number.isFinite(size))
-        return defaultPanelSizes;
-      sizes[side] = clampPanelSize(side, size);
-    }
-    return sizes;
+    return panelSizesFrom(JSON.parse(raw)) ?? defaultPanelSizes;
   } catch {
     return defaultPanelSizes;
   }
@@ -106,6 +109,15 @@ export function createPanelSizeStore(storage: () => SizeStorage | undefined) {
     }
     return sizes;
   };
+  const commit = (next: PanelSizes) => {
+    sizes = next;
+    try {
+      storage()?.setItem(panelSizesKey, JSON.stringify(sizes));
+    } catch {
+      // Private browsing or a full quota must not break resizing.
+    }
+    for (const listener of listeners) listener();
+  };
   return {
     get,
     subscribe(listener: () => void) {
@@ -114,14 +126,13 @@ export function createPanelSizeStore(storage: () => SizeStorage | undefined) {
     },
     set(side: PanelSide, size: number) {
       const next = clampPanelSize(side, size);
-      if (next === get()[side]) return;
-      sizes = { ...get(), [side]: next };
-      try {
-        storage()?.setItem(panelSizesKey, JSON.stringify(sizes));
-      } catch {
-        // Private browsing or a full quota must not break resizing.
-      }
-      for (const listener of listeners) listener();
+      if (next !== get()[side]) commit({ ...get(), [side]: next });
+    },
+    /** Sets every size at once, as applying a saved workspace profile does. */
+    replace(next: PanelSizes) {
+      const valid = panelSizesFrom(next);
+      if (valid && panelSides.some((side) => valid[side] !== get()[side]))
+        commit(valid);
     },
   };
 }

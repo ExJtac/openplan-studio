@@ -1,6 +1,7 @@
 import type { PDFDocumentProxy } from "pdfjs-dist";
 import type { Project } from "../model";
 import type { ReactNode } from "react";
+import type { MenuItem } from "../shell/MenuBar";
 
 export type DocumentSeed = File | "sample";
 export function documentName(seed?: DocumentSeed) {
@@ -30,6 +31,8 @@ export type DocumentSessionProps = {
   blocked: boolean;
   seed?: DocumentSeed;
   tabs: ReactNode;
+  /** Workspace-owned Window menu entries: document commands, then open documents. */
+  windowMenu: { commands: MenuItem[]; documents: MenuItem[] };
   onOpen: () => void;
   onFiles: (files: File[]) => void;
   onSample: () => void;
