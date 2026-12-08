@@ -24,9 +24,9 @@ test("workspace panels resize by keyboard and drag, keep the drawing area, reset
   await openSample(page);
   const left = page.getByRole("separator", { name: "Resize left panel" });
   const right = page.getByRole("separator", {
-    name: "Resize properties panel",
+    name: "Resize right panel",
   });
-  const bottom = page.getByRole("separator", { name: "Resize markups list" });
+  const bottom = page.getByRole("separator", { name: "Resize bottom panel" });
   expect(await sizes(page)).toEqual({ left: 197, right: 240, bottom: 198 });
   await expect(left).toHaveAttribute("aria-valuenow", "197");
   await expect(left).toHaveAttribute("aria-orientation", "vertical");

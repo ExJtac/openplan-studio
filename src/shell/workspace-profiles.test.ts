@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { defaultListView } from "../markups-list/list-view";
+import { defaultDock, defaultShown } from "./panel-dock";
 import {
   createPanelSizeStore,
   defaultPanelSizes,
@@ -20,7 +21,8 @@ import {
 
 const layout: WorkspaceLayout = {
   panels: { left: true, right: false, markups: true, status: false },
-  tab: "layers",
+  dock: { ...defaultDock, layers: "right", markups: "left" },
+  shown: { left: "markups", right: "layers", bottom: "markups" },
   sizes: { left: 260, right: 300, bottom: 150 },
   list: {
     hidden: ["author", "layer"],
@@ -47,12 +49,12 @@ describe("workspace profiles", () => {
     expect(first).toMatchObject({ name: "Takeoff", replaced: false });
     const second = saveProfile(first.profiles, "TAKEOFF", {
       ...layout,
-      tab: "tools",
+      shown: defaultShown,
     });
     if ("error" in second) throw new Error(second.error);
     expect(second.replaced).toBe(true);
     expect(second.profiles).toEqual([
-      { name: "TAKEOFF", ...layout, tab: "tools" },
+      { name: "TAKEOFF", ...layout, shown: defaultShown },
     ]);
     expect(removeProfile(second.profiles, "takeoff")).toEqual([]);
   });
@@ -62,7 +64,16 @@ describe("workspace profiles", () => {
       error: "Enter a name for the profile.",
     });
     expect(
-      saveProfile([], "Bad", { ...layout, tab: "nowhere" as never }),
+      saveProfile([], "Bad", {
+        ...layout,
+        dock: { ...defaultDock, layers: "top" as never },
+      }),
+    ).toEqual({ error: "This layout cannot be saved." });
+    expect(
+      saveProfile([], "Bad", {
+        ...layout,
+        shown: { ...defaultShown, left: "nowhere" as never },
+      }),
     ).toEqual({ error: "This layout cannot be saved." });
     let profiles = [] as ReturnType<typeof parseProfiles>;
     for (let i = 0; i < maximumProfiles; i++) {
@@ -89,6 +100,7 @@ describe("workspace profiles", () => {
         list: { hidden: ["price"], sort: null },
       },
       { name: "Bad panels", ...layout, panels: { left: 1 } },
+      { name: "Bad dock", ...layout, dock: { pages: "left" } },
       { name: 7, ...layout },
       null,
       { name: "Plain", ...layout, list: defaultListView },
@@ -104,6 +116,23 @@ describe("workspace profiles", () => {
         },
       },
       { name: "Plain", ...layout, list: defaultListView },
+    ]);
+    // A profile saved before panels could move names only the left tab.
+    const { dock: _dock, shown: _shown, ...earlier } = layout;
+    expect(
+      parseProfiles(
+        JSON.stringify([
+          { name: "Earlier", ...earlier, tab: "tools" },
+          { name: "No tab", ...earlier },
+        ]),
+      ),
+    ).toEqual([
+      {
+        name: "Earlier",
+        ...earlier,
+        dock: defaultDock,
+        shown: { ...defaultShown, left: "tools" },
+      },
     ]);
     expect(parseProfiles("{broken")).toEqual([]);
     expect(parseProfiles('{"name":"x"}')).toEqual([]);

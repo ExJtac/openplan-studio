@@ -23,8 +23,8 @@ const panelSelector: Record<PanelSide, string> = {
 };
 const labels: Record<PanelSide, string> = {
   left: "Resize left panel",
-  right: "Resize properties panel",
-  bottom: "Resize markups list",
+  right: "Resize right panel",
+  bottom: "Resize bottom panel",
 };
 const extent = (element: Element | null | undefined, side: PanelSide) => {
   const box = element?.getBoundingClientRect();

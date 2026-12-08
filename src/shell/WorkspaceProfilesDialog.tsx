@@ -76,9 +76,9 @@ export function WorkspaceProfilesDialog({
       </header>
       <div className="profiles-body">
         <p>
-          A profile keeps which panels are open, their sizes, the open left tab
-          and the Markups list columns and sort order. Keyboard shortcuts are
-          the same in every profile.
+          A profile keeps which panels are open, where each one is docked, their
+          sizes and the Markups list columns and sort order. Keyboard shortcuts
+          are the same in every profile.
         </p>
         <form
           onSubmit={(event) => {

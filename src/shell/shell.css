@@ -301,19 +301,19 @@ html {
 }
 
 /* Markups list: sortable headers, column chooser and list status control. */
-.register th:nth-child(n) {
+.markups-table th:nth-child(n) {
   width: auto;
 }
-.register th[data-column="page"] {
+.markups-table th[data-column="page"] {
   width: 70px;
 }
-.register th[data-column="comment"] {
+.markups-table th[data-column="comment"] {
   width: 25%;
 }
-.register th[data-column="date"] {
+.markups-table th[data-column="date"] {
   width: 96px;
 }
-.register th {
+.markups-table th {
   padding: 0;
 }
 .sort-header {
@@ -327,15 +327,15 @@ html {
   letter-spacing: inherit;
   text-align: left;
 }
-.register th[aria-sort="ascending"],
-.register th[aria-sort="descending"] {
+.markups-table th[aria-sort="ascending"],
+.markups-table th[aria-sort="descending"] {
   color: #e6e8e4;
 }
-.register td:first-child {
+.markups-table td:first-child {
   text-transform: none;
   color: #9fa5a0;
 }
-.register td[data-column="subject"] {
+.markups-table td[data-column="subject"] {
   text-transform: capitalize;
   color: #6b8271;
 }
@@ -469,4 +469,99 @@ html {
 .profiles-note,
 .profiles-empty {
   color: #8e9692;
+}
+
+/* Movable panels. A panel docked away from its usual side sits in a wrapper
+   that scrolls on its own, and the Markups list header wraps in a narrow
+   column. Drop zones exist only while a panel button is dragged and stay clear
+   of the access rail, so they never cover the button being dragged. */
+.dock-body {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.register > .dock-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+}
+.dock-body .register-header {
+  height: auto;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 12px;
+}
+.dock-body .register-header > div {
+  flex-wrap: wrap;
+}
+.dock-body .table-scroll {
+  flex-shrink: 0;
+}
+.dock-targets {
+  position: fixed;
+  inset: 58px 0 25px 37px;
+  z-index: 30;
+  pointer-events: none;
+}
+.dock-target {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  border: 2px dashed #70baa0;
+  border-radius: 8px;
+  background: #1e2a25d9;
+  color: #d9ede4;
+  font-size: 12px;
+  font-weight: 600;
+  pointer-events: auto;
+}
+.dock-target[data-current] {
+  border-style: solid;
+  color: #8fa59b;
+}
+.dock-target[data-side="left"],
+.dock-target[data-side="right"] {
+  top: 25%;
+  width: 120px;
+  height: 50%;
+}
+.dock-target[data-side="left"] {
+  left: 12px;
+}
+.dock-target[data-side="right"] {
+  right: 12px;
+}
+.dock-target[data-side="bottom"] {
+  left: 30%;
+  bottom: 12px;
+  width: 40%;
+  height: 90px;
+}
+.arrange-dialog {
+  width: min(380px, calc(100vw - 32px));
+}
+.arrange-body {
+  display: grid;
+  gap: 10px;
+  padding: 14px 18px 18px;
+}
+.arrange-body p {
+  margin: 0 0 4px;
+  max-width: 44ch;
+  color: #b6b9b6;
+  font-size: 11px;
+  line-height: 1.5;
+}
+.arrange-body label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  font-size: 12px;
+}
+.arrange-body select {
+  width: 110px;
+}
+.arrange-body > button {
+  justify-self: start;
 }
