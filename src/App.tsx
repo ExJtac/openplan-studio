@@ -1,15 +1,17 @@
+import ImageEditDialog, {
+  type ImageEdit,
+} from "./image-markup/ImageEditDialog";
 import SnapshotProperties from "./snapshot/SnapshotProperties";
 import { captureSnapshot, type SnapshotOptions } from "./snapshot/capture";
 import type { ViewBounds } from "./appearance";
 import {
-  admitImageBytes,
   collectImageAssets,
-  maxImageBytes,
   maxImageLibraryFile,
+  type ImageAsset,
   type ImageAssets,
 } from "./image-markup/assets";
 import {
-  prepareImage,
+  prepareImageFile,
   prepareImageAssets,
   type ImageRendition,
 } from "./image-markup/rendition";
@@ -168,7 +170,28 @@ import {
   Copy,
   Trash2,
   Maximize,
+  Bookmark,
+  LayoutGrid,
+  Wrench,
+  ChevronsLeft,
+  ChevronsRight,
+  FilePlus2,
+  FileInput,
+  SlidersHorizontal,
+  List,
 } from "lucide-react";
+import { MenuBar, type MenuDefinition } from "./shell/MenuBar";
+import { CursorPosition } from "./shell/CursorPosition";
+import { ShortcutsDialog } from "./shell/ShortcutsDialog";
+import {
+  commandChord,
+  panelChords,
+  panelForKey,
+  shortcutGroups,
+  toolForKey,
+  toolShortcut,
+  type PanelName,
+} from "./shell/shortcuts";
 import {
   emptyProject,
   orderedPages,
@@ -366,6 +389,12 @@ export default function App({
     base: DocumentSnapshot;
     creating: boolean;
   } | null>(null);
+  const [imageEditSession, setImageEditSession] = useState<{
+    markup: Markup;
+    asset: ImageAsset;
+    view: PageViewport;
+    base: DocumentSnapshot;
+  } | null>(null);
   const [organizerOpen, setOrganizerOpen] = useState(false);
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [batchCropSession, setBatchCropSession] =
@@ -524,6 +553,38 @@ export default function App({
       "pages",
     );
   const [searchFocus, setSearchFocus] = useState(0);
+  const [panels, setPanels] = useState({
+    left: true,
+    right: true,
+    markups: true,
+    status: true,
+  });
+  const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const center = useRef<HTMLElement>(null);
+  // Menu and keyboard chords collapse the open left tab; a rail click always
+  // opens its tab, so repeating the click never hides the content.
+  const showPanel = (name: PanelName, collapse = true) => {
+    if (name === "properties")
+      setPanels((value) => ({ ...value, right: !value.right }));
+    else if (name === "markups")
+      setPanels((value) => ({ ...value, markups: !value.markups }));
+    else if (collapse && panels.left && tab === name)
+      setPanels((value) => ({ ...value, left: false }));
+    else {
+      setTab(name);
+      setPanels((value) => ({ ...value, left: true }));
+    }
+  };
+  const togglePanels = () =>
+    setPanels((value) => {
+      const shown = !(value.left || value.right || value.markups);
+      return { ...value, left: shown, right: shown, markups: shown };
+    });
+  const openSearch = () => {
+    setTab("pages");
+    setPanels((value) => ({ ...value, left: true }));
+    setSearchFocus((value) => value + 1);
+  };
   const [searchHighlights, setSearchHighlights] =
     useState<SearchHighlights | null>(null);
   const {
@@ -679,6 +740,11 @@ export default function App({
   const rememberBoxedTextInvoker = useModalInvoker({
     active: modalSessionActive,
     open: !!boxedTextSession,
+    ready: !busy,
+  });
+  const rememberImageEditInvoker = useModalInvoker({
+    active: modalSessionActive,
+    open: !!imageEditSession,
     ready: !busy,
   });
   const [captionSelection, setCaptionSelection] = useState<{
@@ -1309,6 +1375,62 @@ export default function App({
       if (!editMarkup(initial.id, update)) return;
     }
     setBoxedTextSession(null);
+  };
+  const currentImageEdit =
+    imageEditSession &&
+    active &&
+    !blocked &&
+    selectedMarkup?.id === imageEditSession.markup.id &&
+    isRenderedSnapshot(imageEditSession.base)
+      ? imageEditSession
+      : null;
+  useLayoutEffect(() => {
+    if (imageEditSession && !currentImageEdit) setImageEditSession(null);
+  }, [imageEditSession, currentImageEdit]);
+
+  const openImageEditor = () => {
+    if (
+      busyRef.current ||
+      !paperView ||
+      !active ||
+      blocked ||
+      selectedMarkup?.kind !== "image"
+    )
+      return;
+    const asset = project.imageAssets?.[selectedMarkup.imageAssetId!];
+    if (!asset)
+      return reportError(new Error("The original image asset is missing."));
+    rememberImageEditInvoker();
+    setImageEditSession({
+      markup: selectedMarkup,
+      asset,
+      view: paperView,
+      base: capture(),
+    });
+  };
+  const applyImageEdit = ({ id, asset, points, crop, opacity }: ImageEdit) => {
+    if (
+      busyRef.current ||
+      !currentImageEdit ||
+      !isCurrentSnapshot(currentImageEdit.base)
+    )
+      return;
+    try {
+      const update = { imageAssetId: id, points, imageCrop: crop, opacity };
+      const edited = applyMarkupEdits(
+        project,
+        new Map([[currentImageEdit.markup.id, update]]),
+      );
+      const imageAssets = collectImageAssets(
+        edited.markups,
+        project.imageAssets,
+        { [id]: asset },
+      );
+      change({ ...edited, imageAssets });
+      setImageEditSession(null);
+    } catch (error) {
+      reportError(error);
+    }
   };
   const wallSessionCurrent =
     !!wallSession &&
@@ -2064,12 +2186,7 @@ export default function App({
         placementContext.tool !== "image"
       )
         return;
-      if (file.size > maxImageBytes)
-        throw new Error("Choose an image no larger than 8 MiB.");
-      const { id, asset } = await admitImageBytes(
-        new Uint8Array(await file.arrayBuffer()),
-      );
-      const pixels = await prepareImage(id, asset);
+      const { id, asset, pixels } = await prepareImageFile(file);
       if (currentPlacementContext.current !== placementContext) return;
       setWorkingDraft(null);
       setImageSeed({
@@ -2478,8 +2595,7 @@ export default function App({
       !busy
     ) {
       e.preventDefault();
-      setTab("pages");
-      setSearchFocus((value) => value + 1);
+      openSearch();
       return;
     }
     if (e.key === "Escape" && tool === "snapshot" && !input) {
@@ -2543,9 +2659,73 @@ export default function App({
       else undo();
       return;
     }
-    if (!e.ctrlKey && !e.metaKey && !e.altKey && e.key.toLowerCase() === "h") {
+    // Tabs and menus own their own navigation keys.
+    const widgetKey =
+      e.defaultPrevented ||
+      (e.target instanceof Element &&
+        !!e.target.closest('[role="tablist"],[role="menubar"]'));
+    if (!widgetKey && (e.ctrlKey || e.metaKey) && !e.altKey && doc) {
+      const key = e.key.toLowerCase();
+      const turn = e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
+      if (key === "g") {
+        e.preventDefault();
+        if (e.shiftKey) {
+          if (selectedMarkups.some((m) => m.groupPath)) editGroups("ungroup");
+        } else if (markupUnits(selectedMarkups).length > 1) editGroups("group");
+        return;
+      }
+      if (e.shiftKey && e.key === "F7") {
+        e.preventDefault();
+        toggleSnap();
+        return;
+      }
+      if (!e.shiftKey && !navigation.loading) {
+        if (key === "8" || key === "9" || key === "0") {
+          e.preventDefault();
+          if (key === "8") setZoom(1);
+          else if (key === "9") void fit();
+          else void fitWidth();
+          return;
+        }
+        if (turn && pages[pagePosition + turn] !== undefined) {
+          e.preventDefault();
+          switchPage(pages[pagePosition + turn]);
+          return;
+        }
+      }
+    }
+    if (!widgetKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (e.key === "F8") {
+        e.preventDefault();
+        setPanels((value) => ({ ...value, status: !value.status }));
+        return;
+      }
+      if (e.shiftKey && e.key === "F4") {
+        e.preventDefault();
+        togglePanels();
+        return;
+      }
+      if (
+        !e.shiftKey &&
+        (e.key === "Home" || e.key === "End") &&
+        pages.length &&
+        !navigation.loading
+      ) {
+        e.preventDefault();
+        switchPage(pages[e.key === "Home" ? 0 : pages.length - 1]);
+        return;
+      }
+    }
+    const chordPanel = widgetKey ? undefined : panelForKey(e);
+    if (chordPanel) {
       e.preventDefault();
-      pickTool("hand");
+      showPanel(chordPanel);
+      return;
+    }
+    const chordTool = widgetKey || !doc ? undefined : toolForKey(e);
+    if (chordTool) {
+      e.preventDefault();
+      pickTool(chordTool);
       return;
     }
     if (tool === "text-select" || activeArcDraft) return;
@@ -2735,6 +2915,27 @@ export default function App({
   const radialTool = isRadialMeasurementKind(tool);
   const fit = () =>
     navigation.navigate({ kind: "page", page, view: { kind: "Fit" } });
+  const fitWidth = () =>
+    navigation.navigate({
+      kind: "page",
+      page,
+      view: { kind: "FitH", top: null },
+    });
+  const toggleSnap = () => {
+    setSnapToMarkup((value) => !value);
+    setHoverPoint(null);
+  };
+  const rotatePage = () => {
+    setWorkingDraft(null);
+    change({
+      ...project,
+      rotations: {
+        ...project.rotations,
+        [page]: (((project.rotations[page] ?? 0) + 90) % 360) as
+          0 | 90 | 180 | 270,
+      },
+    });
+  };
   if (!active)
     return (
       <div
@@ -2744,32 +2945,366 @@ export default function App({
         hidden
       />
     );
+  const idle = !busy,
+    ready = !!doc && idle,
+    viewReady = ready && !navigation.loading,
+    hasSelection = ready && selected.length > 0;
+  const menus: MenuDefinition[] = [
+    {
+      label: "File",
+      items: [
+        {
+          label: "Open…",
+          shortcut: commandChord("O"),
+          disabled: !idle,
+          onSelect: () => onOpen(),
+        },
+        {
+          label: "Open Sample Drawing",
+          disabled: !idle,
+          onSelect: () => onSample(),
+        },
+        "separator",
+        {
+          label: "Insert PDFs…",
+          disabled: !ready,
+          onSelect: () => insertInput.current?.click(),
+        },
+        {
+          label: "Blank Sheets…",
+          disabled: !idle,
+          onSelect: () => openBlankSheets(),
+        },
+        "separator",
+        {
+          label: "Save Project",
+          shortcut: commandChord("S"),
+          disabled: !ready,
+          onSelect: () => save(),
+        },
+        {
+          label:
+            exportMode === "flattened"
+              ? "Export Flattened PDF…"
+              : "Export PDF with Editable Annotations…",
+          disabled: !ready,
+          onSelect: () => exportDocument(),
+        },
+        {
+          label: "Export Markups CSV",
+          disabled: !ready,
+          onSelect: () => exportCSV(),
+        },
+        ...(window.desktop?.printSheets
+          ? [
+              "separator" as const,
+              {
+                label: "Print…",
+                shortcut: commandChord("P"),
+                disabled: !ready,
+                onSelect: () => openPrint(),
+              },
+            ]
+          : []),
+      ],
+    },
+    {
+      label: "Edit",
+      items: [
+        {
+          label: "Undo",
+          shortcut: commandChord("Z"),
+          disabled: !idle || !past.current.length,
+          onSelect: () => undo(),
+        },
+        {
+          label: "Redo",
+          shortcut: commandChord("Shift+Z"),
+          disabled: !idle || !future.current.length,
+          onSelect: () => redo(),
+        },
+        "separator",
+        {
+          label: "Cut",
+          shortcut: commandChord("X"),
+          disabled: !hasSelection || tool === "text-select",
+          onSelect: () => copySelection(true),
+        },
+        {
+          label: "Copy",
+          shortcut: commandChord("C"),
+          disabled: tool === "text-select" ? !ready : !hasSelection,
+          onSelect: () =>
+            tool === "text-select" ? copyPDFText() : copySelection(),
+        },
+        {
+          label: "Paste",
+          shortcut: commandChord("V"),
+          disabled: !ready || tool === "text-select",
+          onSelect: () => pasteSelection(),
+        },
+        {
+          label: "Duplicate",
+          shortcut: commandChord("D"),
+          disabled: !hasSelection || tool === "text-select",
+          onSelect: () => duplicate(),
+        },
+        {
+          label: "Delete",
+          shortcut: "Delete",
+          disabled: !hasSelection,
+          onSelect: () => remove(),
+        },
+        "separator",
+        {
+          label: "Select All",
+          shortcut: commandChord("A"),
+          disabled: !ready,
+          onSelect: () => selectContent(),
+        },
+        "separator",
+        {
+          label: "Group",
+          shortcut: commandChord("G"),
+          disabled: !ready || markupUnits(selectedMarkups).length < 2,
+          onSelect: () => editGroups("group"),
+        },
+        {
+          label: "Ungroup",
+          shortcut: commandChord("Shift+G"),
+          disabled: !ready || !selectedMarkups.some((m) => m.groupPath),
+          onSelect: () => editGroups("ungroup"),
+        },
+      ],
+    },
+    {
+      label: "View",
+      items: [
+        {
+          label: "Zoom In",
+          disabled: !viewReady,
+          onSelect: () => setZoom(Math.min(maximumZoom, zoom + 0.1)),
+        },
+        {
+          label: "Zoom Out",
+          disabled: !viewReady,
+          onSelect: () => setZoom(Math.max(minimumZoom, zoom - 0.1)),
+        },
+        {
+          label: "Actual Size (100%)",
+          shortcut: commandChord("8"),
+          disabled: !viewReady,
+          onSelect: () => setZoom(1),
+        },
+        {
+          label: "Fit Page",
+          shortcut: commandChord("9"),
+          disabled: !viewReady,
+          onSelect: () => void fit(),
+        },
+        {
+          label: "Fit Width",
+          shortcut: commandChord("0"),
+          disabled: !viewReady,
+          onSelect: () => void fitWidth(),
+        },
+        "separator",
+        {
+          label: "First Page",
+          shortcut: "Home",
+          disabled: !viewReady || pagePosition <= 0,
+          onSelect: () => switchPage(pages[0]),
+        },
+        {
+          label: "Previous Page",
+          shortcut: commandChord("Left"),
+          disabled: !viewReady || pagePosition <= 0,
+          onSelect: () => switchPage(pages[pagePosition - 1]),
+        },
+        {
+          label: "Next Page",
+          shortcut: commandChord("Right"),
+          disabled: !viewReady || pagePosition >= pages.length - 1,
+          onSelect: () => switchPage(pages[pagePosition + 1]),
+        },
+        {
+          label: "Last Page",
+          shortcut: "End",
+          disabled: !viewReady || pagePosition >= pages.length - 1,
+          onSelect: () => switchPage(pages[pages.length - 1]),
+        },
+        {
+          label: "Previous View",
+          shortcut: "Alt+Left",
+          disabled: !viewReady || !navigation.canBack,
+          onSelect: () => navigation.back(),
+        },
+        {
+          label: "Next View",
+          shortcut: "Alt+Right",
+          disabled: !viewReady || !navigation.canForward,
+          onSelect: () => navigation.forward(),
+        },
+        "separator",
+        ...(
+          [
+            ["pages", "Thumbnails"],
+            ["bookmarks", "Bookmarks"],
+            ["layers", "Layers"],
+            ["tools", "Tool Chest"],
+          ] as const
+        ).map(([name, label]) => ({
+          label,
+          shortcut: `Alt+${panelChords[name]}`,
+          checked: panels.left && tab === name,
+          onSelect: () => showPanel(name),
+        })),
+        {
+          label: "Properties",
+          shortcut: `Alt+${panelChords.properties}`,
+          checked: panels.right,
+          onSelect: () => showPanel("properties"),
+        },
+        {
+          label: "Markups List",
+          shortcut: `Alt+${panelChords.markups}`,
+          checked: panels.markups,
+          onSelect: () => showPanel("markups"),
+        },
+        {
+          label: "Status Bar",
+          shortcut: "F8",
+          checked: panels.status,
+          onSelect: () =>
+            setPanels((value) => ({ ...value, status: !value.status })),
+        },
+        {
+          label:
+            panels.left || panels.right || panels.markups
+              ? "Hide Panels"
+              : "Show Panels",
+          shortcut: "Shift+F4",
+          onSelect: togglePanels,
+        },
+        "separator",
+        {
+          label: "Snap to Markup",
+          shortcut: commandChord("Shift+F7"),
+          checked: snapToMarkup,
+          disabled: !doc,
+          onSelect: toggleSnap,
+        },
+        {
+          label: "Follow PDF Links",
+          checked: followLinks,
+          disabled: !doc,
+          onSelect: () => setFollowLinks((value) => !value),
+        },
+      ],
+    },
+    {
+      label: "Document",
+      items: [
+        {
+          label: "Organize Sheets…",
+          disabled: !ready,
+          onSelect: () => {
+            setSelected([]);
+            setWorkingDraft(null);
+            setOrganizerOpen(true);
+          },
+        },
+        {
+          label: "Source Files…",
+          disabled: !ready,
+          onSelect: () => setSourcesOpen(true),
+        },
+        {
+          label: "Crop Current Sheet…",
+          disabled: !ready || !bytes,
+          onSelect: () => {
+            setWorkingDraft(null);
+            setSelected([]);
+            setCropSession({ base: capture(), page });
+          },
+        },
+        {
+          label: "Rotate Page Clockwise",
+          disabled: !ready,
+          onSelect: rotatePage,
+        },
+        "separator",
+        {
+          label: "Set Scale…",
+          disabled: !ready,
+          onSelect: () => openScaleEditor(),
+        },
+        {
+          label: "Quantities…",
+          disabled: !ready,
+          onSelect: () => setSummaryOpen(true),
+        },
+        "separator",
+        {
+          label: "Search…",
+          shortcut: commandChord("F"),
+          disabled: !ready,
+          onSelect: openSearch,
+        },
+      ],
+    },
+    {
+      label: "Tools",
+      items: tools.flatMap(([toolId, name]) => [
+        ...(toolId === "line" || toolId === "length"
+          ? ["separator" as const]
+          : []),
+        {
+          label: name,
+          shortcut: toolShortcut(toolId),
+          checked: tool === toolId,
+          disabled: !ready,
+          onSelect: () => pickTool(toolId),
+        },
+      ]),
+    },
+    {
+      label: "Help",
+      items: [
+        {
+          label: "Keyboard Shortcuts…",
+          onSelect: () => setShortcutsOpen(true),
+        },
+        {
+          label: "About OpenPlan Studio",
+          onSelect: () =>
+            setNotice(
+              `OpenPlan Studio ${__APP_VERSION__} — open source, Apache-2.0.`,
+            ),
+        },
+      ],
+    },
+  ];
   return (
     <div
       id={`document-panel-${id}`}
       role="tabpanel"
       aria-labelledby={`document-tab-${id}`}
-      className="app"
+      className={
+        "app" +
+        (panels.left ? "" : " hide-left") +
+        (panels.right ? "" : " hide-right") +
+        (panels.markups ? "" : " hide-markups") +
+        (panels.status ? "" : " hide-status")
+      }
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
         e.preventDefault();
         if (!busy && !blocked) onFiles(Array.from(e.dataTransfer.files));
       }}
     >
-      <header className="appbar">
-        <div className="brand">
-          <div className="brand-icon">
-            <Layers size={22} />
-          </div>
-          <span>
-            OpenPlan<span className="brand-light"> Studio</span>
-            <small className="brand-subtitle">
-              Open-source PDF review &amp; takeoff
-            </small>
-          </span>
-          <span className="alpha">ALPHA</span>
-        </div>
-        <div className="project-title">
+      <MenuBar menus={menus}>
+        <div className="menubar-title">
           {doc ? project.name : "Your drawing desk"}
           {dirty && (
             <span className="dirty" title="Unsaved changes">
@@ -2777,44 +3312,42 @@ export default function App({
             </span>
           )}
         </div>
-        <div className="header-actions">
-          <span className="local-dot" /> Local workspace{" "}
-          <span className="avatar">{author.slice(0, 2).toUpperCase()}</span>
+        <div className="menubar-meta">
+          <span className="local-dot" /> Local · OpenPlan Studio
+          <span className="alpha">ALPHA</span>
         </div>
-      </header>
+      </MenuBar>
       {tabs}
-      <div className="commandbar">
+      <div className="commandbar" role="toolbar" aria-label="File and edit">
         <div className="command-group">
-          <button onClick={onOpen} disabled={!!busy}>
-            <FolderOpen size={16} />
-            Open
+          <button
+            aria-label="Open"
+            title={`Open PDFs or projects (${commandChord("O")})`}
+            onClick={onOpen}
+            disabled={!!busy}
+          >
+            <FolderOpen size={17} />
           </button>
           <button
-            onClick={() => insertInput.current?.click()}
+            aria-label="Save project"
+            title={`Save project (${commandChord("S")})`}
+            onClick={save}
             disabled={!doc || !!busy}
           >
-            Insert PDFs
+            <Save size={17} />
           </button>
-          <button onClick={openBlankSheets} disabled={!!busy}>
-            Blank sheets
+          <button
+            aria-label="Export PDF"
+            title="Export PDF"
+            onClick={() => exportDocument()}
+            disabled={!doc || !!busy}
+          >
+            <Download size={17} />
           </button>
-          <button onClick={save} disabled={!doc || !!busy}>
-            <Save size={16} />
-            Save project
-          </button>
-          <button onClick={() => exportDocument()} disabled={!doc || !!busy}>
-            <Download size={16} />
-            Export PDF
-          </button>
-          {window.desktop?.printSheets && (
-            <button onClick={openPrint} disabled={!doc || !!busy}>
-              <Printer size={16} />
-              Print sheets
-            </button>
-          )}
           <select
             className="export-mode"
             aria-label="PDF export mode"
+            title="PDF export mode"
             value={exportMode}
             onChange={(e) =>
               setExportMode(e.target.value as "flattened" | "annotations")
@@ -2824,11 +3357,39 @@ export default function App({
             <option value="flattened">Flattened</option>
             <option value="annotations">Editable annotations</option>
           </select>
+          {window.desktop?.printSheets && (
+            <button
+              aria-label="Print sheets"
+              title={`Print sheets (${commandChord("P")})`}
+              onClick={openPrint}
+              disabled={!doc || !!busy}
+            >
+              <Printer size={17} />
+            </button>
+          )}
+        </div>
+        <div className="command-group">
+          <button
+            aria-label="Insert PDFs"
+            title="Insert PDFs"
+            onClick={() => insertInput.current?.click()}
+            disabled={!doc || !!busy}
+          >
+            <FileInput size={17} />
+          </button>
+          <button
+            aria-label="Blank sheets"
+            title="Blank sheets"
+            onClick={openBlankSheets}
+            disabled={!!busy}
+          >
+            <FilePlus2 size={17} />
+          </button>
         </div>
         <div className="command-group">
           <button
             aria-label="Undo"
-            title="Undo (Ctrl/Cmd+Z)"
+            title={`Undo (${commandChord("Z")})`}
             disabled={!past.current.length || !!busy}
             onClick={undo}
           >
@@ -2836,13 +3397,14 @@ export default function App({
           </button>
           <button
             aria-label="Redo"
+            title={`Redo (${commandChord("Shift+Z")})`}
             disabled={!future.current.length || !!busy}
             onClick={redo}
           >
             <Redo2 size={17} />
           </button>
         </div>
-        <span className="command-caption">DRAWING REVIEW & TAKEOFF</span>
+        <span className="command-caption" />
         <button className="sample-button" onClick={onSample} disabled={!!busy}>
           Open sample drawing <ArrowUpRight size={15} />
         </button>
@@ -2875,238 +3437,261 @@ export default function App({
       />
       <div className="workbench">
         <aside className="left-panel">
-          <div className="panel-tabs">
+          <div
+            className="panel-tabs"
+            role="toolbar"
+            aria-label="Panels"
+            aria-orientation="vertical"
+          >
+            {(
+              [
+                ["pages", "Sheets", "Thumbnails", LayoutGrid],
+                ["bookmarks", "Bookmarks", "Bookmarks", Bookmark],
+                ["layers", "Layers", "Layers", Layers],
+                ["tools", "Tools", "Tool Chest", Wrench],
+              ] as const
+            ).map(([name, label, hint, Icon]) => (
+              <button
+                key={name}
+                className={panels.left && tab === name ? "active" : ""}
+                aria-label={label}
+                aria-pressed={panels.left && tab === name}
+                title={`${hint} (Alt+${panelChords[name]})`}
+                onClick={() => showPanel(name, false)}
+              >
+                <Icon size={17} />
+              </button>
+            ))}
+            <span className="panel-rail-spacer" />
             <button
-              className={tab === "pages" ? "active" : ""}
-              onClick={() => setTab("pages")}
+              className={panels.right ? "active" : ""}
+              aria-label="Properties panel"
+              aria-pressed={panels.right}
+              title={`Properties (Alt+${panelChords.properties})`}
+              onClick={() => showPanel("properties")}
             >
-              <FileText size={15} />
-              Sheets
+              <SlidersHorizontal size={17} />
             </button>
             <button
-              className={tab === "bookmarks" ? "active" : ""}
-              onClick={() => setTab("bookmarks")}
+              className={panels.markups ? "active" : ""}
+              aria-label="Markups list"
+              aria-pressed={panels.markups}
+              title={`Markups list (Alt+${panelChords.markups})`}
+              onClick={() => showPanel("markups")}
             >
-              Bookmarks
-            </button>
-            <button
-              className={tab === "layers" ? "active" : ""}
-              onClick={() => setTab("layers")}
-            >
-              <Layers size={15} />
-              Layers
-            </button>
-            <button
-              className={tab === "tools" ? "active" : ""}
-              onClick={() => setTab("tools")}
-            >
-              Tools
+              <List size={17} />
             </button>
           </div>
-          {tab === "tools" ? (
-            <ToolChest
-              library={library}
-              error={libraryError}
-              recent={recentTools}
-              pending={libraryPending}
-              repeat={repeatTool}
-              busy={!!busy}
-              canSave={!!selectedMarkups.length}
-              activeId={activeSaved?.tool.id}
-              onChange={updateLibrary}
-              onSave={saveSelectionTool}
-              onUse={useSavedTool}
-              onRepeat={setRepeatTool}
-              onClearRecent={() => setRecentTools({ tools: [] })}
-              onBaseline={setToolBaseline}
-              onExport={(name, content) =>
-                void run("Exporting tools…", async () => {
-                  if (await saveFile(content, name, "application/json"))
-                    setNotice("Tool library exported.");
-                })
-              }
-              onImport={importTools}
-              onReset={resetTools}
-              onRecover={() =>
-                void run("Recovering stored library…", async () => {
-                  const raw = localStorage.getItem(toolLibraryKey);
-                  if (raw === null)
-                    throw new Error(
-                      "No stored library is available to download.",
+          <div className="left-panel-content">
+            {tab === "tools" ? (
+              <ToolChest
+                library={library}
+                error={libraryError}
+                recent={recentTools}
+                pending={libraryPending}
+                repeat={repeatTool}
+                busy={!!busy}
+                canSave={!!selectedMarkups.length}
+                activeId={activeSaved?.tool.id}
+                onChange={updateLibrary}
+                onSave={saveSelectionTool}
+                onUse={useSavedTool}
+                onRepeat={setRepeatTool}
+                onClearRecent={() => setRecentTools({ tools: [] })}
+                onBaseline={setToolBaseline}
+                onExport={(name, content) =>
+                  void run("Exporting tools…", async () => {
+                    if (await saveFile(content, name, "application/json"))
+                      setNotice("Tool library exported.");
+                  })
+                }
+                onImport={importTools}
+                onReset={resetTools}
+                onRecover={() =>
+                  void run("Recovering stored library…", async () => {
+                    const raw = localStorage.getItem(toolLibraryKey);
+                    if (raw === null)
+                      throw new Error(
+                        "No stored library is available to download.",
+                      );
+                    await saveFile(
+                      raw,
+                      "OpenPlan-library-recovery.optools.json",
+                      "application/json",
                     );
-                  await saveFile(
-                    raw,
-                    "OpenPlan-library-recovery.optools.json",
-                    "application/json",
-                  );
-                })
-              }
-              onError={reportError}
-            />
-          ) : tab === "pages" ? (
-            <>
-              <div className="panel-heading">
-                DOCUMENT <span>{pages.length} pages</span>
-              </div>
-              {doc && (
-                <button
-                  className="organize-button"
-                  disabled={!!busy}
-                  onClick={() => {
-                    setSelected([]);
-                    setWorkingDraft(null);
-                    setOrganizerOpen(true);
-                  }}
-                >
-                  Organize sheets
-                </button>
-              )}
-              {doc && (
-                <button
-                  className="organize-button"
-                  disabled={!!busy}
-                  onClick={() => setSourcesOpen(true)}
-                >
-                  Source files
-                </button>
-              )}
-              {doc && bytes && (
-                <button
-                  className="organize-button"
-                  disabled={!!busy}
-                  onClick={() => {
-                    setWorkingDraft(null);
-                    setSelected([]);
-                    setCropSession({ base: capture(), page });
-                  }}
-                >
-                  Crop current sheet
-                </button>
-              )}
-              <div className="page-list">
-                {doc ? (
-                  pages.map((i, position) => (
-                    <button
-                      key={i}
-                      className={"page-card " + (page === i ? "selected" : "")}
-                      onClick={() => switchPage(i)}
-                    >
-                      <PageThumbnail
-                        doc={doc}
-                        index={i}
-                        rotation={project.rotations[i] ?? 0}
-                      />
-                      <span>Sheet {String(position + 1).padStart(2, "0")}</span>
-                      {project.sourceDocuments && (
-                        <small
-                          className="sheet-source"
-                          title={sourcePageDescription(project, i)}
-                        >
-                          {sourcePageDescription(project, i)}
-                        </small>
-                      )}
-                      <small>
-                        {project.markups.filter((m) => m.page === i).length}{" "}
-                        markups
-                      </small>
-                    </button>
-                  ))
-                ) : (
-                  <p className="empty-side">
-                    Your drawing sheets
-                    <br />
-                    will appear here.
-                  </p>
-                )}
-              </div>
-              {doc && (
-                <PDFSearchPanel
-                  doc={doc}
-                  pages={pages}
-                  onNavigate={switchPage}
-                  onHighlights={setSearchHighlights}
-                  focusRequest={searchFocus}
-                />
-              )}
-            </>
-          ) : tab === "bookmarks" ? (
-            bytes && doc ? (
-              <BookmarkPanel
-                inventory={navigationSource.bookmarks}
-                error={navigationSource.error}
-                project={project}
-                page={page}
-                onNavigate={followDestination}
-                onEdit={() => openNavigationEditor("bookmark")}
-                disabled={!!busy || navigation.loading}
+                  })
+                }
+                onError={reportError}
               />
-            ) : (
-              <p className="empty-side">Open a PDF to view its bookmarks.</p>
-            )
-          ) : (
-            <div className="layer-list">
-              <p>Visible layers appear in PDF exports.</p>
-              {layers.map((l) => (
-                <label key={l}>
-                  <input
-                    type="checkbox"
-                    checked={!project.hiddenLayers.includes(l)}
-                    onChange={(e) =>
-                      change({
-                        ...project,
-                        hiddenLayers: e.target.checked
-                          ? project.hiddenLayers.filter((x) => x !== l)
-                          : [...project.hiddenLayers, l],
-                      })
-                    }
-                  />
-                  {l}
-                  <small>
-                    {project.markups.filter((m) => m.layer === l).length}
-                  </small>
-                </label>
-              ))}
-            </div>
-          )}
-          {annotationCoverage &&
-            (project.markups.length > 0 ||
-              annotationCoverage.preserved > 0 ||
-              annotationCoverage.reasons.length > 0 ||
-              annotationCoverage.incomplete) && (
-              <div className="annotation-coverage">
-                <b>PDF annotations and scales</b>
-                {annotationCoverage.preserved > 0 && (
+            ) : tab === "pages" ? (
+              <>
+                <div className="panel-heading">
+                  DOCUMENT <span>{pages.length} pages</span>
+                </div>
+                {doc && (
                   <button
-                    onClick={() => setNativeConversionOpen(true)}
+                    className="organize-button"
                     disabled={!!busy}
+                    onClick={() => {
+                      setSelected([]);
+                      setWorkingDraft(null);
+                      setOrganizerOpen(true);
+                    }}
                   >
-                    Convert supported markups
+                    Organize sheets
                   </button>
                 )}
-                <p>
-                  {includedMarkups(project).length} editable on included sheets
-                  ·{" "}
-                  {annotationCoverage.incomplete
-                    ? "Native annotation count unavailable"
-                    : `${annotationCoverage.preserved} retained in original PDF`}
-                </p>
-                {annotationCoverage.preserved > 0 && (
-                  <p>
-                    Retained native annotations are shown by the PDF renderer
-                    and are not editable in the markup register yet.
-                  </p>
+                {doc && (
+                  <button
+                    className="organize-button"
+                    disabled={!!busy}
+                    onClick={() => setSourcesOpen(true)}
+                  >
+                    Source files
+                  </button>
                 )}
-                {annotationCoverage.reasons.map((reason) => (
-                  <p key={reason}>{reason}</p>
+                {doc && bytes && (
+                  <button
+                    className="organize-button"
+                    disabled={!!busy}
+                    onClick={() => {
+                      setWorkingDraft(null);
+                      setSelected([]);
+                      setCropSession({ base: capture(), page });
+                    }}
+                  >
+                    Crop current sheet
+                  </button>
+                )}
+                <div className="page-list">
+                  {doc ? (
+                    pages.map((i, position) => (
+                      <button
+                        key={i}
+                        className={
+                          "page-card " + (page === i ? "selected" : "")
+                        }
+                        onClick={() => switchPage(i)}
+                      >
+                        <PageThumbnail
+                          doc={doc}
+                          index={i}
+                          rotation={project.rotations[i] ?? 0}
+                        />
+                        <span>
+                          Sheet {String(position + 1).padStart(2, "0")}
+                        </span>
+                        {project.sourceDocuments && (
+                          <small
+                            className="sheet-source"
+                            title={sourcePageDescription(project, i)}
+                          >
+                            {sourcePageDescription(project, i)}
+                          </small>
+                        )}
+                        <small>
+                          {project.markups.filter((m) => m.page === i).length}{" "}
+                          markups
+                        </small>
+                      </button>
+                    ))
+                  ) : (
+                    <p className="empty-side">
+                      Your drawing sheets
+                      <br />
+                      will appear here.
+                    </p>
+                  )}
+                </div>
+                {doc && (
+                  <PDFSearchPanel
+                    doc={doc}
+                    pages={pages}
+                    onNavigate={switchPage}
+                    onHighlights={setSearchHighlights}
+                    focusRequest={searchFocus}
+                  />
+                )}
+              </>
+            ) : tab === "bookmarks" ? (
+              bytes && doc ? (
+                <BookmarkPanel
+                  inventory={navigationSource.bookmarks}
+                  error={navigationSource.error}
+                  project={project}
+                  page={page}
+                  onNavigate={followDestination}
+                  onEdit={() => openNavigationEditor("bookmark")}
+                  disabled={!!busy || navigation.loading}
+                />
+              ) : (
+                <p className="empty-side">Open a PDF to view its bookmarks.</p>
+              )
+            ) : (
+              <div className="layer-list">
+                <p>Visible layers appear in PDF exports.</p>
+                {layers.map((l) => (
+                  <label key={l}>
+                    <input
+                      type="checkbox"
+                      checked={!project.hiddenLayers.includes(l)}
+                      onChange={(e) =>
+                        change({
+                          ...project,
+                          hiddenLayers: e.target.checked
+                            ? project.hiddenLayers.filter((x) => x !== l)
+                            : [...project.hiddenLayers, l],
+                        })
+                      }
+                    />
+                    {l}
+                    <small>
+                      {project.markups.filter((m) => m.layer === l).length}
+                    </small>
+                  </label>
                 ))}
               </div>
             )}
-          <div className="sidebar-footer">
-            <span className="local-dot" />
-            Files stay on your device
+            {annotationCoverage &&
+              (project.markups.length > 0 ||
+                annotationCoverage.preserved > 0 ||
+                annotationCoverage.reasons.length > 0 ||
+                annotationCoverage.incomplete) && (
+                <div className="annotation-coverage">
+                  <b>PDF annotations and scales</b>
+                  {annotationCoverage.preserved > 0 && (
+                    <button
+                      onClick={() => setNativeConversionOpen(true)}
+                      disabled={!!busy}
+                    >
+                      Convert supported markups
+                    </button>
+                  )}
+                  <p>
+                    {includedMarkups(project).length} editable on included
+                    sheets ·{" "}
+                    {annotationCoverage.incomplete
+                      ? "Native annotation count unavailable"
+                      : `${annotationCoverage.preserved} retained in original PDF`}
+                  </p>
+                  {annotationCoverage.preserved > 0 && (
+                    <p>
+                      Retained native annotations are shown by the PDF renderer
+                      and are not editable in the markup register yet.
+                    </p>
+                  )}
+                  {annotationCoverage.reasons.map((reason) => (
+                    <p key={reason}>{reason}</p>
+                  ))}
+                </div>
+              )}
+            <div className="sidebar-footer">
+              <span className="local-dot" />
+              Files stay on your device
+            </div>
           </div>
         </aside>
-        <main className="center">
+        <main className="center" ref={center}>
           {doc && (
             <div className="navigation-edit-toolbar">
               <button
@@ -3149,7 +3734,9 @@ export default function App({
                     (tool === id ? "active " : "") +
                     (id === "text" ? "tool-divider" : "")
                   }
-                  title={name}
+                  title={
+                    toolShortcut(id) ? `${name} (${toolShortcut(id)})` : name
+                  }
                   aria-label={name}
                   aria-pressed={tool === id}
                   disabled={!doc || !!busy}
@@ -3540,7 +4127,16 @@ export default function App({
             <div className="view-controls">
               <div>
                 <button
+                  aria-label="First page"
+                  title="First page (Home)"
+                  disabled={pagePosition <= 0}
+                  onClick={() => switchPage(pages[0])}
+                >
+                  <ChevronsLeft size={16} />
+                </button>
+                <button
                   aria-label="Previous page"
+                  title={`Previous page (${commandChord("Left")})`}
                   disabled={pagePosition === 0}
                   onClick={() => switchPage(pages[pagePosition - 1])}
                 >
@@ -3551,10 +4147,19 @@ export default function App({
                 </span>
                 <button
                   aria-label="Next page"
+                  title={`Next page (${commandChord("Right")})`}
                   disabled={pagePosition === pages.length - 1}
                   onClick={() => switchPage(pages[pagePosition + 1])}
                 >
                   <ChevronRight size={16} />
+                </button>
+                <button
+                  aria-label="Last page"
+                  title="Last page (End)"
+                  disabled={pagePosition >= pages.length - 1}
+                  onClick={() => switchPage(pages[pages.length - 1])}
+                >
+                  <ChevronsRight size={16} />
                 </button>
               </div>
               <div>
@@ -3620,17 +4225,7 @@ export default function App({
                 <button
                   aria-label="Rotate page"
                   title="Rotate page clockwise"
-                  onClick={() => {
-                    setWorkingDraft(null);
-                    change({
-                      ...project,
-                      rotations: {
-                        ...project.rotations,
-                        [page]: (((project.rotations[page] ?? 0) + 90) %
-                          360) as 0 | 90 | 180 | 270,
-                      },
-                    });
-                  }}
+                  onClick={rotatePage}
                 >
                   <RotateCw size={16} />
                 </button>
@@ -3715,6 +4310,14 @@ export default function App({
             />
           ) : (
             <div className="properties">
+              {selectedMarkup?.kind === "image" && (
+                <button
+                  onClick={openImageEditor}
+                  disabled={!!busy || !paperView}
+                >
+                  Edit image
+                </button>
+              )}
               {selectedMarkup?.kind !== "image" && tool !== "image" && (
                 <>
                   <label>Color</label>
@@ -4244,16 +4847,45 @@ export default function App({
               ? "Opening PDF destination…"
               : notice || "Ready when you are")}
         </span>
-        <span>
-          {dirty
-            ? "Unsaved changes"
-            : doc
-              ? "Project up to date"
-              : "Open source · Apache-2.0"}
-          <span className="status-separator">|</span>OpenPlan Studio{" "}
-          {__APP_VERSION__}
+        <span className="status-right">
+          {doc && (
+            <>
+              <button
+                className="status-cell"
+                title="Set page scale"
+                disabled={!!busy}
+                onClick={() => openScaleEditor()}
+              >
+                {project.scales[page]
+                  ? `Scale: ${project.scales[page].label}`
+                  : "Scale not set"}
+              </button>
+              {paperView && (
+                <span className="status-cell" title="Page size">
+                  {(paperView.width / 72).toFixed(2)} x{" "}
+                  {(paperView.height / 72).toFixed(2)} in
+                </span>
+              )}
+              <CursorPosition target={center} paper={paperView} />
+            </>
+          )}
+          <span className="status-cell">
+            {dirty
+              ? "Unsaved changes"
+              : doc
+                ? "Project up to date"
+                : "Open source · Apache-2.0"}
+            <span className="status-separator">|</span>OpenPlan Studio{" "}
+            {__APP_VERSION__}
+          </span>
         </span>
       </footer>
+      {shortcutsOpen && (
+        <ShortcutsDialog
+          groups={shortcutGroups(tools)}
+          onClose={() => setShortcutsOpen(false)}
+        />
+      )}
       {navigationSession?.kind === "automatic" &&
         doc &&
         navigationSource.pageLinks && (
@@ -4313,6 +4945,17 @@ export default function App({
           busy={!!busy}
           onApply={applyBoxedText}
           onClose={() => setBoxedTextSession(null)}
+        />
+      )}
+      {currentImageEdit && (
+        <ImageEditDialog
+          key={currentImageEdit.markup.id}
+          markup={currentImageEdit.markup}
+          asset={currentImageEdit.asset}
+          view={currentImageEdit.view}
+          busy={!!busy}
+          onApply={applyImageEdit}
+          onClose={() => setImageEditSession(null)}
         />
       )}
       {busy && (

@@ -188,7 +188,7 @@ test("new containers preserve Callout geometry, exact text and physical type set
     segmentArcs: { 0: { midpoint: p(30, 20), halfSweep: 0.8 } },
   };
   delete arc.callout;
-  expect(projectSchema.parse(project).version).toBe(22);
+  expect(projectSchema.parse(project).version).toBe(23);
   expect(projectSchema.safeParse({ ...project, version: 19 }).success).toBe(
     false,
   );
@@ -210,7 +210,7 @@ test("new containers preserve Callout geometry, exact text and physical type set
   ).toMatchObject({ width: 248, height: 168 });
   expect(transformed.callout).toEqual(style);
   const clipboard = JSON.parse(copyMarkups(project, [mark], source));
-  expect(clipboard.version).toBe(14);
+  expect(clipboard.version).toBe(15);
   expect(() =>
     pasteMarkups(JSON.stringify({ ...clipboard, version: 11 }), target, 1),
   ).toThrow(/unsupported/);
@@ -231,7 +231,7 @@ test("new containers preserve Callout geometry, exact text and physical type set
   const tool = saveTool("Clearance", project, [mark], source);
   expect(tool.mode).toBe("drawing");
   set.tools = [tool];
-  expect(library.version).toBe(13);
+  expect(library.version).toBe(14);
   expect(() =>
     parseToolLibrary(JSON.stringify({ ...library, version: 10 })),
   ).toThrow(/supported/);
@@ -302,7 +302,7 @@ test("bound Callout metadata leaves inferred page scales to measurements and pre
   const key = PDFName.of("OpenPlan");
   const data = JSON.parse(stamp.lookup(key, PDFHexString).decodeText());
   expect(data).toMatchObject({
-    version: 15,
+    version: 16,
     markup: { text: authored, calibration: { kind: "imported", scale: null } },
   });
   expect(

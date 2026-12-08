@@ -44,7 +44,7 @@ test("curved Polylength keeps editable calibrated legs, bounds and both PDF appe
   const archive = await download(page, "Save project", projectPath);
   const snapshot = await loadProject(Uint8Array.from(archive).buffer);
   expect(snapshot.pdf).toEqual(original);
-  expect(snapshot.project.version).toBe(22);
+  expect(snapshot.project.version).toBe(23);
   const [mark] = snapshot.project.markups;
   expect(mark.points).toEqual([
     { x: 70, y: 65 },
@@ -132,7 +132,7 @@ test("curved Polylength keeps editable calibrated legs, bounds and both PDF appe
   const key = PDFName.of("OpenPlan");
   const metadata = JSON.parse(stamp.lookup(key, PDFHexString).decodeText());
   expect(metadata).toMatchObject({
-    version: 15,
+    version: 16,
     markup: { segmentArcs: mark.segmentArcs, riseDropMeters: 2 },
   });
   stamp.delete(key);

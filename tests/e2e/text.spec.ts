@@ -167,8 +167,16 @@ test("text selection overlays match rendered glyphs with crop offsets, UserUnit,
       top = png.height,
       right = -1,
       bottom = -1;
-    for (let y = 0; y < png.height; y++)
-      for (let x = 0; x < png.width; x++) {
+    // Scan only paper: the clip rounds outward from a fractional sheet
+    // position, and a sheet taller than the viewport is captured with the dark
+    // workspace chrome that covers its scrolled-out part.
+    const view = (await sheet.locator("..").boundingBox())!;
+    const fromX = Math.max(1, Math.ceil(view.x - box.x)),
+      fromY = Math.max(1, Math.ceil(view.y - box.y)),
+      toX = Math.min(png.width - 1, Math.floor(view.x + view.width - box.x)),
+      toY = Math.min(png.height - 1, Math.floor(view.y + view.height - box.y));
+    for (let y = fromY; y < toY; y++)
+      for (let x = fromX; x < toX; x++) {
         const n = (y * png.width + x) * 4;
         if (
           png.data[n] < 100 &&

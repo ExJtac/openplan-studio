@@ -1,3 +1,4 @@
+import { hasImageCrop } from "./image-markup/geometry";
 import {
   hasImageMarkup,
   collectImageAssets,
@@ -44,7 +45,11 @@ import {
   markupScale,
 } from "./model";
 const metadataKey = PDFName.of("OpenPlan");
-const metadataV14Markup = markupSchema.refine(
+const metadataV15Markup = markupSchema.refine(
+  (m) => !hasImageCrop(m),
+  "Image crops require metadata version 16.",
+);
+const metadataV14Markup = metadataV15Markup.refine(
   (m) => !hasImageMarkup(m),
   "Images require metadata version 15.",
 );
@@ -105,14 +110,21 @@ const metadataV1 = z
       v.markup.calibration === undefined && v.markup.groupPath === undefined,
     "Version 1 annotations cannot contain calibration snapshots or groups.",
   );
-const metadataV15 = z.object({
+const metadataV16 = z.object({
   format: z.literal("openplan-annotation"),
-  version: z.literal(15),
+  version: z.literal(16),
   markup: markupSchema.refine(
     (m) => m.calibration !== undefined,
     "Annotation calibration snapshot is required.",
   ),
   fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+});
+const metadataV15 = metadataV16.extend({
+  version: z.literal(15),
+  markup: metadataV15Markup.refine(
+    (m) => m.calibration !== undefined,
+    "Annotation calibration snapshot is required.",
+  ),
 });
 const metadataV14 = metadataV15.extend({
   version: z.literal(14),
@@ -220,6 +232,7 @@ const metadataSchema = z.union([
   metadataV13,
   metadataV14,
   metadataV15,
+  metadataV16,
 ]);
 const contributesScaleEvidence = (kind: Markup["kind"]) =>
   kind !== "image" && kind !== "arc" && !isBoxedTextKind(kind);
@@ -244,7 +257,7 @@ export async function setAnnotationMetadata(
     PDFHexString.fromText(
       JSON.stringify({
         format: "openplan-annotation",
-        version: 15,
+        version: 16,
         markup: {
           ...markup,
           calibration: !contributesScaleEvidence(markup.kind)

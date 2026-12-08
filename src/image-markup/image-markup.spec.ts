@@ -99,7 +99,7 @@ test("places local PNG and mirrored EXIF JPEG, preserves exact originals, and re
   const snapshot = await loadProject(Uint8Array.from(saved).buffer);
   expect(snapshot.pdf).toEqual(bytes);
   const [png, jpeg] = snapshot.project.markups;
-  expect(snapshot.project.version).toBe(22);
+  expect(snapshot.project.version).toBe(23);
   expect(Object.keys(snapshot.project.imageAssets!)).toHaveLength(2);
   for (const [index, mark] of [png, jpeg].entries()) {
     expect(mark.kind).toBe("image");
@@ -158,7 +158,7 @@ test("places local PNG and mirrored EXIF JPEG, preserves exact originals, and re
     expect(
       JSON.parse(stamp.lookup(key, PDFHexString).decodeText()),
     ).toMatchObject({
-      version: 15,
+      version: 16,
       markup: {
         imageAssetId: [png, jpeg][i].imageAssetId,
         calibration: { kind: "imported", scale: null },

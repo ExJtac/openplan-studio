@@ -1,3 +1,4 @@
+import { hasImageCrop } from "./image-markup/geometry";
 import {
   clipboardImageLimits,
   collectImageAssets,
@@ -102,11 +103,14 @@ const clipboardSchema = z
       z.literal(12),
       z.literal(13),
       z.literal(14),
+      z.literal(15),
     ]),
     markups: z.array(markupSchema).min(1),
     imageAssets: imageAssetsSchema.optional(),
   })
   .superRefine((data, ctx) => {
+    if (data.version < 15 && data.markups.some(hasImageCrop))
+      ctx.addIssue({ code: "custom", message: "Image crops require clipboard version 15." });
     if (
       data.version < 14 &&
       (data.imageAssets !== undefined || data.markups.some(hasImageMarkup))
@@ -224,7 +228,7 @@ export function copyMarkups(project: Project, marks: Markup[], frame: Frame) {
   const content = JSON.stringify(
     clipboardSchema.parse({
       format: "openplan-markups",
-      version: 14,
+      version: 15,
       markups: captureMarkups(project, marks, frame),
       ...(imageAssets && { imageAssets }),
     }),

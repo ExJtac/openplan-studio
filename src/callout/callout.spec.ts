@@ -70,7 +70,7 @@ test("authors, repairs and exports multiline Callouts with matching editable and
     Uint8Array.from(await download(page, "Save project", sourceFile)).buffer,
   );
   expect(snapshot.pdf).toEqual(original);
-  expect(snapshot.project.version).toBe(22);
+  expect(snapshot.project.version).toBe(23);
   const [callout] = snapshot.project.markups;
   expect(callout).toMatchObject({
     kind: "callout",
@@ -173,7 +173,7 @@ test("authors, repairs and exports multiline Callouts with matching editable and
   expect(
     JSON.parse(stamp.lookup(key, PDFHexString).decodeText()),
   ).toMatchObject({
-    version: 15,
+    version: 16,
     markup: {
       kind: "callout",
       text: exactText,

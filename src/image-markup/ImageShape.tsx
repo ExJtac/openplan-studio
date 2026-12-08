@@ -1,16 +1,19 @@
 import { useEffect, useState } from "react";
 import type { ImageAsset } from "./assets";
+import { imageCropSize, type ImageCrop } from "./geometry";
 import { prepareImage, type ImageRendition } from "./rendition";
 
 export function ImagePixels({
   id,
   asset,
   pixels,
+  crop,
   label,
 }: {
   id: string;
   asset?: ImageAsset;
   pixels?: ImageRendition;
+  crop?: ImageCrop;
   label: string;
 }) {
   const [loaded, setLoaded] = useState<{
@@ -39,17 +42,16 @@ export function ImagePixels({
   }, [id, asset, pixels]);
   const current = loaded?.asset === asset ? loaded : undefined;
   const image = pixels ?? current?.image;
-  if (image)
+  if (image) {
+    const element = <image width={1} height={1} href={image.href} preserveAspectRatio="none" pointerEvents="all" aria-label={label} />;
+    if (!crop) return element;
+    const { width, height } = imageCropSize(crop);
     return (
-      <image
-        width={1}
-        height={1}
-        href={image.href}
-        preserveAspectRatio="none"
-        pointerEvents="all"
-        aria-label={label}
-      />
+      <svg width={1} height={1} viewBox={`${crop.left} ${crop.top} ${width} ${height}`} preserveAspectRatio="none" overflow="hidden">
+        {element}
+      </svg>
     );
+  }
   return (
     <g
       aria-label={

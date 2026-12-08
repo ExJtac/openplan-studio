@@ -89,7 +89,7 @@ test("preserves one exact asset across project, clipboard and drawing tools, and
     markups: [mark, { ...mark, id: "second" }],
     imageAssets: { [id]: asset },
   };
-  expect(projectSchema.parse({ ...base, version: 21 }).version).toBe(22);
+  expect(projectSchema.parse({ ...base, version: 21 }).version).toBe(23);
   expect(projectSchema.safeParse({ ...project, version: 21 }).success).toBe(
     false,
   );
@@ -114,7 +114,7 @@ test("preserves one exact asset across project, clipboard and drawing tools, and
     frame,
   );
   const clipboard = JSON.parse(content);
-  expect(clipboard.version).toBe(14);
+  expect(clipboard.version).toBe(15);
   expect(Object.keys(clipboard.imageAssets)).toEqual([id]);
   const pasted = pasteMarkups(
     content,
@@ -137,7 +137,7 @@ test("preserves one exact asset across project, clipboard and drawing tools, and
     [{ ...library.sets[0], tools: [tool] }],
     project.imageAssets,
   );
-  expect(next.version).toBe(13);
+  expect(next.version).toBe(14);
   expect(tool.mode).toBe("drawing");
   expect(parseToolLibrary(JSON.stringify(next)).imageAssets).toEqual(
     project.imageAssets,

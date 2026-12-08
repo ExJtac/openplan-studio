@@ -113,7 +113,7 @@ test("selected text annotations retain lettering baselines through all page rota
   }
   const project = await save(page, info.outputPath("text-quads.ops"));
   expect(project.pdf).toEqual(source);
-  expect(project.project.version).toBe(22);
+  expect(project.project.version).toBe(23);
   expect(project.project.markups.map((m) => m.kind)).toEqual([
     ...textMarkupKinds,
   ]);
@@ -149,7 +149,7 @@ test("selected text annotations retain lettering baselines through all page rota
     expect(
       JSON.parse(dict.lookup(PDFName.of("OpenPlan"), PDFHexString).decodeText())
         .version,
-    ).toBe(15);
+    ).toBe(16);
     for (let j = 0; j < 4; j++) {
       const x = qp.lookup(j * 2, PDFNumber).asNumber(),
         y = qp.lookup(j * 2 + 1, PDFNumber).asNumber();

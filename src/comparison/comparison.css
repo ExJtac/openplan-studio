@@ -2,18 +2,18 @@
   position: fixed;
   inset: 0;
   z-index: 110;
-  background: #f7faf7;
+  background: #1e221e;
   display: flex;
   flex-direction: column;
   min-width: 760px;
-  color: #203d32;
+  color: #bcc7c3;
 }
 .overlay-dialog header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  background: #193d35;
-  color: white;
+  background: #bdccc8;
+  color: #1b1b1b;
   padding: 14px 20px;
   gap: 20px;
 }
@@ -26,16 +26,16 @@
   font-size: 12px;
 }
 .overlay-dialog header button {
-  background: #fff;
-  color: #234d3c;
+  background: #1b1b1b;
+  color: #b2c2bb;
 }
 .overlay-toolbar {
   display: flex;
   gap: 16px;
   padding: 10px 16px;
   align-items: center;
-  background: white;
-  border-bottom: 1px solid #c9d8cf;
+  background: #1b1b1b;
+  border-bottom: 1px solid #3d433f;
 }
 .overlay-toolbar label {
   display: flex;
@@ -45,8 +45,8 @@
 }
 .overlay-toolbar button {
   margin-left: auto;
-  background: #25734f;
-  color: white;
+  background: #3ab57c;
+  color: #1b1b1b;
 }
 .overlay-body {
   display: flex;
@@ -57,9 +57,9 @@
   width: 300px;
   flex-shrink: 0;
   overflow: auto;
-  background: #fff;
+  background: #1b1b1b;
   padding: 12px;
-  border-right: 1px solid #c9d8cf;
+  border-right: 1px solid #3d433f;
 }
 .overlay-body main {
   flex: 1;
@@ -71,7 +71,7 @@
 .overlay-help {
   font-size: 11px;
   line-height: 1.5;
-  color: #526d5e;
+  color: #84918a;
   margin: 8px 0;
 }
 .overlay-layer-list {
@@ -88,8 +88,8 @@
   font-size: 12px;
 }
 .overlay-layer-row[aria-pressed="true"] {
-  background: #e5f1e8;
-  outline: 1px solid #4c9671;
+  background: #272f29;
+  outline: 1px solid #7cbd9c;
 }
 .overlay-layer-row span {
   width: 11px;
@@ -111,7 +111,7 @@
 }
 .overlay-dialog fieldset {
   min-width: 0;
-  border: 1px solid #d4e0d7;
+  border: 1px solid #363b37;
   border-radius: 5px;
   padding: 10px;
 }
@@ -160,8 +160,8 @@
 }
 .overlay-dialog footer {
   padding: 7px 16px;
-  border-top: 1px solid #c9d8cf;
-  background: white;
+  border-top: 1px solid #3d433f;
+  background: #1b1b1b;
   min-height: 32px;
   font-size: 11px;
 }
@@ -169,7 +169,7 @@
   margin: 0;
 }
 .overlay-dialog [role="alert"] {
-  color: #a33131;
+  color: #ce5d5d;
   padding: 4px 0;
 }
 .overlay-viewport {
@@ -177,7 +177,7 @@
   min-width: 0;
   min-height: 0;
   overflow: auto;
-  background: #e3eae5;
+  background: #2c302e;
   cursor: grab;
   touch-action: none;
 }
@@ -189,7 +189,7 @@
 }
 .overlay-plane canvas {
   position: absolute;
-  background: white;
+  background: #1b1b1b;
   box-shadow: 0 3px 16px #1d3b2f22;
 }
 .overlay-empty {
@@ -240,13 +240,13 @@
 .overlay-anchor-scroll {
   overflow: auto;
   flex: 1;
-  background: #e3eae5;
+  background: #2c302e;
   padding: 8px;
   min-height: 0;
 }
 .overlay-anchor-paper {
   position: relative;
-  background: white;
+  background: #1b1b1b;
 }
 .overlay-anchor-paper canvas,
 .overlay-anchor-paper svg {
@@ -274,8 +274,8 @@
   overflow: visible;
 }
 .overlay-dialog .overlay-toolbar button:hover:not(:disabled) {
-  background: #19593b;
-  color: white;
+  background: #afc4ba;
+  color: #1b1b1b;
 }
 .overlay-dialog header > div {
   min-width: 0;
@@ -299,8 +299,8 @@
   font-size: 11px;
 }
 .difference-list button[aria-pressed="true"] {
-  background: #e5f1e8;
-  outline: 1px solid #4c9671;
+  background: #272f29;
+  outline: 1px solid #7cbd9c;
 }
 .difference-jump {
   display: flex;
@@ -322,9 +322,9 @@
   font-variant-numeric: tabular-nums;
 }
 .alignment-warning {
-  border-left: 3px solid #ac751d;
+  border-left: 3px solid #dfa241;
   padding: 8px;
-  background: #fff5da;
+  background: #38301b;
   font-size: 12px;
   line-height: 1.5;
 }

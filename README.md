@@ -19,7 +19,7 @@ For browser-based development, run `npm run dev` and open the local URL printed 
 
 ## Current features
 
-- Hand navigation (H), temporary Space/middle-button panning and cursor-centered wheel zoom; live polylength previews, fractional feet/inches and configurable measurement captions (added in v0.24.0-alpha.1).
+- Hand navigation (Shift+V), temporary Space/middle-button panning and cursor-centered wheel zoom; live polylength previews, fractional feet/inches and configurable measurement captions (added in v0.24.0-alpha.1).
 
 - HTTP/HTTPS PDF links and bookmark destinations, confirmed default-browser handoff, and reviewable automatic text-reference linking across included sheets (added in v0.23.0-alpha.1).
 
@@ -50,6 +50,17 @@ For browser-based development, run `npm run dev` and open the local URL printed 
 - Archived original PDFs with verified digests, original-file downloads, and undo/redo across PDF insertion (added in v0.3.0-alpha.2).
 - Non-destructive sheet cropping with drag selection, paper-margin controls, source-crop restoration and undo/redo (added in v0.4.0-alpha.1). Selected-sheet batch cropping with shared physical margins and per-sheet review is added in v0.15.0-alpha.1.
 - Isolated, sandboxed desktop renderer; narrow native Save As bridge; unsaved-change prompts.
+
+### Workspace layout and shortcuts
+
+The window uses a dark workspace with an in-app menu bar (File, Edit, View, Document, Tools, Help), an icon command bar, a vertical panel rail, the drawing tool strip, a navigation bar and a status bar. The rail switches the left panel between Sheets, Bookmarks, Layers and Tools; the panel chord or View menu entry for the open tab collapses it. The status bar shows the page scale (click it to edit), physical page size, the pointer position in paper inches and the save state.
+
+- Panels: Alt+T Sheets, Alt+B Bookmarks, Alt+Y Layers, Alt+X Tools, Alt+P Properties, Alt+L Markups list; Shift+F4 hides or shows every panel and F8 toggles the status bar.
+- View: Ctrl/Cmd+8 actual size, Ctrl/Cmd+9 fit page, Ctrl/Cmd+0 fit width, Ctrl/Cmd+Left/Right previous/next page, Home/End first/last page, Ctrl/Cmd+Shift+F7 Snap to Markup.
+- Edit: Ctrl/Cmd+G groups the selection and Ctrl/Cmd+Shift+G ungroups it.
+- Tools: V Select, Shift+V Hand, Shift+T Select PDF text, L Line, A Arrow, R Rectangle, E Ellipse, Shift+C Arc, C Cloud, P Pen, H Highlight, W Text, Q Callout, T Text box, I Image, G Snapshot, Shift+P Polygon, Shift+N Path, and Shift+Alt with L, Q, A, P, G, U, D, C or V for Length, Polylength, Area, Perimeter, Angle, Radius, Diameter, Count or Volume. **Help → Keyboard Shortcuts** lists them in the app.
+
+H selected Hand before this layout; it now selects Highlight. Panels are fixed in place: docking, floating panels, saved profiles and toolbar customization are not implemented. The menu bar has no Batch or Window menu.
 
 ### First review
 
@@ -238,7 +249,7 @@ Transfer currently covers editable OpenPlan markups. Native annotations remain o
 
 ## Hand navigation and measurement captions
 
-Select **Hand** (H) and drag the drawing. Hold **Space** while dragging, or drag with the middle mouse button, to pan temporarily from another tool without discarding an unfinished polylength. Navigation does not create markups or editing undo entries. The mouse wheel zooms around the cursor; choose **Mouse wheel → Scroll drawing** in the properties sidebar for scrolling instead. Ctrl/Cmd temporarily toggles that choice, and Shift scrolls horizontally in scroll mode. Wheel placement is limited by the sheet's scroll bounds. Text inputs retain their typing shortcuts.
+Select **Hand** (Shift+V) and drag the drawing. Hold **Space** while dragging, or drag with the middle mouse button, to pan temporarily from another tool without discarding an unfinished polylength. Navigation does not create markups or editing undo entries. The mouse wheel zooms around the cursor; choose **Mouse wheel → Scroll drawing** in the properties sidebar for scrolling instead. Ctrl/Cmd temporarily toggles that choice, and Shift scrolls horizontally in scroll mode. Wheel placement is limited by the sheet's scroll bounds. Text inputs retain their typing shortcuts.
 
 **Polylength** shows a temporary next segment, calibrated total and segment value as the pointer moves. Click fixes a vertex; double-click, Enter or **Finish markup** commits the placed points. Backspace removes the last point, Escape cancels, and Shift constrains the next segment to 45° directions in the displayed sheet. Hover geometry is never saved. The previously named Polyline measurement retains its existing project/PDF identity; **Path** remains the drawing-only multi-segment tool.
 
