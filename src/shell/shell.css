@@ -369,3 +369,47 @@ html {
   border-radius: 6px;
   box-shadow: 0 3px 12px #0006;
 }
+
+/* Resizable panels. A size class is present only while a panel differs from
+   its default, so untouched panels keep the responsive widths. Sizes come from
+   the shared workspace store; the caps keep the drawing area and status bar
+   inside a small window. Handles overlap the panel or toolbar edge, never a
+   viewport scrollbar, and take no layout room. */
+.app.size-left .left-panel {
+  width: auto;
+}
+.app.size-left .left-panel-content {
+  width: var(--left-panel-width);
+  max-width: 32vw;
+}
+.app.size-right .right-panel {
+  width: var(--right-panel-width);
+  max-width: 32vw;
+}
+.app.size-bottom .register {
+  height: var(--bottom-panel-height);
+  max-height: max(198px, calc(100vh - 420px));
+}
+.panel-resizer {
+  position: relative;
+  z-index: 6;
+  flex: 0 0 5px;
+  margin-right: -5px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.panel-resizer[data-side="bottom"] {
+  margin-right: 0;
+  margin-bottom: -5px;
+  cursor: row-resize;
+}
+.panel-resizer:hover,
+.panel-resizer:focus-visible {
+  background: #70baa0;
+  outline: none;
+}
+.app.hide-left .panel-resizer[data-side="left"],
+.app.hide-right .panel-resizer[data-side="right"],
+.app.hide-markups .panel-resizer[data-side="bottom"] {
+  display: none;
+}

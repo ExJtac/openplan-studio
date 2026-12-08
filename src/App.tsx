@@ -19,6 +19,8 @@ import { placeImageFrame } from "./image-markup/geometry";
 import { useHandNavigation } from "./viewing/useHandNavigation";
 import type { SnapTarget } from "./viewing/markup-snapping";
 import { liveReadout } from "./viewing/live-readout";
+import { PanelResizer, usePanelSizes } from "./shell/PanelResizer";
+import { defaultPanelSizes, panelSides } from "./shell/panel-sizes";
 import {
   cycleSort,
   listColumns,
@@ -135,6 +137,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
 } from "react";
 import type { PageViewport, PDFDocumentProxy } from "pdfjs-dist";
 import {
@@ -580,6 +583,7 @@ export default function App({
     status: true,
   });
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const panelSizes = usePanelSizes();
   const center = useRef<HTMLElement>(null);
   // Menu and keyboard chords collapse the open left tab; a rail click always
   // opens its tab, so repeating the click never hides the content.
@@ -3335,7 +3339,18 @@ export default function App({
         (panels.left ? "" : " hide-left") +
         (panels.right ? "" : " hide-right") +
         (panels.markups ? "" : " hide-markups") +
-        (panels.status ? "" : " hide-status")
+        (panels.status ? "" : " hide-status") +
+        panelSides
+          .filter((side) => panelSizes[side] !== defaultPanelSizes[side])
+          .map((side) => ` size-${side}`)
+          .join("")
+      }
+      style={
+        {
+          "--left-panel-width": `${panelSizes.left}px`,
+          "--right-panel-width": `${panelSizes.right}px`,
+          "--bottom-panel-height": `${panelSizes.bottom}px`,
+        } as CSSProperties
       }
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
@@ -3731,6 +3746,7 @@ export default function App({
             </div>
           </div>
         </aside>
+        <PanelResizer side="left" />
         <main className="center" ref={center}>
           {doc && (
             <div className="navigation-edit-toolbar">
@@ -4274,6 +4290,7 @@ export default function App({
             </div>
           )}
         </main>
+        <PanelResizer side="right" />
         <aside className="right-panel">
           <div className="panel-title">
             {selected.length > 1
@@ -4759,6 +4776,7 @@ export default function App({
           )}
         </aside>
       </div>
+      <PanelResizer side="bottom" />
       <section className="register">
         <div className="register-header">
           <div>
