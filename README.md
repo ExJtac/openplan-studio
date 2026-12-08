@@ -41,7 +41,7 @@ For browser-based development, run `npm run dev` and open the local URL printed 
 - Length, polylength, area, perimeter, angle, count, and volume measurements.
 - Page and named rectangular region scales, independent horizontal/vertical calibration, fixed per-measurement calibrations, and feet, inches, meters, and millimeters (added in v0.5.0-alpha.1).
 - Markup colors, line weights, subjects, comments, authors, review statuses, and layers. Imported styles can retain fill, opacity, and dash patterns.
-- Markup register with filtering, CSV export, direct dragging, vertex resizing, duplication, deletion, undo, and redo.
+- Markup register with filtering, sortable and selectable columns, a status control for the selection, CSV export, direct dragging, vertex resizing, duplication, deletion, undo, and redo.
 - Quantity summaries grouped by measurement type, layer, and units, with CSV export and explicit missing-scale exclusions (added in v0.2.0-alpha.1).
 - Editable `.ops` project archives containing the original PDF and versioned markup data.
 - Separate PDF exports with either flattened visible markups or standard editable PDF annotation objects (annotation mode added in v0.2.0-alpha.1).
@@ -99,6 +99,8 @@ Use **Insert PDFs** to select one or more PDFs and review the prepared insertion
 The insertion review reports actual limitations found in the incoming files. XFA data, document-level attachments, startup actions, document scripts and alternate layer configurations are retained in original PDFs rather than fully merged. Form calculations may need adjustment for new field names. Complete accessibility tagging is not merged: donor structure indices are removed to avoid collisions, and combined tagged documents are marked as needing review. Copied signatures do not authenticate the combined document. Keep the originals for features that have not been qualified.
 
 In Select mode, Shift/Ctrl/Command-click markups or register rows to add/remove them from the selection. Drag an empty part of the sheet to enclose markup vertices; use a modifier to add the enclosed markups. Selection stays on the current sheet and excludes hidden layers. Drag any selected markup to move the selection as one undoable edit. Escape cancels an active move or selection box. Vertex handles are shown for single selections.
+
+In the Markups list, click a column header to sort ascending, again for descending, and a third time to return to document order. Empty values sort last and equal values keep document order. **Columns** shows or hides Type / subject, Page, Measurement, Comment, Author, Date, Status and Layer; Date starts hidden, at least one column stays visible, and hiding the sorted column clears the sort. **Set status of selected markups** applies one review status to the selection as a single undoable edit. Sort and column choices are workspace view state stored on this computer: they are not saved in projects and never enter undo. The CSV register keeps its fixed columns and document order.
 
 The selection toolbar supports **Select sheet markups**, **Copy**, **Cut**, **Paste**, duplication, deletion, six alignment directions and equal-center distribution. Alignment uses markup vertex bounds in the displayed sheet orientation. The multiple-selection panel applies color, line weight, status, subject and layer changes to all selected markups; individual measurement calibrations remain fixed. Collective resizing and arbitrary markup rotation are not implemented yet.
 
