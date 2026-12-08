@@ -88,7 +88,8 @@ export function PaperRectangle({
           clear(event);
           if (event.currentTarget.hasPointerCapture(event.pointerId))
             event.currentTarget.releasePointerCapture(event.pointerId);
-          if (selected.width >= minimumSize && selected.height >= minimumSize) onComplete(selected);
+          if (selected.width >= minimumSize && selected.height >= minimumSize)
+            onComplete(selected);
         }}
         onClick={(event) => event.stopPropagation()}
       />

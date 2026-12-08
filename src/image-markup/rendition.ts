@@ -110,10 +110,10 @@ export async function prepareImageAssets(assets?: ImageAssets) {
     await prepareImage(id, asset);
 }
 
-
 export async function prepareImageFile(file: File, signal?: AbortSignal) {
   signal?.throwIfAborted();
-  if (file.size > maxImageBytes) throw new Error("Choose an image no larger than 8 MiB.");
+  if (file.size > maxImageBytes)
+    throw new Error("Choose an image no larger than 8 MiB.");
   const bytes = new Uint8Array(await file.arrayBuffer());
   signal?.throwIfAborted();
   const { id, asset } = await admitImageBytes(bytes);

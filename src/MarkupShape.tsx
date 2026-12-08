@@ -111,7 +111,11 @@ export function MarkupShape({
         />
       );
       shape = (
-        <g transform={transform} data-image-frame={m.imageAssetId} opacity={style.opacity}>
+        <g
+          transform={transform}
+          data-image-frame={m.imageAssetId}
+          opacity={style.opacity}
+        >
           <ImagePixels
             id={m.imageAssetId}
             asset={imageAssets?.[m.imageAssetId]}

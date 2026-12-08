@@ -43,11 +43,26 @@ export function ImagePixels({
   const current = loaded?.asset === asset ? loaded : undefined;
   const image = pixels ?? current?.image;
   if (image) {
-    const element = <image width={1} height={1} href={image.href} preserveAspectRatio="none" pointerEvents="all" aria-label={label} />;
+    const element = (
+      <image
+        width={1}
+        height={1}
+        href={image.href}
+        preserveAspectRatio="none"
+        pointerEvents="all"
+        aria-label={label}
+      />
+    );
     if (!crop) return element;
     const { width, height } = imageCropSize(crop);
     return (
-      <svg width={1} height={1} viewBox={`${crop.left} ${crop.top} ${width} ${height}`} preserveAspectRatio="none" overflow="hidden">
+      <svg
+        width={1}
+        height={1}
+        viewBox={`${crop.left} ${crop.top} ${width} ${height}`}
+        preserveAspectRatio="none"
+        overflow="hidden"
+      >
         {element}
       </svg>
     );

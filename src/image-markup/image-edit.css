@@ -18,7 +18,12 @@
   max-height: 32vh;
   display: block;
   background-color: #1b1b1b;
-  background-image: conic-gradient(#2b2e2c 25%, transparent 0 50%, #2b2e2c 0 75%, transparent 0);
+  background-image: conic-gradient(
+    #2b2e2c 25%,
+    transparent 0 50%,
+    #2b2e2c 0 75%,
+    transparent 0
+  );
   background-size: 16px 16px;
   touch-action: none;
 }

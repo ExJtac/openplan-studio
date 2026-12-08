@@ -110,7 +110,10 @@ const clipboardSchema = z
   })
   .superRefine((data, ctx) => {
     if (data.version < 15 && data.markups.some(hasImageCrop))
-      ctx.addIssue({ code: "custom", message: "Image crops require clipboard version 15." });
+      ctx.addIssue({
+        code: "custom",
+        message: "Image crops require clipboard version 15.",
+      });
     if (
       data.version < 14 &&
       (data.imageAssets !== undefined || data.markups.some(hasImageMarkup))

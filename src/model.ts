@@ -30,7 +30,11 @@ import {
   imageAssetsIssue,
   imageAssetsSchema,
 } from "./image-markup/assets";
-import { hasImageCrop, imageCropSchema, imageFrame } from "./image-markup/geometry";
+import {
+  hasImageCrop,
+  imageCropSchema,
+  imageFrame,
+} from "./image-markup/geometry";
 export const pointSchema = z.object({
   x: z.number().finite(),
   y: z.number().finite(),

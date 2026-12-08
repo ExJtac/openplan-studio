@@ -121,7 +121,10 @@ export const toolLibrarySchema = z
     const tools = library.sets.flatMap((s) => s.tools);
     const marks = tools.flatMap((tool) => tool.markups);
     if (library.version < 14 && marks.some(hasImageCrop))
-      ctx.addIssue({ code: "custom", message: "Image crops require tool library version 14." });
+      ctx.addIssue({
+        code: "custom",
+        message: "Image crops require tool library version 14.",
+      });
     if (
       library.version < 13 &&
       (library.imageAssets !== undefined || marks.some(hasImageMarkup))
