@@ -239,3 +239,19 @@
 html {
   scrollbar-color: #4b504d #1f2221;
 }
+
+/* Scale dialog: typed sheet range beside its apply button. */
+.scale-sheet-range {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  margin-top: 8px;
+}
+.scale-sheet-range label {
+  flex: 1;
+  min-width: 0;
+}
+.scale-sheet-range + [role="alert"] {
+  margin: 6px 0 0;
+  color: #e0796f;
+}
