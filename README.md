@@ -66,7 +66,7 @@ H selected Hand before this layout; it now selects Highlight. Panels are fixed i
 
 1. Open a PDF or choose **Open sample drawing**.
 2. Set the page scale or choose **Calibrate two points** and drag across a known dimension.
-3. Select a markup tool and draw. For polygons, paths, area, perimeter, polylength, and volume, click vertices and double-click, press Enter or **Finish markup**. Backspace removes the last placed point; Shift constrains the next segment to a 45° direction on the displayed sheet. Angle finishes after three points.
+3. Select a markup tool and draw. For polygons, paths, area, perimeter, polylength, and volume, click vertices and double-click, press Enter or **Finish markup**. Backspace removes the last placed point; Shift constrains the next segment to a 45° direction on the displayed sheet. Angle finishes after three points. While a measurement is being drawn, a readout beside the pointer shows the current segment, the running total and, from the third point, the angle at the last placed vertex, in the measurement's calibration and display precision. It follows the pointer only, is never saved, and reports a missing scale instead of a quantity. Count and calibration show no readout.
 4. Select a markup on the drawing or in the register to edit its properties. Set text in **Label / comment** before placing a point **Text** markup. **Text box** and **Callout** open an editor after you place their geometry.
 5. Save an editable `.ops` project. Export a marked PDF or CSV register when needed.
 

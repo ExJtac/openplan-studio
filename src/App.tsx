@@ -18,6 +18,7 @@ import {
 import { placeImageFrame } from "./image-markup/geometry";
 import { useHandNavigation } from "./viewing/useHandNavigation";
 import type { SnapTarget } from "./viewing/markup-snapping";
+import { liveReadout } from "./viewing/live-readout";
 import {
   fixedVertexCounts,
   vertexTools,
@@ -2885,6 +2886,22 @@ export default function App({
                 points: [...draft.points, hoverPoint],
               })
             : draft;
+  // Follows the transient pointer position only: the hover point of a clicked
+  // draft or the moving end of a dragged one. It disappears with the draft, the
+  // tool, the pointer leaving the sheet, or the session losing the view.
+  const readoutAt =
+    !draft || !measurementKinds.has(draft.kind) || tool === "calibrate"
+      ? null
+      : vertexTools.has(tool)
+        ? hoverPoint
+        : (draft.points[1] ?? null);
+  const cursorReadout =
+    readoutAt && drawingPreview
+      ? {
+          at: readoutAt,
+          lines: liveReadout(drawingPreview, project.scales[page]),
+        }
+      : undefined;
   const cutoutPreview = activeCutoutDraft && {
     kind: activeCutoutDraft.kind,
     points:
@@ -4033,6 +4050,7 @@ export default function App({
                     : undefined
                 }
                 onHover={setHoverPoint}
+                cursorReadout={cursorReadout}
                 draftAnchor={
                   activeCutoutDraft?.points.at(-1) ?? draft?.points.at(-1)
                 }
