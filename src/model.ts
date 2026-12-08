@@ -30,7 +30,11 @@ import {
   imageAssetsIssue,
   imageAssetsSchema,
 } from "./image-markup/assets";
-import { imageFrame } from "./image-markup/geometry";
+import {
+  hasImageCrop,
+  imageCropSchema,
+  imageFrame,
+} from "./image-markup/geometry";
 export const pointSchema = z.object({
   x: z.number().finite(),
   y: z.number().finite(),
@@ -256,6 +260,7 @@ export const markupSchema = z
     callout: boxedTextStyleSchema.optional(),
     textBox: boxedTextStyleSchema.optional(),
     imageAssetId: imageAssetIdSchema.optional(),
+    imageCrop: imageCropSchema.optional(),
     wall: wallDimensionsSchema.optional(),
     cutouts: cuttersSchema.optional(),
     segmentArcs: z
@@ -328,6 +333,12 @@ export const markupSchema = z
         code: "custom",
         path: ["imageAssetId"],
         message: "Image markup requires an original image asset.",
+      });
+    if (m.imageCrop && m.kind !== "image")
+      ctx.addIssue({
+        code: "custom",
+        path: ["imageCrop"],
+        message: "Image crop belongs only to an Image markup.",
       });
     if (m.kind === "wall-area" ? !m.wall : "wall" in m)
       ctx.addIssue({
@@ -568,7 +579,7 @@ const sourceDocumentSchema = z.object({
   digest: z.string().regex(/^[a-f0-9]{64}$/),
   pageCount: z.number().int().positive(),
 });
-const currentProjectVersion = 22;
+const currentProjectVersion = 23;
 const currentProjectSchema = z
   .object({
     format: z.literal("openplan-studio"),
@@ -842,6 +853,16 @@ export const projectSchema = z
       if (value.version === currentProjectVersion) return value;
       const markups =
         "markups" in value && Array.isArray(value.markups) ? value.markups : [];
+      if (markups.some(hasImageCrop)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["markups"],
+          message: "Image crops require project format 23.",
+        });
+        return z.NEVER;
+      }
+      if (value.version === 22)
+        return { ...value, version: currentProjectVersion };
       if (
         ("imageAssets" in value && value.imageAssets !== undefined) ||
         markups.some(hasImageMarkup)

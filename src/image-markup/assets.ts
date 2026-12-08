@@ -4,7 +4,7 @@ import { sourceFingerprint } from "../digest";
 const MiB = 1024 * 1024;
 export const maxImageBytes = 8 * MiB;
 export const maxImagePixels = 16_000_000;
-const maxImageSide = 8192;
+export const maxImageSide = 8192;
 export const projectImageLimits = { bytes: 32 * MiB, pixels: 64_000_000 };
 export const clipboardImageLimits = { bytes: 16 * MiB, pixels: 32_000_000 };
 // Leave room for ordinary markup data in the JSON envelope.

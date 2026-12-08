@@ -1,4 +1,6 @@
 import {
+  admitImageBytes,
+  maxImageBytes,
   originalImageBytes,
   verifyImageAssets,
   type ImageAsset,
@@ -106,4 +108,17 @@ export async function prepareImage(id: string, asset: ImageAsset) {
 export async function prepareImageAssets(assets?: ImageAssets) {
   for (const [id, asset] of Object.entries(assets ?? {}))
     await prepareImage(id, asset);
+}
+
+export async function prepareImageFile(file: File, signal?: AbortSignal) {
+  signal?.throwIfAborted();
+  if (file.size > maxImageBytes)
+    throw new Error("Choose an image no larger than 8 MiB.");
+  const bytes = new Uint8Array(await file.arrayBuffer());
+  signal?.throwIfAborted();
+  const { id, asset } = await admitImageBytes(bytes);
+  signal?.throwIfAborted();
+  const pixels = await prepareImage(id, asset);
+  signal?.throwIfAborted();
+  return { id, asset, pixels };
 }

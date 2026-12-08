@@ -111,11 +111,16 @@ export function MarkupShape({
         />
       );
       shape = (
-        <g transform={transform} data-image-frame={m.imageAssetId}>
+        <g
+          transform={transform}
+          data-image-frame={m.imageAssetId}
+          opacity={style.opacity}
+        >
           <ImagePixels
             id={m.imageAssetId}
             asset={imageAssets?.[m.imageAssetId]}
             pixels={imagePixels}
+            crop={m.imageCrop}
             label={m.subject || "Placed image"}
           />
         </g>
@@ -437,7 +442,7 @@ export function MarkupShape({
       stroke={m.color}
       strokeWidth={style.width}
       strokeDasharray={style.dash.length ? style.dash.join(" ") : undefined}
-      opacity={style.opacity}
+      opacity={m.kind === "image" ? undefined : style.opacity}
       fill="none"
       strokeLinecap="round"
       strokeLinejoin="round"
@@ -462,6 +467,7 @@ export function MarkupShape({
       )}
       {selected && (
         <rect
+          data-image-selection={m.kind === "image" ? true : undefined}
           x={Math.min(...selectionPoints.map((v) => v.x)) - 6}
           y={Math.min(...selectionPoints.map((v) => v.y)) - 10}
           width={Math.max(

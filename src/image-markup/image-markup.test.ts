@@ -9,7 +9,15 @@ import {
   verifyImageAssets,
   maxImageBytes,
 } from "./assets";
-import { imageFrame, placeImageFrame, resizeImageFrame } from "./geometry";
+import {
+  coverImageCrop,
+  fullImageCrop,
+  imageCropSchema,
+  imageFrame,
+  placeImageFrame,
+  rebaseImageCrop,
+  resizeImageFrame,
+} from "./geometry";
 import { emptyProject, projectSchema, type Markup } from "../model";
 import { copyMarkups, pasteMarkups, type Frame } from "../markup-editing";
 import { loadProject, saveProject } from "../project";
@@ -89,7 +97,7 @@ test("preserves one exact asset across project, clipboard and drawing tools, and
     markups: [mark, { ...mark, id: "second" }],
     imageAssets: { [id]: asset },
   };
-  expect(projectSchema.parse({ ...base, version: 21 }).version).toBe(22);
+  expect(projectSchema.parse({ ...base, version: 21 }).version).toBe(23);
   expect(projectSchema.safeParse({ ...project, version: 21 }).success).toBe(
     false,
   );
@@ -114,7 +122,7 @@ test("preserves one exact asset across project, clipboard and drawing tools, and
     frame,
   );
   const clipboard = JSON.parse(content);
-  expect(clipboard.version).toBe(14);
+  expect(clipboard.version).toBe(15);
   expect(Object.keys(clipboard.imageAssets)).toEqual([id]);
   const pasted = pasteMarkups(
     content,
@@ -137,7 +145,7 @@ test("preserves one exact asset across project, clipboard and drawing tools, and
     [{ ...library.sets[0], tools: [tool] }],
     project.imageAssets,
   );
-  expect(next.version).toBe(13);
+  expect(next.version).toBe(14);
   expect(tool.mode).toBe("drawing");
   expect(parseToolLibrary(JSON.stringify(next)).imageAssets).toEqual(
     project.imageAssets,
@@ -156,6 +164,95 @@ test("preserves one exact asset across project, clipboard and drawing tools, and
       next,
     ),
   ).toThrow(/tool library is full/);
+});
+
+test("image crops require the newest envelopes and survive project, clipboard and tool transfers", async () => {
+  const { id, asset } = await admitImageBytes(sample());
+  const crop = { left: 0.25, top: 0.1, right: 0.75, bottom: 0.9 };
+  const mark: Markup = { ...common(id), imageCrop: crop };
+  const base = emptyProject("detail.pdf");
+  const project = { ...base, markups: [mark], imageAssets: { [id]: asset } };
+  expect(projectSchema.parse(project).markups[0].imageCrop).toEqual(crop);
+  expect(projectSchema.safeParse({ ...project, version: 22 }).success).toBe(
+    false,
+  );
+  expect(
+    projectSchema.parse({ ...project, version: 22, markups: [common(id)] })
+      .version,
+  ).toBe(23);
+  for (const invalid of [
+    { ...crop, left: 0.75, right: 0.25 },
+    { ...crop, bottom: 1.01 },
+    { ...crop, top: -0.01 },
+    { ...crop, extra: 0 },
+  ])
+    expect(imageCropSchema.safeParse(invalid).success).toBe(false);
+
+  const pdf = await PDFDocument.create();
+  pdf.addPage([200, 140]);
+  const snapshot = await loadProject(
+    Uint8Array.from(await saveProject(project, await pdf.save())).buffer,
+  );
+  expect(snapshot.project.markups[0].imageCrop).toEqual(crop);
+
+  const content = copyMarkups(project, project.markups, frame);
+  const clipboard = JSON.parse(content);
+  expect(clipboard.version).toBe(15);
+  expect(pasteMarkups(content, frame, 1).markups[0].imageCrop).toEqual(crop);
+  expect(() =>
+    pasteMarkups(JSON.stringify({ ...clipboard, version: 14 }), frame, 0),
+  ).toThrow(/invalid/);
+
+  const library = emptyToolLibrary();
+  const tool = saveTool("Cropped detail", project, project.markups, frame);
+  const next = libraryWithSets(
+    library,
+    [{ ...library.sets[0], tools: [tool] }],
+    project.imageAssets,
+  );
+  expect(JSON.stringify(parseToolLibrary(JSON.stringify(next)))).toContain(
+    '"imageCrop":{"left":0.25,"top":0.1,"right":0.75,"bottom":0.9}',
+  );
+  expect(() =>
+    parseToolLibrary(JSON.stringify({ ...next, version: 13 })),
+  ).toThrow();
+});
+
+test("rebasing a crop keeps the visible source fixed on paper and cover crops match the frame", () => {
+  const full = imageFrame(common("a").points);
+  if (!full.ok) throw new Error(full.message);
+  const crop = { left: 0.25, top: 0.1, right: 0.75, bottom: 0.9 };
+  expect(rebaseImageCrop(full, fullImageCrop, fullImageCrop)).toBe(
+    full.controls,
+  );
+  const cropped = rebaseImageCrop(full, fullImageCrop, crop);
+  const expected = [
+    { x: 20, y: 127.5 },
+    { x: 40, y: 127.5 },
+    { x: 20, y: 107.5 },
+  ];
+  cropped.forEach((point, i) => {
+    expect(point.x).toBeCloseTo(expected[i].x, 9);
+    expect(point.y).toBeCloseTo(expected[i].y, 9);
+  });
+  const smaller = imageFrame(cropped);
+  if (!smaller.ok) throw new Error(smaller.message);
+  rebaseImageCrop(smaller, crop, fullImageCrop).forEach((point, i) => {
+    expect(point.x).toBeCloseTo(full.controls[i].x, 9);
+    expect(point.y).toBeCloseTo(full.controls[i].y, 9);
+  });
+
+  expect(coverImageCrop(full, 16, 10)).toEqual(fullImageCrop);
+  expect(coverImageCrop(full, 32, 10)).toEqual({
+    left: 0.25,
+    right: 0.75,
+    top: 0,
+    bottom: 1,
+  });
+  const tall = coverImageCrop(full, 16, 20);
+  expect([tall.left, tall.right]).toEqual([0, 1]);
+  expect(tall.top).toBeCloseTo(0.25, 9);
+  expect(tall.bottom).toBeCloseTo(0.75, 9);
 });
 
 test("owns ordered physical frame extrema and preserves the aspect ratio during resize", () => {

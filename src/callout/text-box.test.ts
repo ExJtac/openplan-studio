@@ -132,7 +132,7 @@ test("Text box owns four real painted edges and keeps three ordered controls thr
     calibrationForMarkup(project, { ...textBox, points: [point(82, 57)] }),
   ).toMatchObject({ kind: "region", id: "clip" });
   expect(measurement(textBox, scale)).toBeNull();
-  expect(projectSchema.parse(project).version).toBe(22);
+  expect(projectSchema.parse(project).version).toBe(23);
   expect(projectSchema.safeParse({ ...project, version: 20 }).success).toBe(
     false,
   );
@@ -148,7 +148,7 @@ test("Text box owns four real painted edges and keeps three ordered controls thr
     height: 320,
   };
   const copied = JSON.parse(copyMarkups(project, [textBox], from));
-  expect(copied.version).toBe(14);
+  expect(copied.version).toBe(15);
   expect(() =>
     pasteMarkups(JSON.stringify({ ...copied, version: 12 }), to, 1),
   ).toThrow(/unsupported/);
@@ -176,7 +176,7 @@ test("Text box owns four real painted edges and keeps three ordered controls thr
   const tool = saveTool("Boxed note", project, [textBox], from);
   expect(tool.mode).toBe("drawing");
   set.tools = [tool];
-  expect(library.version).toBe(13);
+  expect(library.version).toBe(14);
   expect(() =>
     parseToolLibrary(JSON.stringify({ ...library, version: 11 })),
   ).toThrow(/supported/);
@@ -239,7 +239,7 @@ test("bound Text box metadata is scale-neutral and rejects older claims without 
     JSON.parse(dict.lookup(key, PDFHexString).decodeText());
   const data = read(box);
   expect(data).toMatchObject({
-    version: 15,
+    version: 16,
     markup: {
       kind: "text-box",
       text,

@@ -19,7 +19,7 @@ For browser-based development, run `npm run dev` and open the local URL printed 
 
 ## Current features
 
-- Hand navigation (H), temporary Space/middle-button panning and cursor-centered wheel zoom; live polylength previews, fractional feet/inches and configurable measurement captions (added in v0.24.0-alpha.1).
+- Hand navigation (Shift+V), temporary Space/middle-button panning and cursor-centered wheel zoom; live polylength previews, fractional feet/inches and configurable measurement captions (added in v0.24.0-alpha.1).
 
 - HTTP/HTTPS PDF links and bookmark destinations, confirmed default-browser handoff, and reviewable automatic text-reference linking across included sheets (added in v0.23.0-alpha.1).
 
@@ -51,6 +51,17 @@ For browser-based development, run `npm run dev` and open the local URL printed 
 - Non-destructive sheet cropping with drag selection, paper-margin controls, source-crop restoration and undo/redo (added in v0.4.0-alpha.1). Selected-sheet batch cropping with shared physical margins and per-sheet review is added in v0.15.0-alpha.1.
 - Isolated, sandboxed desktop renderer; narrow native Save As bridge; unsaved-change prompts.
 
+### Workspace layout and shortcuts
+
+The window uses a dark workspace with an in-app menu bar (File, Edit, View, Document, Tools, Help), an icon command bar, a vertical panel rail, the drawing tool strip, a navigation bar and a status bar. The rail switches the left panel between Sheets, Bookmarks, Layers and Tools; the panel chord or View menu entry for the open tab collapses it. The status bar shows the page scale (click it to edit), physical page size, the pointer position in paper inches and the save state.
+
+- Panels: Alt+T Sheets, Alt+B Bookmarks, Alt+Y Layers, Alt+X Tools, Alt+P Properties, Alt+L Markups list; Shift+F4 hides or shows every panel and F8 toggles the status bar.
+- View: Ctrl/Cmd+8 actual size, Ctrl/Cmd+9 fit page, Ctrl/Cmd+0 fit width, Ctrl/Cmd+Left/Right previous/next page, Home/End first/last page, Ctrl/Cmd+Shift+F7 Snap to Markup.
+- Edit: Ctrl/Cmd+G groups the selection and Ctrl/Cmd+Shift+G ungroups it.
+- Tools: V Select, Shift+V Hand, Shift+T Select PDF text, L Line, A Arrow, R Rectangle, E Ellipse, Shift+C Arc, C Cloud, P Pen, H Highlight, W Text, Q Callout, T Text box, I Image, G Snapshot, Shift+P Polygon, Shift+N Path, and Shift+Alt with L, Q, A, P, G, U, D, C or V for Length, Polylength, Area, Perimeter, Angle, Radius, Diameter, Count or Volume. **Help → Keyboard Shortcuts** lists them in the app.
+
+H selected Hand before this layout; it now selects Highlight. Panels are fixed in place: docking, floating panels, saved profiles and toolbar customization are not implemented. The menu bar has no Batch or Window menu.
+
 ### First review
 
 1. Open a PDF or choose **Open sample drawing**.
@@ -69,7 +80,7 @@ In the system print dialog, choose matching paper and 100% scale for scale drawi
 
 ## File behavior and limitations
 
-Opening or marking a drawing does not modify the original file. `.ops` files are ZIP archives with `document.pdf` and versioned `project.json`. Before PDF insertion or sheet duplication, `document.pdf` is the original PDF. Projects with either operation store the working PDF there and retain each unchanged original under `sources/<id>.pdf`. The manifest maps every working sheet to its original file and page and records SHA-256 digests; missing or changed source files are rejected on reopening. Use **Source files** to download original PDFs. This version writes project format 22 for Image markups and migrates formats 1–21 on opening. Older app versions reject format 22. Undo history stays in the current session.
+Opening or marking a drawing does not modify the original file. `.ops` files are ZIP archives with `document.pdf` and versioned `project.json`. Before PDF insertion or sheet duplication, `document.pdf` is the original PDF. Projects with either operation store the working PDF there and retain each unchanged original under `sources/<id>.pdf`. The manifest maps every working sheet to its original file and page and records SHA-256 digests; missing or changed source files are rejected on reopening. Use **Source files** to download original PDFs. This version writes project format 23 for cropped Image markups and migrates formats 1–22 on opening. Older app versions reject format 23. Undo history stays in the current session.
 
 Choose **Flattened** or **Editable annotations** beside Export PDF. Flattened exports paint visible OpenPlan markups into transparent image overlays. Annotation exports contain standard PDF geometry, comments and appearance streams, plus bound OpenPlan data for editing on reopen. Annotation appearances currently use raster images; other editors may regenerate their appearance differently. Boxed highlights are rectangular Square annotations; text highlights use Highlight with QuadPoints, and count marks are Stamps. Hidden OpenPlan layers remain in `.ops` projects and CSV registers but are omitted from PDF exports.
 
@@ -78,7 +89,6 @@ Unchanged OpenPlan annotation exports reopen as editable markups. If another edi
 Native rectilinear line and polyline measurements can be explicitly converted with fixed calibration from their PDF measurement dictionaries (added in v0.6.0-alpha.2). Independent X/Y factors, mixed physical units, PDF UserUnit and rotated sheets retain their measured quantities; a containing viewport or current page scale does not replace an annotation's own scale. Closed measured polylines become perimeters. For polygon dimensions, **Closed polygon measurements** defaults to keeping them in the source; explicitly choose **Convert as area** or **Convert as perimeter** when that matches the original quantity. Crossing, repeated and degenerate area boundaries remain in the PDF. Cutouts, vendor-specific volumes and arbitrary quantity expressions are not inferred.
 
 Conversion shows recalculated decimal quantities and uses OpenPlan's caption and plain-line appearance, including for native leader lines and arrow endings. The original caption is retained as a comment and the complete original PDF remains in the project. Dimensions without an explicit measurement dictionary become uncalibrated measurements; assign their scale before using quantities. Malformed, geographic and otherwise unsupported measurement dictionaries remain native. Imported calibrations survive save/reopen and page-scale edits; use **Recalculate selected measurement** to deliberately replace one. Third-party editing and appearance regeneration remain unqualified.
-
 
 Use **Organize sheets** to reorder sheets, exclude or restore them, or extract selected sheets to a separate PDF using the chosen export mode. Excluded sheets retain their source pages, markups and scales in `.ops` projects. They are omitted from the working register, quantities, search and PDF page list. Sheet operations support undo/redo; page numbers in the register and CSV follow the working order. Export preserves retained page references and page labels, disables recognized destinations to excluded sheets, and reports unresolved native destinations. Document-level data, including form fields, attachments and unreferenced PDF objects, can remain in exports: extraction and exclusion are not redaction or data sanitization. Sheet duplication and selected-sheet crop batches are described below; broader batch operations remain unfinished.
 
@@ -238,7 +248,7 @@ Transfer currently covers editable OpenPlan markups. Native annotations remain o
 
 ## Hand navigation and measurement captions
 
-Select **Hand** (H) and drag the drawing. Hold **Space** while dragging, or drag with the middle mouse button, to pan temporarily from another tool without discarding an unfinished polylength. Navigation does not create markups or editing undo entries. The mouse wheel zooms around the cursor; choose **Mouse wheel → Scroll drawing** in the properties sidebar for scrolling instead. Ctrl/Cmd temporarily toggles that choice, and Shift scrolls horizontally in scroll mode. Wheel placement is limited by the sheet's scroll bounds. Text inputs retain their typing shortcuts.
+Select **Hand** (Shift+V) and drag the drawing. Hold **Space** while dragging, or drag with the middle mouse button, to pan temporarily from another tool without discarding an unfinished polylength. Navigation does not create markups or editing undo entries. The mouse wheel zooms around the cursor; choose **Mouse wheel → Scroll drawing** in the properties sidebar for scrolling instead. Ctrl/Cmd temporarily toggles that choice, and Shift scrolls horizontally in scroll mode. Wheel placement is limited by the sheet's scroll bounds. Text inputs retain their typing shortcuts.
 
 **Polylength** shows a temporary next segment, calibrated total and segment value as the pointer moves. Click fixes a vertex; double-click, Enter or **Finish markup** commits the placed points. Backspace removes the last point, Escape cancels, and Shift constrains the next segment to 45° directions in the displayed sheet. Hover geometry is never saved. The previously named Polyline measurement retains its existing project/PDF identity; **Path** remains the drawing-only multi-segment tool.
 
@@ -267,6 +277,8 @@ Arc is an open stroke with an editable comment. It has no measurement quantity o
 ## Images
 
 Choose **Image**, use **Choose image** to open a local static PNG or JPEG, then click two opposite corners. The preview fits the upright picture inside the requested corners and keeps its aspect ratio. Escape cancels placement. Select a placed image to move it or resize it from its far corner. Snap to Markup can target the corners and edge midpoints of a placed image. It can also set the first placement corner. Aspect ratio controls the opposite corner and resize handle.
+
+Select a placed image and choose **Edit image** to crop it, change its opacity or replace its picture. Drag a crop on the upright source preview or enter the left, top, right and bottom insets in source pixels. **Reset crop** restores the whole picture. Cropping keeps the remaining pixels at the same place and size on paper, so the frame shrinks or grows with the crop. **Replace image** keeps the current frame and fills it with the new picture, so edges of the new picture may fall outside it. **Apply image changes** makes one undoable change; Cancel and Escape leave the markup unchanged. A crop is stored as fractions of the upright original and the original bytes are never altered, so the full picture stays in the project, clipboard and Tool Chest. Cropped images need project format 23, clipboard 15, tool library 14 and annotation metadata 16; older envelopes that carry a crop are rejected.
 
 PNG transparency and JPEG orientation are preserved in the workspace and rendered output. Editable projects, the markup clipboard and Tool Chest keep one copy of each referenced original by SHA-256 digest. Normal transfers preserve the paper frame. Tool sets with **Match drawing scale** can resize it on each axis. The editable PDF exports an appearance-backed Image Stamp and an original-byte resource linked to OpenPlan's editable data. For general PDF sharing, the flattened option paints the visible image into page content. Flattening a previously annotated PDF does not sanitize existing private PDF objects.
 

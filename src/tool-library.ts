@@ -1,3 +1,4 @@
+import { hasImageCrop } from "./image-markup/geometry";
 import {
   collectImageAssets,
   hasImageMarkup,
@@ -111,6 +112,7 @@ export const toolLibrarySchema = z
       z.literal(11),
       z.literal(12),
       z.literal(13),
+      z.literal(14),
     ]),
     sets: z.array(toolSetSchema).min(1),
     imageAssets: imageAssetsSchema.optional(),
@@ -118,6 +120,11 @@ export const toolLibrarySchema = z
   .superRefine((library, ctx) => {
     const tools = library.sets.flatMap((s) => s.tools);
     const marks = tools.flatMap((tool) => tool.markups);
+    if (library.version < 14 && marks.some(hasImageCrop))
+      ctx.addIssue({
+        code: "custom",
+        message: "Image crops require tool library version 14.",
+      });
     if (
       library.version < 13 &&
       (library.imageAssets !== undefined || marks.some(hasImageMarkup))
@@ -225,13 +232,13 @@ export const toolLibrarySchema = z
     if (new Set(tools.map((t) => t.id)).size !== tools.length)
       ctx.addIssue({ code: "custom", message: "Tool IDs must be unique." });
   })
-  .transform((library) => ({ ...library, version: 13 as const }));
+  .transform((library) => ({ ...library, version: 14 as const }));
 export type ToolLibrary = z.infer<typeof toolLibrarySchema>;
 export const toolLibraryKey = "openplan.tool-library.v1";
 export function emptyToolLibrary(): ToolLibrary {
   return {
     format: "openplan-tools",
-    version: 13,
+    version: 14,
     sets: [
       {
         id: crypto.randomUUID(),

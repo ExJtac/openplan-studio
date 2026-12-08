@@ -21,7 +21,7 @@ import {
 } from "./image-markup-check.mjs";
 import { emptyProject, type Markup } from "../model";
 import { copyMarkups } from "../markup-editing";
-import { loadProject } from "../project";
+import { loadProject, saveProject } from "../project";
 
 const undo = process.platform === "darwin" ? "Meta+z" : "Control+z";
 const button = (page: Page, name: string) =>
@@ -99,7 +99,7 @@ test("places local PNG and mirrored EXIF JPEG, preserves exact originals, and re
   const snapshot = await loadProject(Uint8Array.from(saved).buffer);
   expect(snapshot.pdf).toEqual(bytes);
   const [png, jpeg] = snapshot.project.markups;
-  expect(snapshot.project.version).toBe(22);
+  expect(snapshot.project.version).toBe(23);
   expect(Object.keys(snapshot.project.imageAssets!)).toHaveLength(2);
   for (const [index, mark] of [png, jpeg].entries()) {
     expect(mark.kind).toBe("image");
@@ -158,7 +158,7 @@ test("places local PNG and mirrored EXIF JPEG, preserves exact originals, and re
     expect(
       JSON.parse(stamp.lookup(key, PDFHexString).decodeText()),
     ).toMatchObject({
-      version: 15,
+      version: 16,
       markup: {
         imageAssetId: [png, jpeg][i].imageAssetId,
         calibration: { kind: "imported", scale: null },
@@ -559,4 +559,119 @@ test("discards an abandoned image placement and refuses a cold paste after a con
   } finally {
     await coldContext.close();
   }
+});
+
+test("Edit image crops by source pixel insets, keeps remaining pixels on paper, changes opacity and undoes as one change", async ({
+  page,
+}, info) => {
+  const image = new PNG({ width: 16, height: 10 });
+  image.data.fill(160);
+  const { id, asset } = await admitImageBytes(
+    Uint8Array.from(PNG.sync.write(image)),
+  );
+  const pdf = await PDFDocument.create();
+  pdf.addPage([200, 140]);
+  const mark: Markup = {
+    id: "detail",
+    kind: "image",
+    imageAssetId: id,
+    points: [
+      { x: 20, y: 120 },
+      { x: 100, y: 120 },
+      { x: 20, y: 70 },
+    ],
+    page: 0,
+    color: "#000000",
+    width: 0,
+    text: "",
+    author: "",
+    status: "Open",
+    layer: "General",
+    created: "",
+    depthMeters: 0,
+  };
+  const path = info.outputPath("crop-source.ops");
+  await fs.writeFile(
+    path,
+    await saveProject(
+      {
+        ...emptyProject("crop-source.pdf"),
+        markups: [mark],
+        imageAssets: { [id]: asset },
+      },
+      await pdf.save(),
+    ),
+  );
+  await page.goto("/");
+  await page.getByLabel("Open PDF or project").setInputFiles(path);
+  await expect(page.getByTestId("drawing-surface")).toBeVisible();
+  await page.locator(".register tbody tr").first().click();
+  await button(page, "Edit image").click();
+  const dialog = page.getByRole("dialog", { name: "Edit image" });
+  await expect(dialog.getByLabel("Image frame size")).toHaveText(
+    "80.00 × 50.00 pt",
+  );
+  const apply = dialog.getByRole("button", { name: "Apply image changes" });
+  await dialog.getByLabel("Left inset (px)").fill("12");
+  await dialog.getByLabel("Right inset (px)").fill("4");
+  await expect(dialog.getByRole("alert")).toBeVisible();
+  await expect(apply).toBeDisabled();
+  await dialog.getByLabel("Left inset (px)").fill("4");
+  await dialog.getByLabel("Top inset (px)").fill("2");
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await expect(dialog.getByLabel("Image frame size")).toHaveText(
+    "40.00 × 40.00 pt",
+  );
+  await page.keyboard.press("Escape");
+  await expect(dialog).toHaveCount(0);
+  await expect(button(page, "Edit image")).toBeFocused();
+  const untouched = await loadProject(
+    Uint8Array.from(
+      await download(page, "Save project", info.outputPath("untouched.ops")),
+    ).buffer,
+  );
+  expect(untouched.project.markups).toEqual([mark]);
+
+  await button(page, "Edit image").click();
+  await dialog.getByLabel("Left inset (px)").fill("4");
+  await dialog.getByLabel("Right inset (px)").fill("4");
+  await dialog.getByLabel("Top inset (px)").fill("2");
+  await dialog.getByLabel("Opacity").fill("50");
+  await apply.click();
+  await expect(dialog).toHaveCount(0);
+  const cropped = await loadProject(
+    Uint8Array.from(
+      await download(page, "Save project", info.outputPath("cropped.ops")),
+    ).buffer,
+  );
+  expect(cropped.project.version).toBe(23);
+  const [edited] = cropped.project.markups;
+  expect(edited.imageCrop).toEqual({
+    left: 0.25,
+    top: 0.2,
+    right: 0.75,
+    bottom: 1,
+  });
+  expect(edited.opacity).toBe(0.5);
+  const expected = [
+    { x: 40, y: 110 },
+    { x: 80, y: 110 },
+    { x: 40, y: 70 },
+  ];
+  edited.points.forEach((point, index) => {
+    expect(point.x).toBeCloseTo(expected[index].x, 6);
+    expect(point.y).toBeCloseTo(expected[index].y, 6);
+  });
+  expect(originalImageBytes(cropped.project.imageAssets![id])).toEqual(
+    originalImageBytes(asset),
+  );
+
+  await page.getByTestId("drawing-surface").focus();
+  await page.keyboard.press(undo);
+  const restored = await loadProject(
+    Uint8Array.from(
+      await download(page, "Save project", info.outputPath("restored.ops")),
+    ).buffer,
+  );
+  expect(restored.project.markups).toEqual([mark]);
 });
