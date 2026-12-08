@@ -20,6 +20,10 @@ import { useHandNavigation } from "./viewing/useHandNavigation";
 import type { SnapTarget } from "./viewing/markup-snapping";
 import { liveReadout } from "./viewing/live-readout";
 import {
+  readReadoutSetting,
+  writeReadoutSetting,
+} from "./viewing/readout-setting";
+import {
   applyPanelSizes,
   PanelResizer,
   usePanelSizes,
@@ -538,6 +542,15 @@ export default function App({
     writeListView(localStorage, next);
   };
   const [snapToMarkup, setSnapToMarkup] = useState(false);
+  const [showReadout, setShowReadout] = useState(() =>
+    readReadoutSetting(localStorage),
+  );
+  const toggleReadout = () => {
+    const next = !showReadout;
+    setShowReadout(next);
+    writeReadoutSetting(localStorage, next);
+    setNotice(`Pointer measurement readout ${next ? "on" : "off"}.`);
+  };
   const [snapGuide, setSnapGuide] = useState<SnapTarget | null>(null);
   useLayoutEffect(() => {
     setSnapGuide(null);
@@ -2997,7 +3010,10 @@ export default function App({
   // draft or the moving end of a dragged one. It disappears with the draft, the
   // tool, the pointer leaving the sheet, or the session losing the view.
   const readoutAt =
-    !draft || !measurementKinds.has(draft.kind) || tool === "calibrate"
+    !showReadout ||
+    !draft ||
+    !measurementKinds.has(draft.kind) ||
+    tool === "calibrate"
       ? null
       : vertexTools.has(tool)
         ? hoverPoint
@@ -3318,6 +3334,11 @@ export default function App({
           checked: snapToMarkup,
           disabled: !doc,
           onSelect: toggleSnap,
+        },
+        {
+          label: "Pointer Measurement Readout",
+          checked: showReadout,
+          onSelect: toggleReadout,
         },
         {
           label: "Follow PDF Links",
