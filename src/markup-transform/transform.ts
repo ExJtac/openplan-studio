@@ -14,6 +14,7 @@ import {
   type Project,
 } from "../model";
 import { isTextMarkupKind } from "../text-markup";
+import { turnedTextAngle } from "../text-rotation/geometry";
 import { transformCaptionPlacements } from "../viewing/measurement-captions";
 
 export const transformAnchors = [
@@ -149,8 +150,16 @@ export function transformUpdates(
     y: b * p.x + d * p.y + f,
   });
   for (const m of marks) {
+    // A point Text note reads upright in the view until it is turned.
+    const textAngle =
+      m.kind === "text"
+        ? turnedTextAngle(m.textAngle, map, frame.transform)
+        : undefined;
     const update: Partial<Markup> = {
       ...mapMarkupPoints(m, map),
+      ...((textAngle !== undefined || m.textAngle !== undefined) && {
+        textAngle,
+      }),
       ...(m.captionPlacements && {
         captionPlacements: transformCaptionPlacements(
           m.captionPlacements,

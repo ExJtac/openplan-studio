@@ -283,11 +283,17 @@ test("moving a turned box keeps its angle and points together", () => {
   );
 });
 
-test("rotated boxes need the newest project, clipboard and tool library formats", () => {
+test("rotated boxes need project format 24, clipboard 16 and tool library 15", () => {
   const turned = turn(project(rectangle, textBox, callout), 30);
   const parsed = projectSchema.parse(turned);
-  expect(parsed.version).toBe(24);
+  expect(parsed.version).toBe(25);
   expect(parsed.markups[0].boxAngle).toBeCloseTo(60, 9);
+  // The format that introduced rotated boxes still opens with them.
+  expect(
+    projectSchema
+      .parse({ ...turned, version: 24 })
+      .markups.every(hasBoxRotation),
+  ).toBe(true);
   // Each rotated kind alone is refused by the older project format.
   for (const markup of turned.markups) {
     const older = projectSchema.safeParse({
@@ -305,7 +311,7 @@ test("rotated boxes need the newest project, clipboard and tool library formats"
     ...project(rectangle, textBox, callout),
     version: 23,
   });
-  expect(migrated.version).toBe(24);
+  expect(migrated.version).toBe(25);
   expect(migrated.markups.map((m) => m.points)).toEqual(
     [rectangle, textBox, callout].map((m) => m.points),
   );
@@ -319,7 +325,11 @@ test("rotated boxes need the newest project, clipboard and tool library formats"
     JSON.parse(content).version,
   );
   const clipboard = JSON.parse(content);
-  expect(clipboard.version).toBe(16);
+  expect(clipboard.version).toBe(17);
+  expect(
+    pasteMarkups(JSON.stringify({ ...clipboard, version: 16 }), frame, 0)
+      .markups,
+  ).toHaveLength(3);
   const pasted = pasteMarkups(content, frame, 1).markups;
   expect(pasted).toHaveLength(3);
   expect(pasted[0].boxAngle).toBeCloseTo(60, 9);
@@ -335,7 +345,11 @@ test("rotated boxes need the newest project, clipboard and tool library formats"
   const library = emptyToolLibrary();
   library.sets[0].tools = [saveTool("Turned", turned, turned.markups, frame)];
   const stored = parseToolLibrary(JSON.stringify(library));
-  expect(stored.version).toBe(15);
+  expect(stored.version).toBe(16);
+  expect(
+    parseToolLibrary(JSON.stringify({ ...library, version: 15 })).sets[0]
+      .tools[0].markups,
+  ).toHaveLength(3);
   expect(stored.sets[0].tools[0].markups.every(hasBoxRotation)).toBe(true);
   expect(() =>
     parseToolLibrary(JSON.stringify({ ...library, version: 14 })),
@@ -374,7 +388,8 @@ test("bound annotation metadata carries a turned box and older metadata refuses 
     };
   };
   const current = await build(turned);
-  expect(current.metadata.version).toBe(17);
+  expect(current.metadata.version).toBe(18);
+  expect((await build(turned, 17)).imported.coverage.editable).toBe(1);
   expect(current.imported.coverage.editable).toBe(1);
   expect(current.imported.project.markups[0].boxAngle).toBeCloseTo(60, 9);
   expect(current.imported.project.markups[0].points).toEqual(turned.points);

@@ -27,6 +27,7 @@ import {
 import { arcSvgCommands } from "./viewing/arc-segment";
 import { resolveBoxedText } from "./callout/geometry";
 import { turnedBoxView } from "./box-rotation/geometry";
+import { textViewTurn } from "./text-rotation/geometry";
 import { BoxedTextInk } from "./callout/CalloutShape";
 import { boxedTextMarkup, isBoxedTextKind } from "./callout/markup";
 import {
@@ -246,7 +247,18 @@ export function MarkupShape({
       break;
     case "text":
       shape = (
-        <text x={a.x} y={a.y} fontSize="13" stroke="none" fill={m.color}>
+        <text
+          x={a.x}
+          y={a.y}
+          fontSize="13"
+          stroke="none"
+          fill={m.color}
+          transform={
+            m.textAngle === undefined
+              ? undefined
+              : `rotate(${textViewTurn(m.points[0], m.textAngle, projectPoint)} ${a.x} ${a.y})`
+          }
+        >
           {m.text.split("\n").map((line, i) => (
             <tspan key={i} x={a.x} dy={i ? 17 : 0}>
               {line}

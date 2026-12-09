@@ -27,7 +27,7 @@ test("snaps visible markup features in CSS space and saves only the authored PDF
   expect(raw).not.toHaveProperty("snapToMarkup");
   expect(raw).not.toHaveProperty("snapGuide");
   expect(snapshot.pdf).toEqual(original);
-  expect(snapshot.project.version).toBe(24);
+  expect(snapshot.project.version).toBe(25);
   expect(snapMarkupsAfterReopen(snapshot.project.markups)).toEqual(
     expectedSnapMarkups,
   );

@@ -149,6 +149,9 @@ export async function appendAnnotations(
     // A native Square or Circle is square to the page, so a turned box is
     // carried by its appearance.
     const turnedBox = m.boxAngle !== undefined;
+    // A native FreeText reads along the page, so a turned note is carried by
+    // its appearance as well.
+    const turnedText = m.textAngle !== undefined;
     const appearanceStamp =
       withCutouts ||
       !!wall ||
@@ -156,6 +159,7 @@ export async function appendAnnotations(
       curvedPolylength ||
       boxedText ||
       turnedBox ||
+      turnedText ||
       m.kind === "image";
     const subtype = appearanceStamp ? "Stamp" : subtypes[m.kind];
     let valuesText: string[] = [];
@@ -272,6 +276,8 @@ export async function appendAnnotations(
     if (arc) dict.set(PDFName.of("Name"), PDFName.of("OpenPlanArc"));
     if (turnedBox)
       dict.set(PDFName.of("Name"), PDFName.of("OpenPlanTurnedBox"));
+    if (turnedText)
+      dict.set(PDFName.of("Name"), PDFName.of("OpenPlanTurnedText"));
     if (boxedText)
       dict.set(
         PDFName.of("Name"),
@@ -286,7 +292,7 @@ export async function appendAnnotations(
       dict.set(PDFName.of("Name"), PDFName.of("OpenPlanImage"));
       linkPDFImageAsset(dict, context, id, assets![id]);
     }
-    if (m.kind === "text")
+    if (m.kind === "text" && !turnedText)
       dict.set(
         PDFName.of("DA"),
         PDFString.of(`${color.join(" ")} rg /Helv ${13 / userUnit} Tf`),

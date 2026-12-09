@@ -119,7 +119,7 @@ test("boxes turn to a free angle, reopen turned and export as appearance stamps"
 
   const path = info.outputPath("turned.ops");
   const turned = (await saved(page, path)).project;
-  expect(turned.version).toBe(24);
+  expect(turned.version).toBe(25);
   // 30° clockwise on the sheet leaves the sides 60° from PDF X.
   for (const markup of turned.markups.slice(0, 4)) {
     expect(markup.boxAngle).toBeCloseTo(60, 9);
@@ -166,7 +166,7 @@ test("boxes turn to a free angle, reopen turned and export as appearance stamps"
       JSON.parse(
         stamp.lookup(PDFName.of("OpenPlan"), PDFHexString).decodeText(),
       ).version,
-    ).toBe(17);
+    ).toBe(18);
   }
   expect(names).toEqual([
     "/OpenPlanTurnedBox",

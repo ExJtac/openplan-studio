@@ -43,6 +43,11 @@ import {
   mapBoxAngle,
   storesBoxAngle,
 } from "./box-rotation/geometry";
+import {
+  hasTextAngle,
+  mapTextAngle,
+  textAngleSchema,
+} from "./text-rotation/geometry";
 export const pointSchema = z.object({
   x: z.number().finite(),
   y: z.number().finite(),
@@ -270,6 +275,7 @@ export const markupSchema = z
     imageAssetId: imageAssetIdSchema.optional(),
     imageCrop: imageCropSchema.optional(),
     boxAngle: boxAngleSchema.optional(),
+    textAngle: textAngleSchema.optional(),
     wall: wallDimensionsSchema.optional(),
     cutouts: cuttersSchema.optional(),
     segmentArcs: z
@@ -355,6 +361,12 @@ export const markupSchema = z
         path: ["boxAngle"],
         message:
           "A box angle belongs only to Rectangle, Ellipse, Cloud and Highlight.",
+      });
+    if (m.textAngle !== undefined && m.kind !== "text")
+      ctx.addIssue({
+        code: "custom",
+        path: ["textAngle"],
+        message: "A text angle belongs only to a point Text note.",
       });
     if (m.kind === "wall-area" ? !m.wall : "wall" in m)
       ctx.addIssue({
@@ -597,7 +609,7 @@ const sourceDocumentSchema = z.object({
   digest: z.string().regex(/^[a-f0-9]{64}$/),
   pageCount: z.number().int().positive(),
 });
-const currentProjectVersion = 24;
+const currentProjectVersion = 25;
 const currentProjectSchema = z
   .object({
     format: z.literal("openplan-studio"),
@@ -871,6 +883,16 @@ export const projectSchema = z
       if (value.version === currentProjectVersion) return value;
       const markups =
         "markups" in value && Array.isArray(value.markups) ? value.markups : [];
+      if (markups.some(hasTextAngle)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["markups"],
+          message: "Turned text notes require project format 25.",
+        });
+        return z.NEVER;
+      }
+      if (value.version === 24)
+        return { ...value, version: currentProjectVersion };
       if (markups.some(hasBoxRotation)) {
         ctx.addIssue({
           code: "custom",
@@ -2346,6 +2368,9 @@ export function mapMarkupPoints(markup: Markup, map: (point: Point) => Point) {
           : mapped,
     ...((boxAngle !== undefined || markup.boxAngle !== undefined) && {
       boxAngle,
+    }),
+    ...(markup.textAngle !== undefined && {
+      textAngle: mapTextAngle(markup.textAngle, map),
     }),
     ...(markup.cutouts && {
       cutouts: markup.cutouts.map((cutout) => mapCutoutPoints(cutout, map)),

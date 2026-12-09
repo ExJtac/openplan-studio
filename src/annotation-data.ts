@@ -1,5 +1,6 @@
 import { hasImageCrop } from "./image-markup/geometry";
 import { hasBoxRotation } from "./box-rotation/geometry";
+import { hasTextAngle } from "./text-rotation/geometry";
 import {
   hasImageMarkup,
   collectImageAssets,
@@ -46,7 +47,11 @@ import {
   markupScale,
 } from "./model";
 const metadataKey = PDFName.of("OpenPlan");
-const metadataV16Markup = markupSchema.refine(
+const metadataV17Markup = markupSchema.refine(
+  (m) => !hasTextAngle(m),
+  "Turned text notes require metadata version 18.",
+);
+const metadataV16Markup = metadataV17Markup.refine(
   (m) => !hasBoxRotation(m),
   "Rotated boxes require metadata version 17.",
 );
@@ -115,14 +120,21 @@ const metadataV1 = z
       v.markup.calibration === undefined && v.markup.groupPath === undefined,
     "Version 1 annotations cannot contain calibration snapshots or groups.",
   );
-const metadataV17 = z.object({
+const metadataV18 = z.object({
   format: z.literal("openplan-annotation"),
-  version: z.literal(17),
+  version: z.literal(18),
   markup: markupSchema.refine(
     (m) => m.calibration !== undefined,
     "Annotation calibration snapshot is required.",
   ),
   fingerprint: z.string().regex(/^[a-f0-9]{64}$/),
+});
+const metadataV17 = metadataV18.extend({
+  version: z.literal(17),
+  markup: metadataV17Markup.refine(
+    (m) => m.calibration !== undefined,
+    "Annotation calibration snapshot is required.",
+  ),
 });
 const metadataV16 = metadataV17.extend({
   version: z.literal(16),
@@ -246,6 +258,7 @@ const metadataSchema = z.union([
   metadataV15,
   metadataV16,
   metadataV17,
+  metadataV18,
 ]);
 const contributesScaleEvidence = (kind: Markup["kind"]) =>
   kind !== "image" && kind !== "arc" && !isBoxedTextKind(kind);
@@ -270,7 +283,7 @@ export async function setAnnotationMetadata(
     PDFHexString.fromText(
       JSON.stringify({
         format: "openplan-annotation",
-        version: 17,
+        version: 18,
         markup: {
           ...markup,
           calibration: !contributesScaleEvidence(markup.kind)
