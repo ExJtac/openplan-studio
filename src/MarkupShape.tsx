@@ -26,6 +26,8 @@ import {
 } from "./model";
 import { arcSvgCommands } from "./viewing/arc-segment";
 import { resolveBoxedText } from "./callout/geometry";
+import { turnedBoxView } from "./box-rotation/geometry";
+import { textViewTurn } from "./text-rotation/geometry";
 import { BoxedTextInk } from "./callout/CalloutShape";
 import { boxedTextMarkup, isBoxedTextKind } from "./callout/markup";
 import {
@@ -83,13 +85,19 @@ export function MarkupShape({
   const p = m.points.map(projectPoint),
     a = p[0],
     b = p.at(-1)!;
-  const left = Math.min(a.x, b.x),
-    top = Math.min(a.y, b.y),
-    w = Math.abs(a.x - b.x),
-    h = Math.abs(a.y - b.y);
+  // A turned box is drawn upright at its own origin and then placed.
+  const turned =
+    m.boxAngle === undefined
+      ? undefined
+      : turnedBoxView(m.points, m.boxAngle, projectPoint);
+  const left = turned ? 0 : Math.min(a.x, b.x),
+    top = turned ? 0 : Math.min(a.y, b.y),
+    w = turned ? turned.width : Math.abs(a.x - b.x),
+    h = turned ? turned.height : Math.abs(a.y - b.y);
   const path = p.map((v) => `${v.x},${v.y}`).join(" ");
   const selectionPoints =
-    selected && (m.segmentArcs || isBoxedTextKind(m.kind) || m.kind === "image")
+    selected &&
+    (m.segmentArcs || turned || isBoxedTextKind(m.kind) || m.kind === "image")
       ? markupGeometryPoints(m).map(projectPoint)
       : p;
   let shape;
@@ -187,6 +195,7 @@ export function MarkupShape({
           y={top}
           width={w}
           height={h}
+          transform={turned?.transform}
           fill={style.fill ?? "none"}
           fillOpacity={style.fillOpacity}
         />
@@ -216,6 +225,7 @@ export function MarkupShape({
               .join(" ") +
             " Z"
           }
+          transform={turned?.transform}
           fill={style.fill ?? "none"}
           fillOpacity={style.fillOpacity}
         />
@@ -229,6 +239,7 @@ export function MarkupShape({
           cy={top + h / 2}
           rx={w / 2}
           ry={h / 2}
+          transform={turned?.transform}
           fill={style.fill ?? "none"}
           fillOpacity={style.fillOpacity}
         />
@@ -236,7 +247,18 @@ export function MarkupShape({
       break;
     case "text":
       shape = (
-        <text x={a.x} y={a.y} fontSize="13" stroke="none" fill={m.color}>
+        <text
+          x={a.x}
+          y={a.y}
+          fontSize="13"
+          stroke="none"
+          fill={m.color}
+          transform={
+            m.textAngle === undefined
+              ? undefined
+              : `rotate(${textViewTurn(m.points[0], m.textAngle, projectPoint)} ${a.x} ${a.y})`
+          }
+        >
           {m.text.split("\n").map((line, i) => (
             <tspan key={i} x={a.x} dy={i ? 17 : 0}>
               {line}

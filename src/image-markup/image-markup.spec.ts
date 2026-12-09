@@ -99,7 +99,7 @@ test("places local PNG and mirrored EXIF JPEG, preserves exact originals, and re
   const snapshot = await loadProject(Uint8Array.from(saved).buffer);
   expect(snapshot.pdf).toEqual(bytes);
   const [png, jpeg] = snapshot.project.markups;
-  expect(snapshot.project.version).toBe(23);
+  expect(snapshot.project.version).toBe(25);
   expect(Object.keys(snapshot.project.imageAssets!)).toHaveLength(2);
   for (const [index, mark] of [png, jpeg].entries()) {
     expect(mark.kind).toBe("image");
@@ -158,7 +158,7 @@ test("places local PNG and mirrored EXIF JPEG, preserves exact originals, and re
     expect(
       JSON.parse(stamp.lookup(key, PDFHexString).decodeText()),
     ).toMatchObject({
-      version: 16,
+      version: 18,
       markup: {
         imageAssetId: [png, jpeg][i].imageAssetId,
         calibration: { kind: "imported", scale: null },
@@ -644,7 +644,7 @@ test("Edit image crops by source pixel insets, keeps remaining pixels on paper, 
       await download(page, "Save project", info.outputPath("cropped.ops")),
     ).buffer,
   );
-  expect(cropped.project.version).toBe(23);
+  expect(cropped.project.version).toBe(25);
   const [edited] = cropped.project.markups;
   expect(edited.imageCrop).toEqual({
     left: 0.25,
@@ -772,7 +772,7 @@ test("exports a cropped half-opacity image in both PDF modes and restores it fro
   expect(
     JSON.parse(stamp.lookup(key, PDFHexString).decodeText()),
   ).toMatchObject({
-    version: 16,
+    version: 18,
     markup: { imageAssetId: id, imageCrop: crop, opacity: 0.5 },
   });
   // The whole original travels; the crop only selects pixels.

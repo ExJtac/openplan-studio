@@ -146,12 +146,20 @@ export async function appendAnnotations(
     const arc = m.kind === "arc";
     const boxedText = isBoxedTextKind(m.kind);
     const curvedPolylength = m.kind === "polyline" && !!m.segmentArcs;
+    // A native Square or Circle is square to the page, so a turned box is
+    // carried by its appearance.
+    const turnedBox = m.boxAngle !== undefined;
+    // A native FreeText reads along the page, so a turned note is carried by
+    // its appearance as well.
+    const turnedText = m.textAngle !== undefined;
     const appearanceStamp =
       withCutouts ||
       !!wall ||
       arc ||
       curvedPolylength ||
       boxedText ||
+      turnedBox ||
+      turnedText ||
       m.kind === "image";
     const subtype = appearanceStamp ? "Stamp" : subtypes[m.kind];
     let valuesText: string[] = [];
@@ -252,7 +260,7 @@ export async function appendAnnotations(
     if (m.kind === "pen") dict.set(PDFName.of("InkList"), context.obj([flat]));
     if (m.kind === "arrow")
       dict.set(PDFName.of("LE"), context.obj(["None", "OpenArrow"]));
-    if (m.kind === "cloud")
+    if (m.kind === "cloud" && !turnedBox)
       dict.set(PDFName.of("BE"), context.obj({ S: "C", I: 1 }));
     if (!appearanceStamp && style.fill && style.fillOpacity > 0)
       dict.set(
@@ -266,6 +274,10 @@ export async function appendAnnotations(
     if (withCutouts) dict.set(PDFName.of("Name"), PDFName.of("OpenPlanCutout"));
     if (wall) dict.set(PDFName.of("Name"), PDFName.of("OpenPlanWallArea"));
     if (arc) dict.set(PDFName.of("Name"), PDFName.of("OpenPlanArc"));
+    if (turnedBox)
+      dict.set(PDFName.of("Name"), PDFName.of("OpenPlanTurnedBox"));
+    if (turnedText)
+      dict.set(PDFName.of("Name"), PDFName.of("OpenPlanTurnedText"));
     if (boxedText)
       dict.set(
         PDFName.of("Name"),
@@ -280,12 +292,15 @@ export async function appendAnnotations(
       dict.set(PDFName.of("Name"), PDFName.of("OpenPlanImage"));
       linkPDFImageAsset(dict, context, id, assets![id]);
     }
-    if (m.kind === "text")
+    if (m.kind === "text" && !turnedText)
       dict.set(
         PDFName.of("DA"),
         PDFString.of(`${color.join(" ")} rg /Helv ${13 / userUnit} Tf`),
       );
-    if (["rectangle", "cloud", "highlight", "ellipse"].includes(m.kind)) {
+    if (
+      !turnedBox &&
+      ["rectangle", "cloud", "highlight", "ellipse"].includes(m.kind)
+    ) {
       const px = m.points.map((p) => p.x),
         py = m.points.map((p) => p.y);
       dict.set(

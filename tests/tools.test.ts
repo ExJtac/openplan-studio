@@ -252,7 +252,7 @@ test("portable libraries validate group and calibration semantics, merge without
   writeToolLibrary(storage, merged);
   expect(readToolLibrary(storage)).toEqual(merged);
   for (const invalid of [
-    { ...library, version: 15 },
+    { ...library, version: 17 },
     { ...library, sets: [library.sets[0], library.sets[0]] },
     {
       ...library,
