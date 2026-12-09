@@ -675,3 +675,154 @@ test("Edit image crops by source pixel insets, keeps remaining pixels on paper, 
   );
   expect(restored.project.markups).toEqual([mark]);
 });
+
+test("exports a cropped half-opacity image in both PDF modes and restores it from the editable PDF", async ({
+  page,
+}, info) => {
+  // Left half red, right half blue. The crop keeps only the blue half.
+  const image = new PNG({ width: 16, height: 10 });
+  for (let y = 0; y < 10; y++)
+    for (let x = 0; x < 16; x++)
+      image.data.set(
+        x < 8 ? [213, 33, 41, 255] : [49, 88, 209, 255],
+        (y * 16 + x) * 4,
+      );
+  const original = Uint8Array.from(PNG.sync.write(image));
+  const { id, asset } = await admitImageBytes(original);
+  const crop = { left: 0.5, top: 0, right: 1, bottom: 1 };
+  const pdf = await PDFDocument.create();
+  pdf.addPage([200, 140]);
+  const mark: Markup = {
+    id: "detail",
+    kind: "image",
+    imageAssetId: id,
+    imageCrop: crop,
+    opacity: 0.5,
+    points: [
+      { x: 20, y: 120 },
+      { x: 100, y: 120 },
+      { x: 20, y: 70 },
+    ],
+    page: 0,
+    color: "#000000",
+    width: 0,
+    text: "",
+    author: "",
+    status: "Open",
+    layer: "General",
+    created: "",
+    depthMeters: 0,
+  };
+  const source = info.outputPath("crop-export.ops");
+  await fs.writeFile(
+    source,
+    await saveProject(
+      {
+        ...emptyProject("crop-export.pdf"),
+        markups: [mark],
+        imageAssets: { [id]: asset },
+      },
+      await pdf.save(),
+    ),
+  );
+  await page.goto("/");
+  await page.getByLabel("Open PDF or project").setInputFiles(source);
+  await expect(page.getByTestId("drawing-surface")).toBeVisible();
+  await expect(
+    page.getByTestId("drawing-surface").locator("[data-image-frame] image"),
+  ).toHaveCount(1);
+
+  // Paper points in top-left coordinates of the 200 × 140 pt sheet: two inside
+  // the frame, one beside it and one below it.
+  const paper = page.getByTestId("sheet");
+  const sample = async (name: string) => {
+    const { data, width, height } = PNG.sync.read(
+      await paper.screenshot({ path: info.outputPath(name) }),
+    );
+    return [
+      [30, 45],
+      [90, 45],
+      [130, 45],
+      [60, 100],
+    ].map(([x, y]) => {
+      const offset =
+        (Math.floor((y / 140) * height) * width +
+          Math.floor((x / 200) * width)) *
+        4;
+      return Array.from(data.subarray(offset, offset + 3));
+    });
+  };
+  // Blue at half opacity over white paper; red would show an ignored crop.
+  const blended = [152, 172, 232];
+  const white = [255, 255, 255];
+  const expected = [blended, blended, white, white];
+  (await sample("crop-export-editor.png")).forEach((color, i) =>
+    near(color, expected[i]),
+  );
+
+  const mode = page.getByLabel("PDF export mode");
+  await mode.selectOption("annotations");
+  const annotated = info.outputPath("crop-export-annotations.pdf");
+  const editable = await PDFDocument.load(
+    await download(page, "Export PDF", annotated),
+  );
+  const [stamp] = pdfImageStamps(editable);
+  const key = PDFName.of("OpenPlan"),
+    assetKey = PDFName.of("OpenPlanImageAsset");
+  expect(
+    JSON.parse(stamp.lookup(key, PDFHexString).decodeText()),
+  ).toMatchObject({
+    version: 16,
+    markup: { imageAssetId: id, imageCrop: crop, opacity: 0.5 },
+  });
+  // The whole original travels; the crop only selects pixels.
+  expect(
+    Buffer.from((stamp.lookup(assetKey) as PDFRawStream).getContents()),
+  ).toEqual(Buffer.from(original));
+  stamp.delete(key);
+  const ordinary = info.outputPath("crop-export-ordinary-stamp.pdf");
+  await fs.writeFile(ordinary, await editable.save());
+
+  await mode.selectOption("flattened");
+  const flat = info.outputPath("crop-export-flattened.pdf");
+  const flattened = await PDFDocument.load(
+    await download(page, "Export PDF", flat),
+  );
+  expect(flattened.getPage(0).node.Annots()?.size() ?? 0).toBe(0);
+
+  for (const [path, name] of [
+    [ordinary, "crop-export-ordinary-stamp.pdf"],
+    [flat, "crop-export-flattened.pdf"],
+  ]) {
+    await open(page, path, name);
+    await expect(page.locator(".register tbody tr")).toHaveCount(0);
+    (await sample(name.replace(/\.pdf$/, ".png"))).forEach((color, i) =>
+      near(color, expected[i]),
+    );
+  }
+
+  await open(page, annotated, "crop-export-annotations.pdf");
+  await expect(page.locator(".register tbody tr")).toHaveCount(1);
+  const restored = await loadProject(
+    Uint8Array.from(
+      await download(
+        page,
+        "Save project",
+        info.outputPath("crop-export-restored.ops"),
+      ),
+    ).buffer,
+  );
+  const [reopened] = restored.project.markups;
+  expect(reopened.imageCrop).toEqual(crop);
+  expect(reopened.opacity).toBe(0.5);
+  reopened.points.forEach((point, index) => {
+    expect(point.x).toBeCloseTo(mark.points[index].x, 6);
+    expect(point.y).toBeCloseTo(mark.points[index].y, 6);
+  });
+  expect(originalImageBytes(restored.project.imageAssets![id])).toEqual(
+    originalImageBytes(asset),
+  );
+  (await sample("crop-export-restored.png")).forEach((color, i) =>
+    near(color, expected[i]),
+  );
+});
