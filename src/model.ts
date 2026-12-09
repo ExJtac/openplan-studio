@@ -2080,49 +2080,91 @@ function quantityStatus(kind: Kind, quantity?: Quantity | null) {
     ? "Approximate (curved Polylength)"
     : "Approximate (ellipse cutout)";
 }
-export function markupCSV(project: Project): string {
-  const rows = [
-    [
-      "Page",
-      "Type",
-      "Label / comment",
-      "Value",
-      "Unit",
-      "Author",
-      "Status",
-      "Layer",
-      "Created",
-      "Subject",
-      "Calibration",
-      "Quantity status",
-      ...curveBoundsColumns,
-    ],
-    ...includedMarkups(project).map((m) => {
-      const { quantity: v, issue } = resolveMeasurement(
-        m,
-        project.scales[m.page],
-      );
-      return [
-        pageNumber(project, m.page),
-        m.kind,
-        m.text,
-        v?.value ?? "",
-        v?.unit ?? "",
-        m.author,
-        m.status,
-        m.layer,
-        m.created,
-        m.subject ?? "",
-        measurementKinds.has(m.kind) && m.kind !== "count"
-          ? calibrationDescription(m, project.scales[m.page])
-          : "",
-        issue?.reason ?? quantityStatus(m.kind, v),
-        v?.curveBounds?.below ?? "",
-        v?.curveBounds?.above ?? "",
-      ];
+/** Column groups of the markup register; the Markups list uses the same ids. */
+export type MarkupColumn =
+  | "subject"
+  | "page"
+  | "measurement"
+  | "comment"
+  | "author"
+  | "date"
+  | "status"
+  | "layer";
+type MarkupField = {
+  column: MarkupColumn;
+  title: string;
+  value: (
+    m: Markup,
+    project: Project,
+    resolved: ReturnType<typeof resolveMeasurement>,
+  ) => unknown;
+};
+/** Register fields in their fixed export order. */
+const markupFields: MarkupField[] = [
+  { column: "page", title: "Page", value: (m, p) => pageNumber(p, m.page) },
+  { column: "subject", title: "Type", value: (m) => m.kind },
+  { column: "comment", title: "Label / comment", value: (m) => m.text },
+  {
+    column: "measurement",
+    title: "Value",
+    value: (_m, _p, r) => r.quantity?.value ?? "",
+  },
+  {
+    column: "measurement",
+    title: "Unit",
+    value: (_m, _p, r) => r.quantity?.unit ?? "",
+  },
+  { column: "author", title: "Author", value: (m) => m.author },
+  { column: "status", title: "Status", value: (m) => m.status },
+  { column: "layer", title: "Layer", value: (m) => m.layer },
+  { column: "date", title: "Created", value: (m) => m.created },
+  { column: "subject", title: "Subject", value: (m) => m.subject ?? "" },
+  {
+    column: "measurement",
+    title: "Calibration",
+    value: (m, p) =>
+      measurementKinds.has(m.kind) && m.kind !== "count"
+        ? calibrationDescription(m, p.scales[m.page])
+        : "",
+  },
+  {
+    column: "measurement",
+    title: "Quantity status",
+    value: (m, _p, r) => r.issue?.reason ?? quantityStatus(m.kind, r.quantity),
+  },
+  {
+    column: "measurement",
+    title: curveBoundsColumns[0],
+    value: (_m, _p, r) => r.quantity?.curveBounds?.below ?? "",
+  },
+  {
+    column: "measurement",
+    title: curveBoundsColumns[1],
+    value: (_m, _p, r) => r.quantity?.curveBounds?.above ?? "",
+  },
+];
+/**
+ * The markup register as CSV. Without arguments it holds every included markup
+ * and every field. `markups` gives the rows in the order to write them.
+ * `columns` keeps only the fields of those column groups. Fields never change
+ * their relative order, so a consumer can rely on it. Quantities are always the
+ * unrounded values with their units.
+ */
+export function markupCSV(
+  project: Project,
+  markups: readonly Markup[] = includedMarkups(project),
+  columns?: readonly MarkupColumn[],
+): string {
+  const fields = columns
+    ? markupFields.filter((field) => columns.includes(field.column))
+    : markupFields;
+  return csvRows([
+    fields.map((field) => field.title),
+    ...markups.map((m) => {
+      const resolved = resolveMeasurement(m, project.scales[m.page]);
+      return fields.map((field) => field.value(m, project, resolved));
     }),
-  ];
-  return csvRows(rows);
+  ]);
 }
 
 export type QuantityTotal = {

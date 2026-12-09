@@ -126,6 +126,50 @@ describe("editable project boundary", () => {
     expect(csv).toContain('"\'=SUM(1,2)"');
     expect(csv).toContain('"a""b"');
   });
+  it("writes the register for the given rows and column groups in a fixed field order", () => {
+    const p = emptyProject("test.pdf");
+    p.scales[0] = { metersPerPoint: 0.01, unit: "m", label: "Plan" };
+    const first = {
+        ...m("length", [
+          { x: 0, y: 0 },
+          { x: 100, y: 0 },
+        ]),
+        text: "First",
+        subject: "Duct",
+      },
+      second = { ...m("count", [{ x: 0, y: 0 }]), text: "Second" };
+    p.markups = [first, second];
+    const lines = (csv: string) =>
+      csv.split("\r\n").map((line) => line.slice(1, -1).split('","'));
+    // Every field and every included markup by default.
+    const full = lines(markupCSV(p));
+    expect(full[0].slice(0, 5)).toEqual([
+      "Page",
+      "Type",
+      "Label / comment",
+      "Value",
+      "Unit",
+    ]);
+    expect(full).toHaveLength(3);
+    expect(full[0]).toHaveLength(14);
+    const chosen = lines(markupCSV(p, [second, first], ["comment", "subject"]));
+    expect(chosen).toEqual([
+      ["Type", "Label / comment", "Subject"],
+      ["count", "Second", ""],
+      ["length", "First", "Duct"],
+    ]);
+    // A measurement group carries the unrounded quantity and its evidence.
+    const measured = lines(markupCSV(p, [first], ["measurement"]));
+    expect(measured[0].slice(0, 4)).toEqual([
+      "Value",
+      "Unit",
+      "Calibration",
+      "Quantity status",
+    ]);
+    expect(Number(measured[1][0])).toBeCloseTo(1, 12);
+    expect(measured[1][1]).toBe("m");
+    expect(markupCSV(p, [], ["page"])).toBe('"Page"');
+  });
   it("rejects malformed or nonexistent caption placements without discarding them", () => {
     const project = emptyProject("captions.pdf");
     const markup = m("polyline", [

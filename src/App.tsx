@@ -2001,7 +2001,30 @@ export default function App({
     });
   const exportCSV = () =>
     void run("Exporting markup register…", async () => {
-      await saveFile(markupCSV(project), "markup-register.csv", "text/csv");
+      // The register follows the Markups list: its filter, order and columns.
+      const saved = await saveFile(
+        markupCSV(
+          project,
+          listRows,
+          shownColumns.map((c) => c.id),
+        ),
+        "markup-register.csv",
+        "text/csv",
+      );
+      if (!saved) return;
+      const total = includedMarkups(project).length,
+        hidden = listColumns.length - shownColumns.length;
+      setNotice(
+        `Markups CSV exported: ${
+          listRows.length === total
+            ? `${total} ${total === 1 ? "markup" : "markups"}`
+            : `${listRows.length} of ${total} markups (filtered)`
+        }${listView.sort ? ", in list order" : ""}${
+          hidden
+            ? `, ${hidden} hidden ${hidden === 1 ? "column" : "columns"} left out`
+            : ""
+        }.`,
+      );
     });
   const updateLibrary = (next: ToolLibrary) => {
     if (libraryPending)

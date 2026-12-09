@@ -143,4 +143,62 @@ test("the Markups list sorts, chooses columns and sets status for the selection 
   await expect(header("DATE")).toHaveAttribute("aria-sort", "ascending");
   await expect(header("LAYER")).toHaveCount(0);
   await expect(comments()).toHaveText(["Wall", "Beam", "Door"]);
+
+  // The CSV register follows the list: shown columns, sort order and filter.
+  const register = async () => {
+    const pending = page.waitForEvent("download");
+    await list.getByRole("button", { name: "CSV", exact: true }).click();
+    const target = info.outputPath("register.csv");
+    await (await pending).saveAs(target);
+    return (await fs.readFile(target, "utf8"))
+      .split("\r\n")
+      .map((line) => line.slice(1, -1).split('","'));
+  };
+  let csv = await register();
+  // Fields keep their fixed order; only the hidden Layer column is left out.
+  expect(csv[0]).toEqual([
+    "Page",
+    "Type",
+    "Label / comment",
+    "Value",
+    "Unit",
+    "Author",
+    "Status",
+    "Created",
+    "Subject",
+    "Calibration",
+    "Quantity status",
+    "Curve bound below estimate before rounding (in Unit)",
+    "Curve bound above estimate before rounding (in Unit)",
+  ]);
+  const comment = csv[0].indexOf("Label / comment"),
+    value = csv[0].indexOf("Value");
+  expect(csv.slice(1).map((row) => row[comment])).toEqual([
+    "Wall",
+    "Beam",
+    "Door",
+  ]);
+  // Quantities stay numeric and unrounded whatever the list displays.
+  expect(Number(csv[1][value])).toBeCloseTo(3, 9);
+  expect(csv[1][value + 1]).toBe("m");
+  await expect(page.locator(".statusbar")).toContainText(
+    "Markups CSV exported: 3 markups, in list order, 1 hidden column left out.",
+  );
+
+  await list.getByLabel("Filter markups").fill("kim");
+  await expect(comments()).toHaveText(["Beam", "Door"]);
+  await list.getByText("Columns", { exact: true }).click();
+  await list.getByLabel("Show Measurement column").uncheck();
+  await list.getByLabel("Show Type / subject column").uncheck();
+  await list.getByText("Columns", { exact: true }).click();
+  csv = await register();
+  expect(csv).toEqual([
+    ["Page", "Label / comment", "Author", "Status", "Created"],
+    ["2", "Beam", "Kim", "Open", "2026-12-02"],
+    ["1", "Door", "Kim", "Open", "2026-12-03"],
+  ]);
+  await expect(page.locator(".statusbar")).toContainText(
+    "Markups CSV exported: 2 of 3 markups (filtered), in list order, 3 hidden columns left out.",
+  );
+  await expect(undo).toBeDisabled();
 });
