@@ -1,19 +1,30 @@
 import { listViewFrom, type ListView } from "../markups-list/list-view";
+import {
+  defaultDock,
+  defaultShown,
+  dockFrom,
+  shownFrom,
+  type PanelDock,
+  type ShownPanels,
+} from "./panel-dock";
 import { panelSizesFrom, type PanelSizes } from "./panel-sizes";
 
-export const leftTabs = ["pages", "bookmarks", "layers", "tools"] as const;
-export type LeftTab = (typeof leftTabs)[number];
+/** Profiles saved before panels could move name only the open left tab. */
+const leftTabs = ["pages", "bookmarks", "layers", "tools"] as const;
+type LeftTab = (typeof leftTabs)[number];
 export const panelFlags = ["left", "right", "markups", "status"] as const;
 export type PanelVisibility = Record<(typeof panelFlags)[number], boolean>;
 
 /**
- * The parts of the workspace a profile keeps: which panels are open, the left
- * tab, panel sizes and the Markups list presentation. It is workspace view
- * state: never part of a project, a document session or editing undo.
+ * The parts of the workspace a profile keeps: which sides are open, where each
+ * panel is docked, the panel each side shows, panel sizes and the Markups list
+ * presentation. It is workspace view state: never part of a project, a
+ * document session or editing undo.
  */
 export type WorkspaceLayout = {
   panels: PanelVisibility;
-  tab: LeftTab;
+  dock: PanelDock;
+  shown: ShownPanels;
   sizes: PanelSizes;
   list: ListView;
 };
@@ -33,15 +44,25 @@ const sameName = (a: string, b: string) =>
 
 function layoutFrom(value: unknown): WorkspaceLayout | null {
   if (!value || typeof value !== "object") return null;
-  const { panels, tab, sizes, list } = value as Record<string, unknown>;
+  const { panels, tab, dock, shown, sizes, list } = value as Record<
+    string,
+    unknown
+  >;
   if (!panels || typeof panels !== "object") return null;
   const flags = panels as Record<string, unknown>;
   if (!panelFlags.every((flag) => typeof flags[flag] === "boolean"))
     return null;
-  if (!leftTabs.includes(tab as LeftTab)) return null;
+  // An earlier profile has no dock: every panel was on its default side.
+  const validDock = dock === undefined ? defaultDock : dockFrom(dock);
+  const validShown =
+    shown !== undefined
+      ? shownFrom(shown)
+      : leftTabs.includes(tab as LeftTab)
+        ? { ...defaultShown, left: tab as LeftTab }
+        : null;
   const validSizes = panelSizesFrom(sizes),
     validList = listViewFrom(list);
-  if (!validSizes || !validList) return null;
+  if (!validDock || !validShown || !validSizes || !validList) return null;
   return {
     panels: {
       left: flags.left as boolean,
@@ -49,7 +70,8 @@ function layoutFrom(value: unknown): WorkspaceLayout | null {
       markups: flags.markups as boolean,
       status: flags.status as boolean,
     },
-    tab: tab as LeftTab,
+    dock: validDock,
+    shown: validShown,
     sizes: validSizes,
     list: validList,
   };

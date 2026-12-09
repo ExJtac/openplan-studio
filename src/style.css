@@ -1321,7 +1321,7 @@ td:first-child {
   padding: 3px;
   cursor: pointer;
 }
-.register tbody {
+.markups-table tbody {
   user-select: none;
 }
 

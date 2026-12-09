@@ -28,8 +28,29 @@ import {
   useWorkspaceProfiles,
   WorkspaceProfilesDialog,
 } from "./shell/WorkspaceProfilesDialog";
-import type { LeftTab, WorkspaceProfile } from "./shell/workspace-profiles";
-import { defaultPanelSizes, panelSides } from "./shell/panel-sizes";
+import type { WorkspaceProfile } from "./shell/workspace-profiles";
+import {
+  activePanels,
+  defaultDock,
+  defaultShown,
+  dockedPanels,
+  panelLabels,
+  sideLabels,
+  type ShownPanels,
+} from "./shell/panel-dock";
+import {
+  applyPanelDock,
+  ArrangePanelsDialog,
+  DockTargets,
+  movePanel,
+  panelDragType,
+  usePanelDock,
+} from "./shell/PanelDock";
+import {
+  defaultPanelSizes,
+  panelSides,
+  type PanelSide,
+} from "./shell/panel-sizes";
 import {
   cycleSort,
   listColumns,
@@ -146,7 +167,9 @@ import {
   useMemo,
   useRef,
   useState,
+  Fragment,
   type CSSProperties,
+  type ReactNode,
 } from "react";
 import type { PageViewport, PDFDocumentProxy } from "pdfjs-dist";
 import {
@@ -372,6 +395,8 @@ function fitArcPlacement(draft: Markup, end: Point): Markup | null {
     : null;
 }
 
+/** The visibility flag of each side; the bottom side keeps its first name. */
+const sideFlags = { left: "left", right: "right", bottom: "markups" } as const;
 const colors = [
   "#d94841",
   "#d9931c",
@@ -581,8 +606,13 @@ export default function App({
       : scaleScopeValue.startsWith("region:")
         ? { kind: "region", id: scaleScopeValue.slice(7) }
         : { kind: "auto" };
-  const [filter, setFilter] = useState(""),
-    [tab, setTab] = useState<LeftTab>("pages");
+  const [filter, setFilter] = useState("");
+  const dock = usePanelDock();
+  // The panel each side prefers; the dock decides whether it can show there.
+  const [shownPanels, setShownPanels] = useState<ShownPanels>(defaultShown);
+  const activePanel = activePanels(dock, shownPanels);
+  const [draggedPanel, setDraggedPanel] = useState<PanelName>();
+  const [arrangeOpen, setArrangeOpen] = useState(false);
   const [searchFocus, setSearchFocus] = useState(0);
   const [panels, setPanels] = useState({
     left: true,
@@ -597,25 +627,35 @@ export default function App({
   // A profile restores view state only: it never enters editing undo.
   const applyProfile = (profile: WorkspaceProfile) => {
     setPanels(profile.panels);
-    setTab(profile.tab);
+    applyPanelDock(profile.dock);
+    setShownPanels(profile.shown);
     applyPanelSizes(profile.sizes);
     setListView(profile.list);
     setNotice(`Workspace profile “${profile.name}” applied.`);
   };
   const center = useRef<HTMLElement>(null);
-  // Menu and keyboard chords collapse the open left tab; a rail click always
-  // opens its tab, so repeating the click never hides the content.
+  const sideOpen = (side: PanelSide) =>
+    panels[sideFlags[side]] && !!activePanel[side];
+  const panelOpen = (name: PanelName) =>
+    panels[sideFlags[dock[name]]] && activePanel[dock[name]] === name;
+  const revealPanel = (name: PanelName, side = dock[name]) => {
+    setShownPanels((value) => ({ ...value, [side]: name }));
+    setPanels((value) => ({ ...value, [sideFlags[side]]: true }));
+  };
+  // Menu and keyboard chords collapse an open panel. A rail click does so only
+  // for a panel alone on its side, so repeating the click on a shared side
+  // never hides the content.
   const showPanel = (name: PanelName, collapse = true) => {
-    if (name === "properties")
-      setPanels((value) => ({ ...value, right: !value.right }));
-    else if (name === "markups")
-      setPanels((value) => ({ ...value, markups: !value.markups }));
-    else if (collapse && panels.left && tab === name)
-      setPanels((value) => ({ ...value, left: false }));
-    else {
-      setTab(name);
-      setPanels((value) => ({ ...value, left: true }));
-    }
+    if (collapse && panelOpen(name))
+      setPanels((value) => ({ ...value, [sideFlags[dock[name]]]: false }));
+    else revealPanel(name);
+  };
+  // Docking is workspace view state: it never enters editing undo.
+  const dockPanel = (name: PanelName, side: PanelSide) => {
+    if (dock[name] === side) return;
+    movePanel(name, side);
+    revealPanel(name, side);
+    setNotice(`${panelLabels[name]} docked ${sideLabels[side].toLowerCase()}.`);
   };
   const togglePanels = () =>
     setPanels((value) => {
@@ -623,8 +663,7 @@ export default function App({
       return { ...value, left: shown, right: shown, markups: shown };
     });
   const openSearch = () => {
-    setTab("pages");
-    setPanels((value) => ({ ...value, left: true }));
+    revealPanel("pages");
     setSearchFocus((value) => value + 1);
   };
   const [searchHighlights, setSearchHighlights] =
@@ -3218,19 +3257,19 @@ export default function App({
         ).map(([name, label]) => ({
           label,
           shortcut: `Alt+${panelChords[name]}`,
-          checked: panels.left && tab === name,
+          checked: panelOpen(name),
           onSelect: () => showPanel(name),
         })),
         {
           label: "Properties",
           shortcut: `Alt+${panelChords.properties}`,
-          checked: panels.right,
+          checked: panelOpen("properties"),
           onSelect: () => showPanel("properties"),
         },
         {
           label: "Markups List",
           shortcut: `Alt+${panelChords.markups}`,
-          checked: panels.markups,
+          checked: panelOpen("markups"),
           onSelect: () => showPanel("markups"),
         },
         {
@@ -3248,6 +3287,7 @@ export default function App({
           shortcut: "Shift+F4",
           onSelect: togglePanels,
         },
+        { label: "Arrange Panels…", onSelect: () => setArrangeOpen(true) },
         "separator",
         {
           label: "Snap to Markup",
@@ -3383,6 +3423,852 @@ export default function App({
       ],
     },
   ];
+  // Each panel builds its content where it is docked, so only shown panels
+  // are rendered. Content keeps its own classes on every side.
+  const panelBody: Record<PanelName, () => ReactNode> = {
+    tools: () => (
+      <ToolChest
+        library={library}
+        error={libraryError}
+        recent={recentTools}
+        pending={libraryPending}
+        repeat={repeatTool}
+        busy={!!busy}
+        canSave={!!selectedMarkups.length}
+        activeId={activeSaved?.tool.id}
+        onChange={updateLibrary}
+        onSave={saveSelectionTool}
+        onUse={useSavedTool}
+        onRepeat={setRepeatTool}
+        onClearRecent={() => setRecentTools({ tools: [] })}
+        onBaseline={setToolBaseline}
+        onExport={(name, content) =>
+          void run("Exporting tools…", async () => {
+            if (await saveFile(content, name, "application/json"))
+              setNotice("Tool library exported.");
+          })
+        }
+        onImport={importTools}
+        onReset={resetTools}
+        onRecover={() =>
+          void run("Recovering stored library…", async () => {
+            const raw = localStorage.getItem(toolLibraryKey);
+            if (raw === null)
+              throw new Error("No stored library is available to download.");
+            await saveFile(
+              raw,
+              "OpenPlan-library-recovery.optools.json",
+              "application/json",
+            );
+          })
+        }
+        onError={reportError}
+      />
+    ),
+    pages: () => (
+      <>
+        <div className="panel-heading">
+          DOCUMENT <span>{pages.length} pages</span>
+        </div>
+        {doc && (
+          <button
+            className="organize-button"
+            disabled={!!busy}
+            onClick={() => {
+              setSelected([]);
+              setWorkingDraft(null);
+              setOrganizerOpen(true);
+            }}
+          >
+            Organize sheets
+          </button>
+        )}
+        {doc && (
+          <button
+            className="organize-button"
+            disabled={!!busy}
+            onClick={() => setSourcesOpen(true)}
+          >
+            Source files
+          </button>
+        )}
+        {doc && bytes && (
+          <button
+            className="organize-button"
+            disabled={!!busy}
+            onClick={() => {
+              setWorkingDraft(null);
+              setSelected([]);
+              setCropSession({ base: capture(), page });
+            }}
+          >
+            Crop current sheet
+          </button>
+        )}
+        <div className="page-list">
+          {doc ? (
+            pages.map((i, position) => (
+              <button
+                key={i}
+                className={"page-card " + (page === i ? "selected" : "")}
+                onClick={() => switchPage(i)}
+              >
+                <PageThumbnail
+                  doc={doc}
+                  index={i}
+                  rotation={project.rotations[i] ?? 0}
+                />
+                <span>Sheet {String(position + 1).padStart(2, "0")}</span>
+                {project.sourceDocuments && (
+                  <small
+                    className="sheet-source"
+                    title={sourcePageDescription(project, i)}
+                  >
+                    {sourcePageDescription(project, i)}
+                  </small>
+                )}
+                <small>
+                  {project.markups.filter((m) => m.page === i).length} markups
+                </small>
+              </button>
+            ))
+          ) : (
+            <p className="empty-side">
+              Your drawing sheets
+              <br />
+              will appear here.
+            </p>
+          )}
+        </div>
+        {doc && (
+          <PDFSearchPanel
+            doc={doc}
+            pages={pages}
+            onNavigate={switchPage}
+            onHighlights={setSearchHighlights}
+            focusRequest={searchFocus}
+          />
+        )}
+      </>
+    ),
+    bookmarks: () =>
+      bytes && doc ? (
+        <BookmarkPanel
+          inventory={navigationSource.bookmarks}
+          error={navigationSource.error}
+          project={project}
+          page={page}
+          onNavigate={followDestination}
+          onEdit={() => openNavigationEditor("bookmark")}
+          disabled={!!busy || navigation.loading}
+        />
+      ) : (
+        <p className="empty-side">Open a PDF to view its bookmarks.</p>
+      ),
+    layers: () => (
+      <div className="layer-list">
+        <p>Visible layers appear in PDF exports.</p>
+        {layers.map((l) => (
+          <label key={l}>
+            <input
+              type="checkbox"
+              checked={!project.hiddenLayers.includes(l)}
+              onChange={(e) =>
+                change({
+                  ...project,
+                  hiddenLayers: e.target.checked
+                    ? project.hiddenLayers.filter((x) => x !== l)
+                    : [...project.hiddenLayers, l],
+                })
+              }
+            />
+            {l}
+            <small>{project.markups.filter((m) => m.layer === l).length}</small>
+          </label>
+        ))}
+      </div>
+    ),
+    properties: () => (
+      <>
+        <div className="panel-title">
+          {selected.length > 1
+            ? `${selected.length} selected`
+            : selectedMarkup
+              ? "Markup properties"
+              : "Tool properties"}
+          <span>
+            {selectedMarkup
+              ? "Selected"
+              : (tools.find((t) => t[0] === tool)?.[1] ?? "Calibrate")}
+          </span>
+        </div>
+        {doc && tool === "image" && (
+          <div className="properties">
+            <button
+              disabled={!!busy}
+              onClick={() => imageInput.current?.click()}
+            >
+              {placingImage ? "Choose another image" : "Choose image"}
+            </button>
+            <input
+              ref={imageInput}
+              type="file"
+              aria-label="Choose local PNG or JPEG"
+              accept="image/png,image/jpeg,.png,.jpg,.jpeg"
+              hidden
+              onChange={(event) => {
+                const file = event.currentTarget.files?.[0];
+                event.currentTarget.value = "";
+                if (file) chooseImage(file);
+              }}
+            />
+          </div>
+        )}
+        {doc && fixedPlacement(tool) && (tool !== "image" || placingImage) && (
+          <output
+            aria-label={`${tool === "arc" ? "Arc" : tool === "image" ? "Image" : boxedTextLabel[tool]} placement`}
+            className="properties staged-placement"
+          >
+            <strong>
+              {
+                placementSteps[tool][
+                  draft?.kind === tool ? draft.points.length : 0
+                ]
+              }
+            </strong>
+            {placementError && <span role="alert">{placementError}</span>}
+          </output>
+        )}
+        {tool === "snapshot" ? (
+          <SnapshotProperties
+            options={snapshotOptions}
+            area={activeSnapshot?.area}
+            preparing={preparingSnapshot}
+            placing={!!activeSnapshot?.placing}
+            busy={!!busy}
+            onOptions={(options) => {
+              if (busyRef.current) return;
+              setSnapshotOptions(options);
+              setSnapshotRegion((region) =>
+                region ? { owner: region.owner, area: region.area } : null,
+              );
+            }}
+            onCopy={() => prepareSnapshot("copy")}
+            onPlace={() => prepareSnapshot("place")}
+            onCancel={cancelSnapshot}
+          />
+        ) : selectedMarkups.length > 1 ? (
+          <MultiMarkupProperties
+            marks={selectedMarkups}
+            onEdit={editSelection}
+          />
+        ) : (
+          <div className="properties">
+            {selectedMarkup?.kind === "image" && (
+              <button onClick={openImageEditor} disabled={!!busy || !paperView}>
+                Edit image
+              </button>
+            )}
+            {selectedMarkup?.kind !== "image" && tool !== "image" && (
+              <>
+                <label>Color</label>
+                <div className="swatches">
+                  {colors.map((c) => (
+                    <button
+                      key={c}
+                      aria-label={`Color ${c}`}
+                      className={
+                        (selectedMarkup?.color ?? color) === c ? "chosen" : ""
+                      }
+                      style={{ background: c }}
+                      onClick={() => {
+                        setColor(c);
+                        edit({ color: c });
+                      }}
+                    />
+                  ))}
+                </div>
+              </>
+            )}
+            <div className="field-row">
+              {selectedMarkup?.kind !== "image" && tool !== "image" && (
+                <label>
+                  Line weight
+                  <select
+                    aria-label="Line weight"
+                    value={selectedMarkup?.width ?? width}
+                    onChange={(e) => {
+                      setWidth(Number(e.target.value));
+                      edit({ width: Number(e.target.value) });
+                    }}
+                  >
+                    {selectedMarkup &&
+                      ![1, 2, 3, 4, 6].includes(selectedMarkup.width) && (
+                        <option value={selectedMarkup.width}>
+                          {selectedMarkup.width} pt
+                        </option>
+                      )}
+                    {[1, 2, 3, 4, 6].map((n) => (
+                      <option key={n} value={n}>
+                        {n} pt
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
+              <label>
+                Status
+                <select
+                  value={selectedMarkup?.status ?? "Open"}
+                  disabled={!selectedMarkup}
+                  onChange={(e) =>
+                    edit({ status: e.target.value as Markup["status"] })
+                  }
+                >
+                  {["Open", "Accepted", "Rejected", "Resolved"].map((s) => (
+                    <option key={s}>{s}</option>
+                  ))}
+                </select>
+              </label>
+            </div>
+            <label>
+              Subject
+              <input
+                value={selectedMarkup?.subject ?? subject}
+                onChange={(e) => {
+                  setSubject(e.target.value);
+                  edit({ subject: e.target.value });
+                }}
+              />
+            </label>
+            {selectedBoxedText ? (
+              <BoxedTextProperties
+                entry={selectedBoxedText}
+                view={paperView}
+                disabled={!!busy || !paperView}
+                onEdit={() => openBoxedTextDialog(selectedBoxedText, false)}
+              />
+            ) : (
+              !isBoxedTextKind(tool) && (
+                <label>
+                  Label / comment
+                  <textarea
+                    aria-label="Label / comment"
+                    value={selectedMarkup?.text ?? comment}
+                    onChange={(e) => {
+                      setComment(e.target.value);
+                      edit({ text: e.target.value });
+                    }}
+                    rows={3}
+                  />
+                </label>
+              )
+            )}
+            {selectedMarkup && hasMeasurementCaptions(selectedMarkup.kind) && (
+              <MeasurementCaptionProperties
+                markup={selectedMarkup}
+                view={paperView}
+                selection={
+                  captionSelection?.id === selectedMarkup.id
+                    ? captionSelection.target
+                    : "total"
+                }
+                onSelect={(target) =>
+                  setCaptionSelection({ id: selectedMarkup.id, target })
+                }
+                onEdit={edit}
+              />
+            )}
+            {(selectedMarkup?.kind === "polyline" ||
+              selectedMarkup?.kind === "arc") && (
+              <CurvedPolylengthProperties
+                key={`segments-${selectedMarkup.id}`}
+                surface={drawingSurface}
+                markup={selectedMarkup}
+                pageScale={project.scales[page]}
+                disabled={!!busy}
+                segment={selectedSegment}
+                drawing={
+                  activeArcDraft
+                    ? {
+                        pinned: !!activeArcDraft.pinned,
+                        valid: !!pinnedArc,
+                        preview: arcPreview,
+                      }
+                    : undefined
+                }
+                onSelect={(index) =>
+                  setSegmentSelection(
+                    index === undefined
+                      ? null
+                      : { parent: selectedMarkup.id, index },
+                  )
+                }
+                onBegin={beginArc}
+                onApply={applyArc}
+                onCancel={cancelArc}
+                onRestore={restoreStraightSegment}
+              />
+            )}
+            {selectedMarkup?.kind === "polyline" && (
+              <RiseDropProperties
+                key={selectedMarkup.id}
+                markup={selectedMarkup}
+                pageScale={project.scales[page]}
+                disabled={!!busy}
+                onApply={(meters) => {
+                  if (busyRef.current) return false;
+                  if (meters !== (selectedMarkup.riseDropMeters ?? 0))
+                    edit({ riseDropMeters: meters || undefined });
+                  return true;
+                }}
+              />
+            )}
+            {selectedMarkup?.kind === "wall-area" && (
+              <WallAreaProperties
+                markup={selectedMarkup}
+                pageScale={project.scales[page]}
+                disabled={!!busy || !!draft}
+                onEdit={openWallDimensions}
+              />
+            )}
+            {selectedMarkup && supportsCutouts(selectedMarkup.kind) && (
+              <CutoutProperties
+                key={selectedMarkup.id}
+                markup={selectedMarkup}
+                pageScale={project.scales[page]}
+                disabled={!!busy}
+                drawing={activeCutoutDraft ?? undefined}
+                selected={selectedCutout}
+                onBegin={(kind) => beginCutout(selectedMarkup, kind)}
+                onFinish={finishCutout}
+                onCancel={cancelCutout}
+                onSelect={(index) =>
+                  setCutoutSelection(
+                    index === undefined
+                      ? null
+                      : { parent: selectedMarkup.id, index },
+                  )
+                }
+                onRemove={() =>
+                  selectedCutout !== undefined &&
+                  removeCutout(selectedMarkup, selectedCutout)
+                }
+              />
+            )}
+            <label>
+              Author
+              <input
+                value={selectedMarkup?.author ?? author}
+                onChange={(e) => {
+                  setAuthor(e.target.value);
+                  edit({ author: e.target.value });
+                }}
+              />
+            </label>
+            <label>
+              Layer
+              <input
+                value={selectedMarkup?.layer ?? layer}
+                onChange={(e) => {
+                  setLayer(e.target.value);
+                  edit({ layer: e.target.value });
+                }}
+              />
+            </label>
+            {(tool === "volume" || selectedMarkup?.kind === "volume") && (
+              <label>
+                Depth units
+                <select
+                  aria-label="Depth units"
+                  value={depthUnit}
+                  onChange={(e) => setDepthUnit(e.target.value as Unit)}
+                >
+                  <option value="ft">Feet</option>
+                  <option value="in">Inches</option>
+                  <option value="m">Meters</option>
+                  <option value="mm">Millimeters</option>
+                </select>
+              </label>
+            )}
+            {(tool === "volume" || selectedMarkup?.kind === "volume") && (
+              <label>
+                Depth ({depthUnit})
+                <input
+                  type="number"
+                  min="0"
+                  step="0.1"
+                  value={
+                    selectedMarkup
+                      ? selectedMarkup.depthMeters / units[depthUnit]
+                      : depth
+                  }
+                  onChange={(e) => {
+                    const d = Number(e.target.value);
+                    if (Number.isFinite(d) && d >= 0) {
+                      setDepth(d);
+                      edit({
+                        depthMeters: d * units[depthUnit],
+                      });
+                    }
+                  }}
+                />
+              </label>
+            )}
+            {selectedMarkup && (
+              <button onClick={duplicate}>
+                <Copy size={14} />
+                Duplicate markup
+              </button>
+            )}
+            {selectedMarkup && (
+              <button className="danger-button" onClick={remove}>
+                <Trash2 size={14} />
+                Delete markup
+              </button>
+            )}
+          </div>
+        )}
+        {tool !== "snapshot" && (
+          <>
+            <ScaleControls
+              project={project}
+              page={page}
+              disabled={!doc || !!busy}
+              scope={scaleScopeValue}
+              onScope={setScaleScopeValue}
+              onSelection={(policy) =>
+                change({
+                  ...project,
+                  regionSelection: {
+                    ...project.regionSelection,
+                    [page]: policy,
+                  },
+                })
+              }
+              highlight={highlightRegions}
+              onHighlight={setHighlightRegions}
+              selected={selectedMarkup}
+              onReassign={() => {
+                if (selectedMarkup)
+                  edit({
+                    calibration: calibrationForMarkup(
+                      project,
+                      selectedMarkup,
+                      scaleScope,
+                    ),
+                  });
+              }}
+              onUnit={(nextUnit) => {
+                if (!selectedMarkup) return;
+                const current = markupScale(
+                  selectedMarkup,
+                  project.scales[selectedMarkup.page],
+                );
+                if (!current) return;
+                const calibration = selectedMarkup.calibration;
+                edit({
+                  calibration:
+                    calibration && calibration.kind !== "unresolved"
+                      ? {
+                          ...calibration,
+                          scale: { ...current, unit: nextUnit },
+                        }
+                      : {
+                          kind: "page",
+                          scale: { ...current, unit: nextUnit },
+                        },
+                });
+              }}
+              onAdd={() => {
+                pickTool("region");
+                setNotice(
+                  "Drag a rectangle around the drawing area that uses a different scale.",
+                );
+              }}
+              onEdit={(region) => openScaleEditor({ region })}
+              onCalibrate={(region, axis) => {
+                pickTool("calibrate");
+                setCalibrationTarget({ regionId: region?.id, axis });
+                setNotice(
+                  `Drag between two points of a known ${axis === "both" ? "" : axis + " "}dimension.`,
+                );
+              }}
+              onRedraw={(region) => {
+                pickTool("region");
+                setRegionToRedraw(region.id);
+                setNotice(
+                  `Drag a new rectangle for ${region.name}. Review and apply the change in the scale editor, or press Escape to cancel.`,
+                );
+              }}
+              onDelete={(region) => {
+                change({
+                  ...project,
+                  scaleRegions: project.scaleRegions.filter(
+                    (r) => r.id !== region.id,
+                  ),
+                });
+                if (scaleScopeValue === `region:${region.id}`)
+                  setScaleScopeValue("auto");
+                setNotice(
+                  "Scale region removed. Existing measurement calibrations are retained.",
+                );
+              }}
+            />
+            <div className="tool-hint">
+              <span>QUICK TIP</span>
+              <p>
+                {activeSaved?.tool.mode === "drawing"
+                  ? `Click to place ${activeSaved.tool.name}. Escape cancels. ${repeatTool ? "Repeat placement is on." : "Place once, then select."}`
+                  : radialTool
+                    ? tool === "radius"
+                      ? "Click the center, then the edge. Shift constrains the direction. Press Escape to cancel."
+                      : "Click opposite edges through the center. Shift constrains the direction. Press Escape to cancel."
+                    : tool === "arc"
+                      ? "Click start, through, then end. Backspace removes the last point. Escape cancels."
+                      : tool === "callout"
+                        ? "Click the tip and two opposite box corners. Backspace removes the last point. Escape cancels."
+                        : tool === "text-box"
+                          ? "Click two opposite box corners, then enter the note. Backspace removes the first point. Escape cancels."
+                          : vertexTools.has(tool)
+                            ? "Click each vertex; double-click, Enter or Finish completes it. Backspace removes the last point. Shift snaps to 45°. Hold Space or the middle mouse button to pan. Escape cancels."
+                            : tool === "hand"
+                              ? "Drag to pan. H selects Hand; Space + drag or middle-button drag pans from other tools. Ctrl/Cmd toggles the mouse wheel mode."
+                              : tool === "text"
+                                ? "Enter your text in Label / comment, then click the drawing."
+                                : tool === "select"
+                                  ? "Shift-click or drag a box to select multiple markups. Drag a selection to move it; use Delete to remove it."
+                                  : "Click and drag on the drawing. Escape returns to Select."}
+              </p>
+              <label>
+                Mouse wheel
+                <select
+                  aria-label="Mouse wheel"
+                  value={handNavigation.wheelMode}
+                  onChange={(e) =>
+                    handNavigation.setWheelMode(
+                      e.target.value as "zoom" | "scroll",
+                    )
+                  }
+                >
+                  <option value="zoom">Zoom at cursor</option>
+                  <option value="scroll">Scroll drawing</option>
+                </select>
+              </label>
+              {draft &&
+                vertexTools.has(tool) &&
+                !radialTool &&
+                !fixedPlacement(tool) && (
+                  <button className="primary" onClick={finish}>
+                    Finish markup <Check size={14} />
+                  </button>
+                )}
+            </div>
+          </>
+        )}
+      </>
+    ),
+    markups: () => (
+      <>
+        <div className="register-header">
+          <div>
+            <b>Markups</b>
+            <span className="count-badge">
+              {includedMarkups(project).length}
+            </span>
+            <span className="register-caption">
+              Every detail, accounted for.
+            </span>
+          </div>
+          <div>
+            <div className="filter">
+              <Search size={14} />
+              <input
+                aria-label="Filter markups"
+                value={filter}
+                onChange={(e) => setFilter(e.target.value)}
+                placeholder="Filter markups…"
+              />
+            </div>
+            <select
+              className="list-status"
+              aria-label="Set status of selected markups"
+              title="Set status of selected markups"
+              value=""
+              disabled={!selectedMarkups.length || !!busy}
+              onChange={(e) =>
+                editSelection({ status: e.target.value as Markup["status"] })
+              }
+            >
+              <option value="" disabled>
+                Set status…
+              </option>
+              {["Open", "Accepted", "Rejected", "Resolved"].map((s) => (
+                <option key={s}>{s}</option>
+              ))}
+            </select>
+            <details className="column-chooser">
+              <summary>Columns</summary>
+              <div role="group" aria-label="Markups list columns">
+                {listColumns.map((c) => (
+                  <label className="checkbox-label" key={c.id}>
+                    <input
+                      type="checkbox"
+                      aria-label={`Show ${c.name} column`}
+                      checked={!listView.hidden.includes(c.id)}
+                      disabled={
+                        shownColumns.length === 1 && shownColumns[0].id === c.id
+                      }
+                      onChange={() => setListView(toggleColumn(listView, c.id))}
+                    />
+                    {c.name}
+                  </label>
+                ))}
+              </div>
+            </details>
+            <button
+              onClick={() => setSummaryOpen(true)}
+              disabled={!doc || !!busy}
+            >
+              Quantities
+            </button>
+            <button onClick={exportCSV} disabled={!doc || !!busy}>
+              <Download size={14} />
+              CSV
+            </button>
+          </div>
+        </div>
+        <div className="table-scroll">
+          <table className="markups-table">
+            <thead>
+              <tr>
+                {shownColumns.map((c) => {
+                  const sorted =
+                    listView.sort?.column === c.id ? listView.sort : null;
+                  return (
+                    <th
+                      key={c.id}
+                      data-column={c.id}
+                      aria-sort={
+                        sorted
+                          ? sorted.descending
+                            ? "descending"
+                            : "ascending"
+                          : "none"
+                      }
+                    >
+                      <button
+                        className="sort-header"
+                        title={`Sort by ${c.name.toLowerCase()}`}
+                        onClick={() => setListView(cycleSort(listView, c.id))}
+                      >
+                        {c.title}
+                        {sorted && (
+                          <span aria-hidden="true">
+                            {sorted.descending ? "▼" : "▲"}
+                          </span>
+                        )}
+                      </button>
+                    </th>
+                  );
+                })}
+              </tr>
+            </thead>
+            <tbody>
+              {listRows.map((m) => (
+                <tr
+                  key={m.id}
+                  className={selected.includes(m.id) ? "selected" : ""}
+                  aria-selected={selected.includes(m.id)}
+                  onClick={(e) => {
+                    if (project.hiddenLayers.includes(m.layer)) {
+                      setNotice("Show the markup's layer before selecting it.");
+                      return;
+                    }
+                    try {
+                      const ids = selectMarkup(
+                        project,
+                        m,
+                        m.page === page ? selected : [],
+                        !!(e.shiftKey || e.metaKey || e.ctrlKey),
+                        groupMembers,
+                      );
+                      if (m.page !== page) switchPage(m.page);
+                      setSelected(ids);
+                    } catch (error) {
+                      reportError(error);
+                      return;
+                    }
+                    setActiveSaved(null);
+                    setTool("select");
+                    setWorkingDraft(null);
+                  }}
+                >
+                  {shownColumns.map((c) => (
+                    <td key={c.id} data-column={c.id}>
+                      {c.id === "subject" ? (
+                        <>
+                          <span
+                            className="markup-dot"
+                            style={{ background: m.color }}
+                          />
+                          {markupTypeLabel(m)}
+                          {m.groupPath && (
+                            <small className="group-label">
+                              {m.groupPath.map((g) => g.name).join(" / ")}
+                            </small>
+                          )}
+                        </>
+                      ) : c.id === "page" ? (
+                        pageNumber(project, m.page)
+                      ) : c.id === "measurement" ? (
+                        measurementText(project, m)
+                      ) : c.id === "comment" ? (
+                        m.text
+                      ) : c.id === "author" ? (
+                        m.author
+                      ) : c.id === "date" ? (
+                        m.created
+                      ) : c.id === "status" ? (
+                        <span
+                          className={"status status-" + m.status.toLowerCase()}
+                        >
+                          {m.status}
+                        </span>
+                      ) : (
+                        m.layer
+                      )}
+                    </td>
+                  ))}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          {!visibleRows.length && (
+            <div className="empty-register">
+              {includedMarkups(project).length
+                ? "No markups match your filter."
+                : "Your markups and measurements will appear here."}
+            </div>
+          )}
+        </div>
+      </>
+    ),
+  };
+  // On its usual side a panel keeps the existing markup. Elsewhere a wrapper
+  // supplies the scrolling and wrapping its own side gave it.
+  const dockedBody = (side: PanelSide) => {
+    const name = activePanel[side];
+    if (!name) return null;
+    const content = panelBody[name]();
+    return defaultDock[name] === side ? (
+      content
+    ) : (
+      <div className="dock-body" data-panel={name}>
+        {content}
+      </div>
+    );
+  };
   return (
     <div
       id={`document-panel-${id}`}
@@ -3390,9 +4276,9 @@ export default function App({
       aria-labelledby={`document-tab-${id}`}
       className={
         "app" +
-        (panels.left ? "" : " hide-left") +
-        (panels.right ? "" : " hide-right") +
-        (panels.markups ? "" : " hide-markups") +
+        (sideOpen("left") ? "" : " hide-left") +
+        (sideOpen("right") ? "" : " hide-right") +
+        (sideOpen("bottom") ? "" : " hide-markups") +
         (panels.status ? "" : " hide-status") +
         panelSides
           .filter((side) => panelSizes[side] !== defaultPanelSizes[side])
@@ -3409,7 +4295,9 @@ export default function App({
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
         e.preventDefault();
-        if (!busy && !blocked) onFiles(Array.from(e.dataTransfer.files));
+        // A dragged panel button carries no files.
+        const files = Array.from(e.dataTransfer.files);
+        if (files.length && !busy && !blocked) onFiles(files);
       }}
     >
       <MenuBar menus={menus}>
@@ -3558,209 +4446,43 @@ export default function App({
                 ["bookmarks", "Bookmarks", "Bookmarks", Bookmark],
                 ["layers", "Layers", "Layers", Layers],
                 ["tools", "Tools", "Tool Chest", Wrench],
+                [
+                  "properties",
+                  "Properties panel",
+                  "Properties",
+                  SlidersHorizontal,
+                ],
+                ["markups", "Markups list", "Markups list", List],
               ] as const
             ).map(([name, label, hint, Icon]) => (
-              <button
-                key={name}
-                className={panels.left && tab === name ? "active" : ""}
-                aria-label={label}
-                aria-pressed={panels.left && tab === name}
-                title={`${hint} (Alt+${panelChords[name]})`}
-                onClick={() => showPanel(name, false)}
-              >
-                <Icon size={17} />
-              </button>
+              <Fragment key={name}>
+                {name === "properties" && (
+                  <span className="panel-rail-spacer" />
+                )}
+                <button
+                  className={panelOpen(name) ? "active" : ""}
+                  aria-label={label}
+                  aria-pressed={panelOpen(name)}
+                  data-dock={dock[name]}
+                  title={`${hint} (Alt+${panelChords[name]})`}
+                  draggable
+                  onDragStart={(e) => {
+                    e.dataTransfer.setData(panelDragType, name);
+                    e.dataTransfer.effectAllowed = "move";
+                    setDraggedPanel(name);
+                  }}
+                  onDragEnd={() => setDraggedPanel(undefined)}
+                  onClick={() =>
+                    showPanel(name, dockedPanels(dock, dock[name]).length === 1)
+                  }
+                >
+                  <Icon size={17} />
+                </button>
+              </Fragment>
             ))}
-            <span className="panel-rail-spacer" />
-            <button
-              className={panels.right ? "active" : ""}
-              aria-label="Properties panel"
-              aria-pressed={panels.right}
-              title={`Properties (Alt+${panelChords.properties})`}
-              onClick={() => showPanel("properties")}
-            >
-              <SlidersHorizontal size={17} />
-            </button>
-            <button
-              className={panels.markups ? "active" : ""}
-              aria-label="Markups list"
-              aria-pressed={panels.markups}
-              title={`Markups list (Alt+${panelChords.markups})`}
-              onClick={() => showPanel("markups")}
-            >
-              <List size={17} />
-            </button>
           </div>
           <div className="left-panel-content">
-            {tab === "tools" ? (
-              <ToolChest
-                library={library}
-                error={libraryError}
-                recent={recentTools}
-                pending={libraryPending}
-                repeat={repeatTool}
-                busy={!!busy}
-                canSave={!!selectedMarkups.length}
-                activeId={activeSaved?.tool.id}
-                onChange={updateLibrary}
-                onSave={saveSelectionTool}
-                onUse={useSavedTool}
-                onRepeat={setRepeatTool}
-                onClearRecent={() => setRecentTools({ tools: [] })}
-                onBaseline={setToolBaseline}
-                onExport={(name, content) =>
-                  void run("Exporting tools…", async () => {
-                    if (await saveFile(content, name, "application/json"))
-                      setNotice("Tool library exported.");
-                  })
-                }
-                onImport={importTools}
-                onReset={resetTools}
-                onRecover={() =>
-                  void run("Recovering stored library…", async () => {
-                    const raw = localStorage.getItem(toolLibraryKey);
-                    if (raw === null)
-                      throw new Error(
-                        "No stored library is available to download.",
-                      );
-                    await saveFile(
-                      raw,
-                      "OpenPlan-library-recovery.optools.json",
-                      "application/json",
-                    );
-                  })
-                }
-                onError={reportError}
-              />
-            ) : tab === "pages" ? (
-              <>
-                <div className="panel-heading">
-                  DOCUMENT <span>{pages.length} pages</span>
-                </div>
-                {doc && (
-                  <button
-                    className="organize-button"
-                    disabled={!!busy}
-                    onClick={() => {
-                      setSelected([]);
-                      setWorkingDraft(null);
-                      setOrganizerOpen(true);
-                    }}
-                  >
-                    Organize sheets
-                  </button>
-                )}
-                {doc && (
-                  <button
-                    className="organize-button"
-                    disabled={!!busy}
-                    onClick={() => setSourcesOpen(true)}
-                  >
-                    Source files
-                  </button>
-                )}
-                {doc && bytes && (
-                  <button
-                    className="organize-button"
-                    disabled={!!busy}
-                    onClick={() => {
-                      setWorkingDraft(null);
-                      setSelected([]);
-                      setCropSession({ base: capture(), page });
-                    }}
-                  >
-                    Crop current sheet
-                  </button>
-                )}
-                <div className="page-list">
-                  {doc ? (
-                    pages.map((i, position) => (
-                      <button
-                        key={i}
-                        className={
-                          "page-card " + (page === i ? "selected" : "")
-                        }
-                        onClick={() => switchPage(i)}
-                      >
-                        <PageThumbnail
-                          doc={doc}
-                          index={i}
-                          rotation={project.rotations[i] ?? 0}
-                        />
-                        <span>
-                          Sheet {String(position + 1).padStart(2, "0")}
-                        </span>
-                        {project.sourceDocuments && (
-                          <small
-                            className="sheet-source"
-                            title={sourcePageDescription(project, i)}
-                          >
-                            {sourcePageDescription(project, i)}
-                          </small>
-                        )}
-                        <small>
-                          {project.markups.filter((m) => m.page === i).length}{" "}
-                          markups
-                        </small>
-                      </button>
-                    ))
-                  ) : (
-                    <p className="empty-side">
-                      Your drawing sheets
-                      <br />
-                      will appear here.
-                    </p>
-                  )}
-                </div>
-                {doc && (
-                  <PDFSearchPanel
-                    doc={doc}
-                    pages={pages}
-                    onNavigate={switchPage}
-                    onHighlights={setSearchHighlights}
-                    focusRequest={searchFocus}
-                  />
-                )}
-              </>
-            ) : tab === "bookmarks" ? (
-              bytes && doc ? (
-                <BookmarkPanel
-                  inventory={navigationSource.bookmarks}
-                  error={navigationSource.error}
-                  project={project}
-                  page={page}
-                  onNavigate={followDestination}
-                  onEdit={() => openNavigationEditor("bookmark")}
-                  disabled={!!busy || navigation.loading}
-                />
-              ) : (
-                <p className="empty-side">Open a PDF to view its bookmarks.</p>
-              )
-            ) : (
-              <div className="layer-list">
-                <p>Visible layers appear in PDF exports.</p>
-                {layers.map((l) => (
-                  <label key={l}>
-                    <input
-                      type="checkbox"
-                      checked={!project.hiddenLayers.includes(l)}
-                      onChange={(e) =>
-                        change({
-                          ...project,
-                          hiddenLayers: e.target.checked
-                            ? project.hiddenLayers.filter((x) => x !== l)
-                            : [...project.hiddenLayers, l],
-                        })
-                      }
-                    />
-                    {l}
-                    <small>
-                      {project.markups.filter((m) => m.layer === l).length}
-                    </small>
-                  </label>
-                ))}
-              </div>
-            )}
+            {dockedBody("left")}
             {annotationCoverage &&
               (project.markups.length > 0 ||
                 annotationCoverage.preserved > 0 ||
@@ -4345,676 +5067,10 @@ export default function App({
           )}
         </main>
         <PanelResizer side="right" />
-        <aside className="right-panel">
-          <div className="panel-title">
-            {selected.length > 1
-              ? `${selected.length} selected`
-              : selectedMarkup
-                ? "Markup properties"
-                : "Tool properties"}
-            <span>
-              {selectedMarkup
-                ? "Selected"
-                : (tools.find((t) => t[0] === tool)?.[1] ?? "Calibrate")}
-            </span>
-          </div>
-          {doc && tool === "image" && (
-            <div className="properties">
-              <button
-                disabled={!!busy}
-                onClick={() => imageInput.current?.click()}
-              >
-                {placingImage ? "Choose another image" : "Choose image"}
-              </button>
-              <input
-                ref={imageInput}
-                type="file"
-                aria-label="Choose local PNG or JPEG"
-                accept="image/png,image/jpeg,.png,.jpg,.jpeg"
-                hidden
-                onChange={(event) => {
-                  const file = event.currentTarget.files?.[0];
-                  event.currentTarget.value = "";
-                  if (file) chooseImage(file);
-                }}
-              />
-            </div>
-          )}
-          {doc &&
-            fixedPlacement(tool) &&
-            (tool !== "image" || placingImage) && (
-              <output
-                aria-label={`${tool === "arc" ? "Arc" : tool === "image" ? "Image" : boxedTextLabel[tool]} placement`}
-                className="properties staged-placement"
-              >
-                <strong>
-                  {
-                    placementSteps[tool][
-                      draft?.kind === tool ? draft.points.length : 0
-                    ]
-                  }
-                </strong>
-                {placementError && <span role="alert">{placementError}</span>}
-              </output>
-            )}
-          {tool === "snapshot" ? (
-            <SnapshotProperties
-              options={snapshotOptions}
-              area={activeSnapshot?.area}
-              preparing={preparingSnapshot}
-              placing={!!activeSnapshot?.placing}
-              busy={!!busy}
-              onOptions={(options) => {
-                if (busyRef.current) return;
-                setSnapshotOptions(options);
-                setSnapshotRegion((region) =>
-                  region ? { owner: region.owner, area: region.area } : null,
-                );
-              }}
-              onCopy={() => prepareSnapshot("copy")}
-              onPlace={() => prepareSnapshot("place")}
-              onCancel={cancelSnapshot}
-            />
-          ) : selectedMarkups.length > 1 ? (
-            <MultiMarkupProperties
-              marks={selectedMarkups}
-              onEdit={editSelection}
-            />
-          ) : (
-            <div className="properties">
-              {selectedMarkup?.kind === "image" && (
-                <button
-                  onClick={openImageEditor}
-                  disabled={!!busy || !paperView}
-                >
-                  Edit image
-                </button>
-              )}
-              {selectedMarkup?.kind !== "image" && tool !== "image" && (
-                <>
-                  <label>Color</label>
-                  <div className="swatches">
-                    {colors.map((c) => (
-                      <button
-                        key={c}
-                        aria-label={`Color ${c}`}
-                        className={
-                          (selectedMarkup?.color ?? color) === c ? "chosen" : ""
-                        }
-                        style={{ background: c }}
-                        onClick={() => {
-                          setColor(c);
-                          edit({ color: c });
-                        }}
-                      />
-                    ))}
-                  </div>
-                </>
-              )}
-              <div className="field-row">
-                {selectedMarkup?.kind !== "image" && tool !== "image" && (
-                  <label>
-                    Line weight
-                    <select
-                      aria-label="Line weight"
-                      value={selectedMarkup?.width ?? width}
-                      onChange={(e) => {
-                        setWidth(Number(e.target.value));
-                        edit({ width: Number(e.target.value) });
-                      }}
-                    >
-                      {selectedMarkup &&
-                        ![1, 2, 3, 4, 6].includes(selectedMarkup.width) && (
-                          <option value={selectedMarkup.width}>
-                            {selectedMarkup.width} pt
-                          </option>
-                        )}
-                      {[1, 2, 3, 4, 6].map((n) => (
-                        <option key={n} value={n}>
-                          {n} pt
-                        </option>
-                      ))}
-                    </select>
-                  </label>
-                )}
-                <label>
-                  Status
-                  <select
-                    value={selectedMarkup?.status ?? "Open"}
-                    disabled={!selectedMarkup}
-                    onChange={(e) =>
-                      edit({ status: e.target.value as Markup["status"] })
-                    }
-                  >
-                    {["Open", "Accepted", "Rejected", "Resolved"].map((s) => (
-                      <option key={s}>{s}</option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-              <label>
-                Subject
-                <input
-                  value={selectedMarkup?.subject ?? subject}
-                  onChange={(e) => {
-                    setSubject(e.target.value);
-                    edit({ subject: e.target.value });
-                  }}
-                />
-              </label>
-              {selectedBoxedText ? (
-                <BoxedTextProperties
-                  entry={selectedBoxedText}
-                  view={paperView}
-                  disabled={!!busy || !paperView}
-                  onEdit={() => openBoxedTextDialog(selectedBoxedText, false)}
-                />
-              ) : (
-                !isBoxedTextKind(tool) && (
-                  <label>
-                    Label / comment
-                    <textarea
-                      aria-label="Label / comment"
-                      value={selectedMarkup?.text ?? comment}
-                      onChange={(e) => {
-                        setComment(e.target.value);
-                        edit({ text: e.target.value });
-                      }}
-                      rows={3}
-                    />
-                  </label>
-                )
-              )}
-              {selectedMarkup &&
-                hasMeasurementCaptions(selectedMarkup.kind) && (
-                  <MeasurementCaptionProperties
-                    markup={selectedMarkup}
-                    view={paperView}
-                    selection={
-                      captionSelection?.id === selectedMarkup.id
-                        ? captionSelection.target
-                        : "total"
-                    }
-                    onSelect={(target) =>
-                      setCaptionSelection({ id: selectedMarkup.id, target })
-                    }
-                    onEdit={edit}
-                  />
-                )}
-              {(selectedMarkup?.kind === "polyline" ||
-                selectedMarkup?.kind === "arc") && (
-                <CurvedPolylengthProperties
-                  key={`segments-${selectedMarkup.id}`}
-                  surface={drawingSurface}
-                  markup={selectedMarkup}
-                  pageScale={project.scales[page]}
-                  disabled={!!busy}
-                  segment={selectedSegment}
-                  drawing={
-                    activeArcDraft
-                      ? {
-                          pinned: !!activeArcDraft.pinned,
-                          valid: !!pinnedArc,
-                          preview: arcPreview,
-                        }
-                      : undefined
-                  }
-                  onSelect={(index) =>
-                    setSegmentSelection(
-                      index === undefined
-                        ? null
-                        : { parent: selectedMarkup.id, index },
-                    )
-                  }
-                  onBegin={beginArc}
-                  onApply={applyArc}
-                  onCancel={cancelArc}
-                  onRestore={restoreStraightSegment}
-                />
-              )}
-              {selectedMarkup?.kind === "polyline" && (
-                <RiseDropProperties
-                  key={selectedMarkup.id}
-                  markup={selectedMarkup}
-                  pageScale={project.scales[page]}
-                  disabled={!!busy}
-                  onApply={(meters) => {
-                    if (busyRef.current) return false;
-                    if (meters !== (selectedMarkup.riseDropMeters ?? 0))
-                      edit({ riseDropMeters: meters || undefined });
-                    return true;
-                  }}
-                />
-              )}
-              {selectedMarkup?.kind === "wall-area" && (
-                <WallAreaProperties
-                  markup={selectedMarkup}
-                  pageScale={project.scales[page]}
-                  disabled={!!busy || !!draft}
-                  onEdit={openWallDimensions}
-                />
-              )}
-              {selectedMarkup && supportsCutouts(selectedMarkup.kind) && (
-                <CutoutProperties
-                  key={selectedMarkup.id}
-                  markup={selectedMarkup}
-                  pageScale={project.scales[page]}
-                  disabled={!!busy}
-                  drawing={activeCutoutDraft ?? undefined}
-                  selected={selectedCutout}
-                  onBegin={(kind) => beginCutout(selectedMarkup, kind)}
-                  onFinish={finishCutout}
-                  onCancel={cancelCutout}
-                  onSelect={(index) =>
-                    setCutoutSelection(
-                      index === undefined
-                        ? null
-                        : { parent: selectedMarkup.id, index },
-                    )
-                  }
-                  onRemove={() =>
-                    selectedCutout !== undefined &&
-                    removeCutout(selectedMarkup, selectedCutout)
-                  }
-                />
-              )}
-              <label>
-                Author
-                <input
-                  value={selectedMarkup?.author ?? author}
-                  onChange={(e) => {
-                    setAuthor(e.target.value);
-                    edit({ author: e.target.value });
-                  }}
-                />
-              </label>
-              <label>
-                Layer
-                <input
-                  value={selectedMarkup?.layer ?? layer}
-                  onChange={(e) => {
-                    setLayer(e.target.value);
-                    edit({ layer: e.target.value });
-                  }}
-                />
-              </label>
-              {(tool === "volume" || selectedMarkup?.kind === "volume") && (
-                <label>
-                  Depth units
-                  <select
-                    aria-label="Depth units"
-                    value={depthUnit}
-                    onChange={(e) => setDepthUnit(e.target.value as Unit)}
-                  >
-                    <option value="ft">Feet</option>
-                    <option value="in">Inches</option>
-                    <option value="m">Meters</option>
-                    <option value="mm">Millimeters</option>
-                  </select>
-                </label>
-              )}
-              {(tool === "volume" || selectedMarkup?.kind === "volume") && (
-                <label>
-                  Depth ({depthUnit})
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.1"
-                    value={
-                      selectedMarkup
-                        ? selectedMarkup.depthMeters / units[depthUnit]
-                        : depth
-                    }
-                    onChange={(e) => {
-                      const d = Number(e.target.value);
-                      if (Number.isFinite(d) && d >= 0) {
-                        setDepth(d);
-                        edit({
-                          depthMeters: d * units[depthUnit],
-                        });
-                      }
-                    }}
-                  />
-                </label>
-              )}
-              {selectedMarkup && (
-                <button onClick={duplicate}>
-                  <Copy size={14} />
-                  Duplicate markup
-                </button>
-              )}
-              {selectedMarkup && (
-                <button className="danger-button" onClick={remove}>
-                  <Trash2 size={14} />
-                  Delete markup
-                </button>
-              )}
-            </div>
-          )}
-          {tool !== "snapshot" && (
-            <>
-              <ScaleControls
-                project={project}
-                page={page}
-                disabled={!doc || !!busy}
-                scope={scaleScopeValue}
-                onScope={setScaleScopeValue}
-                onSelection={(policy) =>
-                  change({
-                    ...project,
-                    regionSelection: {
-                      ...project.regionSelection,
-                      [page]: policy,
-                    },
-                  })
-                }
-                highlight={highlightRegions}
-                onHighlight={setHighlightRegions}
-                selected={selectedMarkup}
-                onReassign={() => {
-                  if (selectedMarkup)
-                    edit({
-                      calibration: calibrationForMarkup(
-                        project,
-                        selectedMarkup,
-                        scaleScope,
-                      ),
-                    });
-                }}
-                onUnit={(nextUnit) => {
-                  if (!selectedMarkup) return;
-                  const current = markupScale(
-                    selectedMarkup,
-                    project.scales[selectedMarkup.page],
-                  );
-                  if (!current) return;
-                  const calibration = selectedMarkup.calibration;
-                  edit({
-                    calibration:
-                      calibration && calibration.kind !== "unresolved"
-                        ? {
-                            ...calibration,
-                            scale: { ...current, unit: nextUnit },
-                          }
-                        : {
-                            kind: "page",
-                            scale: { ...current, unit: nextUnit },
-                          },
-                  });
-                }}
-                onAdd={() => {
-                  pickTool("region");
-                  setNotice(
-                    "Drag a rectangle around the drawing area that uses a different scale.",
-                  );
-                }}
-                onEdit={(region) => openScaleEditor({ region })}
-                onCalibrate={(region, axis) => {
-                  pickTool("calibrate");
-                  setCalibrationTarget({ regionId: region?.id, axis });
-                  setNotice(
-                    `Drag between two points of a known ${axis === "both" ? "" : axis + " "}dimension.`,
-                  );
-                }}
-                onRedraw={(region) => {
-                  pickTool("region");
-                  setRegionToRedraw(region.id);
-                  setNotice(
-                    `Drag a new rectangle for ${region.name}. Review and apply the change in the scale editor, or press Escape to cancel.`,
-                  );
-                }}
-                onDelete={(region) => {
-                  change({
-                    ...project,
-                    scaleRegions: project.scaleRegions.filter(
-                      (r) => r.id !== region.id,
-                    ),
-                  });
-                  if (scaleScopeValue === `region:${region.id}`)
-                    setScaleScopeValue("auto");
-                  setNotice(
-                    "Scale region removed. Existing measurement calibrations are retained.",
-                  );
-                }}
-              />
-              <div className="tool-hint">
-                <span>QUICK TIP</span>
-                <p>
-                  {activeSaved?.tool.mode === "drawing"
-                    ? `Click to place ${activeSaved.tool.name}. Escape cancels. ${repeatTool ? "Repeat placement is on." : "Place once, then select."}`
-                    : radialTool
-                      ? tool === "radius"
-                        ? "Click the center, then the edge. Shift constrains the direction. Press Escape to cancel."
-                        : "Click opposite edges through the center. Shift constrains the direction. Press Escape to cancel."
-                      : tool === "arc"
-                        ? "Click start, through, then end. Backspace removes the last point. Escape cancels."
-                        : tool === "callout"
-                          ? "Click the tip and two opposite box corners. Backspace removes the last point. Escape cancels."
-                          : tool === "text-box"
-                            ? "Click two opposite box corners, then enter the note. Backspace removes the first point. Escape cancels."
-                            : vertexTools.has(tool)
-                              ? "Click each vertex; double-click, Enter or Finish completes it. Backspace removes the last point. Shift snaps to 45°. Hold Space or the middle mouse button to pan. Escape cancels."
-                              : tool === "hand"
-                                ? "Drag to pan. H selects Hand; Space + drag or middle-button drag pans from other tools. Ctrl/Cmd toggles the mouse wheel mode."
-                                : tool === "text"
-                                  ? "Enter your text in Label / comment, then click the drawing."
-                                  : tool === "select"
-                                    ? "Shift-click or drag a box to select multiple markups. Drag a selection to move it; use Delete to remove it."
-                                    : "Click and drag on the drawing. Escape returns to Select."}
-                </p>
-                <label>
-                  Mouse wheel
-                  <select
-                    aria-label="Mouse wheel"
-                    value={handNavigation.wheelMode}
-                    onChange={(e) =>
-                      handNavigation.setWheelMode(
-                        e.target.value as "zoom" | "scroll",
-                      )
-                    }
-                  >
-                    <option value="zoom">Zoom at cursor</option>
-                    <option value="scroll">Scroll drawing</option>
-                  </select>
-                </label>
-                {draft &&
-                  vertexTools.has(tool) &&
-                  !radialTool &&
-                  !fixedPlacement(tool) && (
-                    <button className="primary" onClick={finish}>
-                      Finish markup <Check size={14} />
-                    </button>
-                  )}
-              </div>
-            </>
-          )}
-        </aside>
+        <aside className="right-panel">{dockedBody("right")}</aside>
       </div>
       <PanelResizer side="bottom" />
-      <section className="register">
-        <div className="register-header">
-          <div>
-            <b>Markups</b>
-            <span className="count-badge">
-              {includedMarkups(project).length}
-            </span>
-            <span className="register-caption">
-              Every detail, accounted for.
-            </span>
-          </div>
-          <div>
-            <div className="filter">
-              <Search size={14} />
-              <input
-                aria-label="Filter markups"
-                value={filter}
-                onChange={(e) => setFilter(e.target.value)}
-                placeholder="Filter markups…"
-              />
-            </div>
-            <select
-              className="list-status"
-              aria-label="Set status of selected markups"
-              title="Set status of selected markups"
-              value=""
-              disabled={!selectedMarkups.length || !!busy}
-              onChange={(e) =>
-                editSelection({ status: e.target.value as Markup["status"] })
-              }
-            >
-              <option value="" disabled>
-                Set status…
-              </option>
-              {["Open", "Accepted", "Rejected", "Resolved"].map((s) => (
-                <option key={s}>{s}</option>
-              ))}
-            </select>
-            <details className="column-chooser">
-              <summary>Columns</summary>
-              <div role="group" aria-label="Markups list columns">
-                {listColumns.map((c) => (
-                  <label className="checkbox-label" key={c.id}>
-                    <input
-                      type="checkbox"
-                      aria-label={`Show ${c.name} column`}
-                      checked={!listView.hidden.includes(c.id)}
-                      disabled={
-                        shownColumns.length === 1 && shownColumns[0].id === c.id
-                      }
-                      onChange={() => setListView(toggleColumn(listView, c.id))}
-                    />
-                    {c.name}
-                  </label>
-                ))}
-              </div>
-            </details>
-            <button
-              onClick={() => setSummaryOpen(true)}
-              disabled={!doc || !!busy}
-            >
-              Quantities
-            </button>
-            <button onClick={exportCSV} disabled={!doc || !!busy}>
-              <Download size={14} />
-              CSV
-            </button>
-          </div>
-        </div>
-        <div className="table-scroll">
-          <table>
-            <thead>
-              <tr>
-                {shownColumns.map((c) => {
-                  const sorted =
-                    listView.sort?.column === c.id ? listView.sort : null;
-                  return (
-                    <th
-                      key={c.id}
-                      data-column={c.id}
-                      aria-sort={
-                        sorted
-                          ? sorted.descending
-                            ? "descending"
-                            : "ascending"
-                          : "none"
-                      }
-                    >
-                      <button
-                        className="sort-header"
-                        title={`Sort by ${c.name.toLowerCase()}`}
-                        onClick={() => setListView(cycleSort(listView, c.id))}
-                      >
-                        {c.title}
-                        {sorted && (
-                          <span aria-hidden="true">
-                            {sorted.descending ? "▼" : "▲"}
-                          </span>
-                        )}
-                      </button>
-                    </th>
-                  );
-                })}
-              </tr>
-            </thead>
-            <tbody>
-              {listRows.map((m) => (
-                <tr
-                  key={m.id}
-                  className={selected.includes(m.id) ? "selected" : ""}
-                  aria-selected={selected.includes(m.id)}
-                  onClick={(e) => {
-                    if (project.hiddenLayers.includes(m.layer)) {
-                      setNotice("Show the markup's layer before selecting it.");
-                      return;
-                    }
-                    try {
-                      const ids = selectMarkup(
-                        project,
-                        m,
-                        m.page === page ? selected : [],
-                        !!(e.shiftKey || e.metaKey || e.ctrlKey),
-                        groupMembers,
-                      );
-                      if (m.page !== page) switchPage(m.page);
-                      setSelected(ids);
-                    } catch (error) {
-                      reportError(error);
-                      return;
-                    }
-                    setActiveSaved(null);
-                    setTool("select");
-                    setWorkingDraft(null);
-                  }}
-                >
-                  {shownColumns.map((c) => (
-                    <td key={c.id} data-column={c.id}>
-                      {c.id === "subject" ? (
-                        <>
-                          <span
-                            className="markup-dot"
-                            style={{ background: m.color }}
-                          />
-                          {markupTypeLabel(m)}
-                          {m.groupPath && (
-                            <small className="group-label">
-                              {m.groupPath.map((g) => g.name).join(" / ")}
-                            </small>
-                          )}
-                        </>
-                      ) : c.id === "page" ? (
-                        pageNumber(project, m.page)
-                      ) : c.id === "measurement" ? (
-                        measurementText(project, m)
-                      ) : c.id === "comment" ? (
-                        m.text
-                      ) : c.id === "author" ? (
-                        m.author
-                      ) : c.id === "date" ? (
-                        m.created
-                      ) : c.id === "status" ? (
-                        <span
-                          className={"status status-" + m.status.toLowerCase()}
-                        >
-                          {m.status}
-                        </span>
-                      ) : (
-                        m.layer
-                      )}
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          {!visibleRows.length && (
-            <div className="empty-register">
-              {includedMarkups(project).length
-                ? "No markups match your filter."
-                : "Your markups and measurements will appear here."}
-            </div>
-          )}
-        </div>
-      </section>
+      <section className="register">{dockedBody("bottom")}</section>
       <footer className="statusbar">
         <span>
           {busy ||
@@ -5055,9 +5111,32 @@ export default function App({
           </span>
         </span>
       </footer>
+      {draggedPanel && (
+        <DockTargets
+          panel={draggedPanel}
+          current={dock[draggedPanel]}
+          onDock={(side) => dockPanel(draggedPanel, side)}
+        />
+      )}
+      {arrangeOpen && (
+        <ArrangePanelsDialog
+          onMove={dockPanel}
+          onClose={() => setArrangeOpen(false)}
+        />
+      )}
       {profilesOpen && (
         <WorkspaceProfilesDialog
-          current={{ panels, tab, sizes: panelSizes, list: listView }}
+          current={{
+            panels,
+            dock,
+            shown: {
+              left: activePanel.left ?? shownPanels.left,
+              right: activePanel.right ?? shownPanels.right,
+              bottom: activePanel.bottom ?? shownPanels.bottom,
+            },
+            sizes: panelSizes,
+            list: listView,
+          }}
           onApply={applyProfile}
           onClose={() => setProfilesOpen(false)}
         />
