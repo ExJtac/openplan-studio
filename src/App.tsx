@@ -18,6 +18,20 @@ import {
 import { placeImageFrame } from "./image-markup/geometry";
 import { useHandNavigation } from "./viewing/useHandNavigation";
 import type { SnapTarget } from "./viewing/markup-snapping";
+import { liveReadout } from "./viewing/live-readout";
+import { PanelResizer, usePanelSizes } from "./shell/PanelResizer";
+import { defaultPanelSizes, panelSides } from "./shell/panel-sizes";
+import {
+  cycleSort,
+  listColumns,
+  markupTypeLabel,
+  measurementText,
+  readListView,
+  sortMarkups,
+  toggleColumn,
+  writeListView,
+  type ListView,
+} from "./markups-list/list-view";
 import {
   fixedVertexCounts,
   vertexTools,
@@ -123,6 +137,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type CSSProperties,
 } from "react";
 import type { PageViewport, PDFDocumentProxy } from "pdfjs-dist";
 import {
@@ -479,6 +494,14 @@ export default function App({
   }, [placementContext]);
 
   const [hoverPoint, setHoverPoint] = useState<Point | null>(null);
+  // Markups list presentation is workspace view state, outside editing undo.
+  const [listView, setListViewState] = useState(() =>
+    readListView(localStorage),
+  );
+  const setListView = (next: ListView) => {
+    setListViewState(next);
+    writeListView(localStorage, next);
+  };
   const [snapToMarkup, setSnapToMarkup] = useState(false);
   const [snapGuide, setSnapGuide] = useState<SnapTarget | null>(null);
   useLayoutEffect(() => {
@@ -560,6 +583,7 @@ export default function App({
     status: true,
   });
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const panelSizes = usePanelSizes();
   const center = useRef<HTMLElement>(null);
   // Menu and keyboard chords collapse the open left tab; a rail click always
   // opens its tab, so repeating the click never hides the content.
@@ -2848,6 +2872,10 @@ export default function App({
       .toLowerCase()
       .includes(filter.toLowerCase()),
   );
+  const listRows = sortMarkups(project, visibleRows, listView.sort);
+  const shownColumns = listColumns.filter(
+    (c) => !listView.hidden.includes(c.id),
+  );
   const drawingPreview =
     draft?.kind === "image"
       ? hoverPoint && placingImage && paperView
@@ -2885,6 +2913,22 @@ export default function App({
                 points: [...draft.points, hoverPoint],
               })
             : draft;
+  // Follows the transient pointer position only: the hover point of a clicked
+  // draft or the moving end of a dragged one. It disappears with the draft, the
+  // tool, the pointer leaving the sheet, or the session losing the view.
+  const readoutAt =
+    !draft || !measurementKinds.has(draft.kind) || tool === "calibrate"
+      ? null
+      : vertexTools.has(tool)
+        ? hoverPoint
+        : (draft.points[1] ?? null);
+  const cursorReadout =
+    readoutAt && drawingPreview
+      ? {
+          at: readoutAt,
+          lines: liveReadout(drawingPreview, project.scales[page]),
+        }
+      : undefined;
   const cutoutPreview = activeCutoutDraft && {
     kind: activeCutoutDraft.kind,
     points:
@@ -3295,7 +3339,18 @@ export default function App({
         (panels.left ? "" : " hide-left") +
         (panels.right ? "" : " hide-right") +
         (panels.markups ? "" : " hide-markups") +
-        (panels.status ? "" : " hide-status")
+        (panels.status ? "" : " hide-status") +
+        panelSides
+          .filter((side) => panelSizes[side] !== defaultPanelSizes[side])
+          .map((side) => ` size-${side}`)
+          .join("")
+      }
+      style={
+        {
+          "--left-panel-width": `${panelSizes.left}px`,
+          "--right-panel-width": `${panelSizes.right}px`,
+          "--bottom-panel-height": `${panelSizes.bottom}px`,
+        } as CSSProperties
       }
       onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => {
@@ -3691,6 +3746,7 @@ export default function App({
             </div>
           </div>
         </aside>
+        <PanelResizer side="left" />
         <main className="center" ref={center}>
           {doc && (
             <div className="navigation-edit-toolbar">
@@ -4033,6 +4089,7 @@ export default function App({
                     : undefined
                 }
                 onHover={setHoverPoint}
+                cursorReadout={cursorReadout}
                 draftAnchor={
                   activeCutoutDraft?.points.at(-1) ?? draft?.points.at(-1)
                 }
@@ -4233,6 +4290,7 @@ export default function App({
             </div>
           )}
         </main>
+        <PanelResizer side="right" />
         <aside className="right-panel">
           <div className="panel-title">
             {selected.length > 1
@@ -4718,6 +4776,7 @@ export default function App({
           )}
         </aside>
       </div>
+      <PanelResizer side="bottom" />
       <section className="register">
         <div className="register-header">
           <div>
@@ -4739,6 +4798,42 @@ export default function App({
                 placeholder="Filter markups…"
               />
             </div>
+            <select
+              className="list-status"
+              aria-label="Set status of selected markups"
+              title="Set status of selected markups"
+              value=""
+              disabled={!selectedMarkups.length || !!busy}
+              onChange={(e) =>
+                editSelection({ status: e.target.value as Markup["status"] })
+              }
+            >
+              <option value="" disabled>
+                Set status…
+              </option>
+              {["Open", "Accepted", "Rejected", "Resolved"].map((s) => (
+                <option key={s}>{s}</option>
+              ))}
+            </select>
+            <details className="column-chooser">
+              <summary>Columns</summary>
+              <div role="group" aria-label="Markups list columns">
+                {listColumns.map((c) => (
+                  <label className="checkbox-label" key={c.id}>
+                    <input
+                      type="checkbox"
+                      aria-label={`Show ${c.name} column`}
+                      checked={!listView.hidden.includes(c.id)}
+                      disabled={
+                        shownColumns.length === 1 && shownColumns[0].id === c.id
+                      }
+                      onChange={() => setListView(toggleColumn(listView, c.id))}
+                    />
+                    {c.name}
+                  </label>
+                ))}
+              </div>
+            </details>
             <button
               onClick={() => setSummaryOpen(true)}
               disabled={!doc || !!busy}
@@ -4755,17 +4850,40 @@ export default function App({
           <table>
             <thead>
               <tr>
-                <th>TYPE / SUBJECT</th>
-                <th>PAGE</th>
-                <th>MEASUREMENT</th>
-                <th>COMMENT</th>
-                <th>AUTHOR</th>
-                <th>STATUS</th>
-                <th>LAYER</th>
+                {shownColumns.map((c) => {
+                  const sorted =
+                    listView.sort?.column === c.id ? listView.sort : null;
+                  return (
+                    <th
+                      key={c.id}
+                      data-column={c.id}
+                      aria-sort={
+                        sorted
+                          ? sorted.descending
+                            ? "descending"
+                            : "ascending"
+                          : "none"
+                      }
+                    >
+                      <button
+                        className="sort-header"
+                        title={`Sort by ${c.name.toLowerCase()}`}
+                        onClick={() => setListView(cycleSort(listView, c.id))}
+                      >
+                        {c.title}
+                        {sorted && (
+                          <span aria-hidden="true">
+                            {sorted.descending ? "▼" : "▲"}
+                          </span>
+                        )}
+                      </button>
+                    </th>
+                  );
+                })}
               </tr>
             </thead>
             <tbody>
-              {visibleRows.map((m) => (
+              {listRows.map((m) => (
                 <tr
                   key={m.id}
                   className={selected.includes(m.id) ? "selected" : ""}
@@ -4794,39 +4912,42 @@ export default function App({
                     setWorkingDraft(null);
                   }}
                 >
-                  <td>
-                    <span
-                      className="markup-dot"
-                      style={{ background: m.color }}
-                    />
-                    {m.subject ||
-                      (m.kind === "wall-area"
-                        ? "Wall area"
-                        : m.kind === "arc"
-                          ? "Arc"
-                          : isBoxedTextKind(m.kind)
-                            ? boxedTextLabel[m.kind]
-                            : m.kind)}
-                    {m.groupPath && (
-                      <small className="group-label">
-                        {m.groupPath.map((g) => g.name).join(" / ")}
-                      </small>
-                    )}
-                  </td>
-                  <td>{pageNumber(project, m.page)}</td>
-                  <td>
-                    {measurementKinds.has(m.kind)
-                      ? label(m, project.scales[m.page])
-                      : "—"}
-                  </td>
-                  <td>{m.text}</td>
-                  <td>{m.author}</td>
-                  <td>
-                    <span className={"status status-" + m.status.toLowerCase()}>
-                      {m.status}
-                    </span>
-                  </td>
-                  <td>{m.layer}</td>
+                  {shownColumns.map((c) => (
+                    <td key={c.id} data-column={c.id}>
+                      {c.id === "subject" ? (
+                        <>
+                          <span
+                            className="markup-dot"
+                            style={{ background: m.color }}
+                          />
+                          {markupTypeLabel(m)}
+                          {m.groupPath && (
+                            <small className="group-label">
+                              {m.groupPath.map((g) => g.name).join(" / ")}
+                            </small>
+                          )}
+                        </>
+                      ) : c.id === "page" ? (
+                        pageNumber(project, m.page)
+                      ) : c.id === "measurement" ? (
+                        measurementText(project, m)
+                      ) : c.id === "comment" ? (
+                        m.text
+                      ) : c.id === "author" ? (
+                        m.author
+                      ) : c.id === "date" ? (
+                        m.created
+                      ) : c.id === "status" ? (
+                        <span
+                          className={"status status-" + m.status.toLowerCase()}
+                        >
+                          {m.status}
+                        </span>
+                      ) : (
+                        m.layer
+                      )}
+                    </td>
+                  ))}
                 </tr>
               ))}
             </tbody>

@@ -40,6 +40,8 @@ import {
   type BoxedTextHandle,
 } from "./callout/geometry";
 import { isBoxedTextKind } from "./callout/markup";
+import type { CursorReadout } from "./viewing/live-readout";
+import CursorReadoutLayer from "./viewing/CursorReadoutLayer";
 import {
   nearestMarkupSnap,
   projectSnapTargets,
@@ -134,6 +136,7 @@ export default function DocumentView({
   searchHighlights,
   onHover,
   draftAnchor,
+  cursorReadout,
   onPoint,
   onPlace,
   onDrag,
@@ -177,6 +180,7 @@ export default function DocumentView({
   searchHighlights: SearchHighlights | null;
   onHover: (p: Point | null) => void;
   draftAnchor?: Point;
+  cursorReadout?: CursorReadout;
   onPoint: (p: Point) => void;
   onPlace?: (p: Point) => void;
   onDrag: (p: Point) => void;
@@ -670,6 +674,10 @@ export default function DocumentView({
   const snapLocation =
     view && snapping?.guide && projectPoint(snapping.guide.point);
   const snapsTool = snapsDrawingTool(tool);
+  const readoutAt =
+    view && ready && cursorReadout?.lines.length
+      ? projectPoint(cursorReadout.at)
+      : null;
   return (
     <div
       className="sheet"
@@ -1184,6 +1192,13 @@ export default function DocumentView({
             />
           )}
         </svg>
+      )}
+      {readoutAt && (
+        <CursorReadoutLayer
+          readout={cursorReadout!}
+          x={readoutAt.x * zoom}
+          y={readoutAt.y * zoom}
+        />
       )}
       {(tool === "text-select" ||
         searchHighlights?.matches.some((m) => m.page === page)) &&

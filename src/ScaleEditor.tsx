@@ -11,6 +11,7 @@ import {
   type Unit,
 } from "./model";
 import ScalePresets from "./ScalePresets";
+import { formatSheetRange, parseSheetRange } from "./inputs/sheet-range";
 export default function ScaleEditor({
   scale,
   regionName,
@@ -55,6 +56,26 @@ export default function ScaleEditor({
     NonNullable<Scale["fractionDenominator"]>
   >(scale?.fractionDenominator ?? 32);
   const [selectedPages, setSelectedPages] = useState([currentPage]);
+  // Sheet numbers in the range field are positions in the working sheet order,
+  // matching the "Sheet N" labels; source page indexes stay internal.
+  const rangeOf = (selected: number[]) =>
+    formatSheetRange(
+      pages.flatMap((p, index) =>
+        selected.includes(p.page) ? [index + 1] : [],
+      ),
+    );
+  const [range, setRange] = useState(() => rangeOf([currentPage])),
+    [rangeError, setRangeError] = useState("");
+  const selectPages = (selected: number[]) => {
+    setSelectedPages(selected);
+    setRange(rangeOf(selected));
+    setRangeError("");
+  };
+  const selectRange = () => {
+    const parsed = parseSheetRange(range, pages.length);
+    if (!parsed.ok) return setRangeError(parsed.message);
+    selectPages(parsed.sheets.map((sheet) => pages[sheet - 1].page));
+  };
   const [horizontal, setHorizontal] = useState(initialH),
     [vertical, setVertical] = useState(initialV);
   const [separate, setSeparate] = useState(initialSeparate),
@@ -240,17 +261,47 @@ export default function ScaleEditor({
             <div className="scale-axis-actions">
               <button
                 type="button"
-                onClick={() => setSelectedPages(pages.map((p) => p.page))}
+                onClick={() => selectPages(pages.map((p) => p.page))}
               >
                 Select all included sheets
               </button>
-              <button
-                type="button"
-                onClick={() => setSelectedPages([currentPage])}
-              >
+              <button type="button" onClick={() => selectPages([currentPage])}>
                 Current sheet only
               </button>
             </div>
+            <div className="scale-sheet-range">
+              <label>
+                Sheet range
+                <input
+                  aria-label="Sheet range"
+                  aria-invalid={rangeError ? true : undefined}
+                  aria-describedby={
+                    rangeError ? "scale-sheet-range-error" : undefined
+                  }
+                  inputMode="numeric"
+                  placeholder="1-3, 5"
+                  value={range}
+                  onChange={(e) => {
+                    setRange(e.target.value);
+                    setRangeError("");
+                  }}
+                  onKeyDown={(e) => {
+                    // Enter selects the typed sheets; it must not submit the scale.
+                    if (e.key !== "Enter") return;
+                    e.preventDefault();
+                    selectRange();
+                  }}
+                />
+              </label>
+              <button type="button" onClick={selectRange}>
+                Select range
+              </button>
+            </div>
+            {rangeError && (
+              <p id="scale-sheet-range-error" role="alert">
+                {rangeError}
+              </p>
+            )}
             <div className="scale-page-list">
               {pages.map((p) => (
                 <label className="checkbox-label" key={p.page}>
@@ -259,7 +310,7 @@ export default function ScaleEditor({
                     aria-label={`Apply scale to ${p.label}`}
                     checked={selectedPages.includes(p.page)}
                     onChange={(e) =>
-                      setSelectedPages(
+                      selectPages(
                         e.target.checked
                           ? [...selectedPages, p.page]
                           : selectedPages.filter((n) => n !== p.page),

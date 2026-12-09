@@ -239,3 +239,177 @@
 html {
   scrollbar-color: #4b504d #1f2221;
 }
+
+/* Scale dialog: typed sheet range beside its apply button. */
+.scale-sheet-range {
+  display: flex;
+  align-items: flex-end;
+  gap: 6px;
+  margin-top: 8px;
+}
+.scale-sheet-range label {
+  flex: 1;
+  min-width: 0;
+}
+.scale-sheet-range + [role="alert"] {
+  margin: 6px 0 0;
+  color: #e0796f;
+}
+
+/* Pointer-side measurement readout while a measurement is drafted. */
+.cursor-readout-layer {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+  z-index: 3;
+}
+.cursor-readout {
+  position: absolute;
+  margin: 0;
+  padding: 5px 8px;
+  transform: translate(16px, 16px);
+  background: #1b1b1bf2;
+  border: 1px solid #3a3d41;
+  border-radius: 4px;
+  color: #e6e8e4;
+  font-size: 11px;
+  line-height: 1.45;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.cursor-readout[data-flip-x] {
+  transform: translate(calc(-100% - 16px), 16px);
+}
+.cursor-readout[data-flip-y] {
+  transform: translate(16px, calc(-100% - 16px));
+}
+.cursor-readout[data-flip-x][data-flip-y] {
+  transform: translate(calc(-100% - 16px), calc(-100% - 16px));
+}
+.cursor-readout div {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+.cursor-readout dt {
+  color: #a9aea7;
+}
+.cursor-readout dd {
+  margin: 0;
+  font-weight: 600;
+}
+
+/* Markups list: sortable headers, column chooser and list status control. */
+.register th:nth-child(n) {
+  width: auto;
+}
+.register th[data-column="page"] {
+  width: 70px;
+}
+.register th[data-column="comment"] {
+  width: 25%;
+}
+.register th[data-column="date"] {
+  width: 96px;
+}
+.register th {
+  padding: 0;
+}
+.sort-header {
+  width: 100%;
+  justify-content: flex-start;
+  gap: 5px;
+  padding: 9px 17px;
+  border-radius: 0;
+  color: inherit;
+  font-size: inherit;
+  letter-spacing: inherit;
+  text-align: left;
+}
+.register th[aria-sort="ascending"],
+.register th[aria-sort="descending"] {
+  color: #e6e8e4;
+}
+.register td:first-child {
+  text-transform: none;
+  color: #9fa5a0;
+}
+.register td[data-column="subject"] {
+  text-transform: capitalize;
+  color: #6b8271;
+}
+.register-header .list-status {
+  width: auto;
+  font-size: 11px;
+}
+.column-chooser {
+  position: relative;
+  font-size: 11px;
+}
+.column-chooser summary {
+  cursor: pointer;
+  padding: 5px 8px;
+  list-style: none;
+  border: 1px solid #363b36;
+  border-radius: 4px;
+}
+.column-chooser summary::-webkit-details-marker {
+  display: none;
+}
+.column-chooser > div {
+  position: absolute;
+  z-index: 6;
+  right: 0;
+  bottom: calc(100% + 4px);
+  min-width: 170px;
+  padding: 8px 10px;
+  background: #1b1b1b;
+  border: 1px solid #3a3d41;
+  border-radius: 6px;
+  box-shadow: 0 3px 12px #0006;
+}
+
+/* Resizable panels. A size class is present only while a panel differs from
+   its default, so untouched panels keep the responsive widths. Sizes come from
+   the shared workspace store; the caps keep the drawing area and status bar
+   inside a small window. Handles overlap the panel or toolbar edge, never a
+   viewport scrollbar, and take no layout room. */
+.app.size-left .left-panel {
+  width: auto;
+}
+.app.size-left .left-panel-content {
+  width: var(--left-panel-width);
+  max-width: 32vw;
+}
+.app.size-right .right-panel {
+  width: var(--right-panel-width);
+  max-width: 32vw;
+}
+.app.size-bottom .register {
+  height: var(--bottom-panel-height);
+  max-height: max(198px, calc(100vh - 420px));
+}
+.panel-resizer {
+  position: relative;
+  z-index: 6;
+  flex: 0 0 5px;
+  margin-right: -5px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.panel-resizer[data-side="bottom"] {
+  margin-right: 0;
+  margin-bottom: -5px;
+  cursor: row-resize;
+}
+.panel-resizer:hover,
+.panel-resizer:focus-visible {
+  background: #70baa0;
+  outline: none;
+}
+.app.hide-left .panel-resizer[data-side="left"],
+.app.hide-right .panel-resizer[data-side="right"],
+.app.hide-markups .panel-resizer[data-side="bottom"] {
+  display: none;
+}

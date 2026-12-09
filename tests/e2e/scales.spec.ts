@@ -486,3 +486,97 @@ test("region boundary redraw keeps identity and measurements through cancel, app
   await expect(rows.nth(0)).toContainText("30.48 m");
   await expect(page.getByTestId("scale-region-overlay")).toHaveCount(1);
 });
+
+test("a typed sheet range selects working-order sheets for batch scale assignment", async ({
+  page,
+}, info) => {
+  const pdf = await PDFDocument.create();
+  for (let i = 0; i < 5; i++) pdf.addPage([600, 400]);
+  const source = await pdf.save(),
+    project = emptyProject("range.pdf");
+  // Working order reverses the source and leaves source page 1 excluded.
+  project.pageOrder = [4, 3, 2, 1];
+  for (let i = 0; i < 5; i++)
+    project.scales[i] = { metersPerPoint: 0.01, unit: "m", label: "Initial" };
+  await page.goto("/");
+  await page.getByLabel("Open PDF or project").setInputFiles({
+    name: "range.ops",
+    mimeType: "application/zip",
+    buffer: Buffer.from(await saveProject(project, source)),
+  });
+  await expect(page.getByTestId("drawing-surface")).toBeVisible();
+  await page
+    .getByRole("button", { name: "Set drawing scale", exact: true })
+    .click();
+  const dialog = page.getByRole("dialog", { name: "Page scale", exact: true });
+  await dialog
+    .getByLabel("Scale denominator (1 : …)", { exact: true })
+    .fill("100");
+  await dialog.getByLabel("Display units", { exact: true }).selectOption("m");
+  await dialog
+    .getByText("Apply to other sheets (1 selected)", { exact: true })
+    .click();
+  const range = dialog.getByLabel("Sheet range", { exact: true }),
+    boxes = dialog.getByLabel(/Apply scale to Sheet/);
+  await expect(boxes).toHaveCount(4);
+  await expect(range).toHaveValue("1");
+
+  // Invalid input explains itself and leaves both the selection and dialog alone.
+  await range.fill("2-9");
+  await range.press("Enter");
+  await expect(dialog.getByRole("alert")).toContainText(
+    "outside the 4 included sheets",
+  );
+  await expect(range).toHaveAttribute("aria-invalid", "true");
+  await expect(
+    dialog.getByText("Apply to other sheets (1 selected)", { exact: true }),
+  ).toBeVisible();
+
+  await range.fill("4, 1-2");
+  await range.press("Enter");
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await expect(range).toHaveValue("1-2, 4");
+  await expect(
+    dialog.getByText("Apply to other sheets (3 selected)", { exact: true }),
+  ).toBeVisible();
+  for (const [index, checked] of [true, true, false, true].entries())
+    await expect(boxes.nth(index)).toBeChecked({ checked });
+
+  // Checkboxes and the range field describe the same selection.
+  await boxes.nth(2).check();
+  await expect(range).toHaveValue("1-4");
+  await boxes.nth(2).uncheck();
+  await expect(range).toHaveValue("1-2, 4");
+  await range.fill("3");
+  await dialog.getByRole("button", { name: "Select range" }).click();
+  await expect(boxes.nth(2)).toBeChecked();
+  await expect(boxes.nth(0)).not.toBeChecked();
+  await range.fill("1-2, 4");
+  await dialog.getByRole("button", { name: "Select range" }).click();
+
+  await dialog
+    .getByRole("button", { name: "Apply to 3 sheets", exact: true })
+    .click();
+  await expect(dialog).toHaveCount(0);
+  const saved = await loadProject(
+    new Uint8Array(
+      await download(page, "Save project", info.outputPath("range.ops")),
+    ).buffer,
+  );
+  const applied = (100 * 0.0254) / 72;
+  // Working sheets 1, 2 and 4 are source pages 5, 4 and 2.
+  for (const sourcePage of [4, 3, 1])
+    expect(saved.project.scales[sourcePage].metersPerPoint).toBeCloseTo(
+      applied,
+      9,
+    );
+  expect(saved.project.scales[2]).toEqual(project.scales[2]);
+  expect(saved.project.scales[0]).toEqual(project.scales[0]);
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  const undone = await loadProject(
+    new Uint8Array(
+      await download(page, "Save project", info.outputPath("range-undo.ops")),
+    ).buffer,
+  );
+  expect(undone.project.scales).toEqual(project.scales);
+});
