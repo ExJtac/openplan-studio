@@ -166,20 +166,24 @@ test("preserves one exact asset across project, clipboard and drawing tools, and
   ).toThrow(/tool library is full/);
 });
 
-test("image crops require the newest envelopes and survive project, clipboard and tool transfers", async () => {
+test("image crops require the newest envelopes and survive project, clipboard and tool transfers with opacity", async () => {
   const { id, asset } = await admitImageBytes(sample());
   const crop = { left: 0.25, top: 0.1, right: 0.75, bottom: 0.9 };
-  const mark: Markup = { ...common(id), imageCrop: crop };
+  const mark: Markup = { ...common(id), imageCrop: crop, opacity: 0.5 };
   const base = emptyProject("detail.pdf");
   const project = { ...base, markups: [mark], imageAssets: { [id]: asset } };
   expect(projectSchema.parse(project).markups[0].imageCrop).toEqual(crop);
   expect(projectSchema.safeParse({ ...project, version: 22 }).success).toBe(
     false,
   );
-  expect(
-    projectSchema.parse({ ...project, version: 22, markups: [common(id)] })
-      .version,
-  ).toBe(23);
+  const migrated = projectSchema.parse({
+    ...project,
+    version: 22,
+    markups: [{ ...common(id), opacity: 0.5 }],
+  });
+  expect(migrated.version).toBe(23);
+  expect(migrated.markups[0].opacity).toBe(0.5);
+  expect(migrated.markups[0].imageCrop).toBeUndefined();
   for (const invalid of [
     { ...crop, left: 0.75, right: 0.25 },
     { ...crop, bottom: 1.01 },
@@ -194,14 +198,26 @@ test("image crops require the newest envelopes and survive project, clipboard an
     Uint8Array.from(await saveProject(project, await pdf.save())).buffer,
   );
   expect(snapshot.project.markups[0].imageCrop).toEqual(crop);
+  expect(snapshot.project.markups[0].opacity).toBe(0.5);
 
   const content = copyMarkups(project, project.markups, frame);
   const clipboard = JSON.parse(content);
   expect(clipboard.version).toBe(15);
-  expect(pasteMarkups(content, frame, 1).markups[0].imageCrop).toEqual(crop);
+  const [pasted] = pasteMarkups(content, frame, 1).markups;
+  expect(pasted.imageCrop).toEqual(crop);
+  expect(pasted.opacity).toBe(0.5);
   expect(() =>
     pasteMarkups(JSON.stringify({ ...clipboard, version: 14 }), frame, 0),
   ).toThrow(/invalid/);
+  // Opacity is the older shared markup field and needs no newer envelope.
+  const plain = copyMarkups(project, [{ ...common(id), opacity: 0.5 }], frame);
+  const [older] = pasteMarkups(
+    JSON.stringify({ ...JSON.parse(plain), version: 14 }),
+    frame,
+    0,
+  ).markups;
+  expect(older.opacity).toBe(0.5);
+  expect(older.imageCrop).toBeUndefined();
 
   const library = emptyToolLibrary();
   const tool = saveTool("Cropped detail", project, project.markups, frame);
@@ -210,9 +226,10 @@ test("image crops require the newest envelopes and survive project, clipboard an
     [{ ...library.sets[0], tools: [tool] }],
     project.imageAssets,
   );
-  expect(JSON.stringify(parseToolLibrary(JSON.stringify(next)))).toContain(
-    '"imageCrop":{"left":0.25,"top":0.1,"right":0.75,"bottom":0.9}',
-  );
+  const [stored] = parseToolLibrary(JSON.stringify(next)).sets[0].tools[0]
+    .markups;
+  expect(stored.imageCrop).toEqual(crop);
+  expect(stored.opacity).toBe(0.5);
   expect(() =>
     parseToolLibrary(JSON.stringify({ ...next, version: 13 })),
   ).toThrow();
