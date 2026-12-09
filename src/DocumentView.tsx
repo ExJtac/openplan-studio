@@ -658,7 +658,7 @@ export default function DocumentView({
       current.frame.bounds,
       current.start,
       viewPoint(e),
-      current.frame.quarterTurns ? 90 : e.shiftKey ? rotationStep : undefined,
+      e.shiftKey ? rotationStep : undefined,
     );
     let updates: typeof current.updates;
     try {

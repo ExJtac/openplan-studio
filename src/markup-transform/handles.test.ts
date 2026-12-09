@@ -68,9 +68,10 @@ test("offers a frame only for a selection that can be resized and turned", () =>
   ).toBeUndefined();
   expect(transformFrame([line], frame)).toEqual({
     bounds: displayedBounds([line], frame),
-    quarterTurns: false,
   });
-  expect(transformFrame([line, rectangle], frame)!.quarterTurns).toBe(true);
+  expect(transformFrame([line, rectangle], frame)).toEqual({
+    bounds: displayedBounds([line, rectangle], frame),
+  });
   // A level line has no height, but its length can still change.
   const level = { ...line, points: [line.points[0], { x: 90, y: 60 }] };
   expect(transformFrame([level], frame)).toBeDefined();
@@ -180,7 +181,7 @@ test("the rotation handle turns clockwise about the center of the shown bounds",
   expect(turn(38, rotationStep).rotation).toBe(45);
   expect(turn(-5, rotationStep).rotation).toBe(0);
   expect(Object.is(turn(-5, rotationStep).rotation, 0)).toBe(true);
-  // Boxes that stay square to the sheet turn in quarter steps.
+  // Any step holds the turn to its multiples.
   expect(turn(50, 90).rotation).toBe(90);
   expect(turn(40, 90).rotation).toBe(0);
 });

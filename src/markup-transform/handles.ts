@@ -4,7 +4,6 @@ import {
   displayedBounds,
   maximumTransformScale,
   minimumTransformScale,
-  needsQuarterTurns,
   transformRefusal,
   transformViewMatrix,
   type DisplayedBounds,
@@ -35,8 +34,6 @@ export const rotationStep = 15;
 
 export type TransformFrame = {
   bounds: DisplayedBounds;
-  // Boxes that stay square to the sheet turn in quarter steps only.
-  quarterTurns: boolean;
 };
 
 // The frame the sheet shows around a selection that can be resized and
@@ -50,7 +47,7 @@ export function transformFrame(
   // A single point has no size to change and nothing to turn.
   if (!(bounds.right - bounds.left > 0) && !(bounds.bottom - bounds.top > 0))
     return undefined;
-  return { bounds, quarterTurns: needsQuarterTurns(marks) };
+  return { bounds };
 }
 
 function corner(bounds: DisplayedBounds, name: TransformCorner): Point {

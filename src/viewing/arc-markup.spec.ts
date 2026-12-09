@@ -75,7 +75,7 @@ test("creates a three-point Arc markup and preserves its open curve in project a
   const saved = await download(page, "Save project", projectPath);
   const snapshot = await loadProject(Uint8Array.from(saved).buffer);
   expect(snapshot.pdf).toEqual(original);
-  expect(snapshot.project.version).toBe(23);
+  expect(snapshot.project.version).toBe(24);
   const arc = snapshot.project.markups.find((m) => m.kind === "arc")!;
   expect(arc.points).toEqual(expectedArcGeometry.points);
   const segment = arc.segmentArcs?.[0]!;
@@ -148,7 +148,7 @@ test("creates a three-point Arc markup and preserves its open curve in project a
   const key = PDFName.of("OpenPlan");
   const metadata = JSON.parse(stamp.lookup(key, PDFHexString).decodeText());
   expect(metadata).toMatchObject({
-    version: 16,
+    version: 17,
     markup: {
       kind: "arc",
       points: arc.points,

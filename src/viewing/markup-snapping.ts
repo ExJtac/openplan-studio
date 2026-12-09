@@ -10,6 +10,7 @@ import {
 import { onCutoutMaterialBoundary } from "../polygon-geometry";
 import { vertexTools } from "./drawing-gestures";
 import { resolveBoxedText } from "../callout/geometry";
+import { boxCorners } from "../box-rotation/geometry";
 import { isBoxedTextKind } from "../callout/markup";
 
 export type SnapTarget = {
@@ -122,6 +123,14 @@ function targetsForMarkup(markup: Markup): SnapTarget[] {
     return [];
   if (kind === "rectangle" || kind === "highlight") {
     const [a, b] = points;
+    if (markup.boxAngle !== undefined) {
+      const corners = boxCorners(points, markup.boxAngle);
+      const flat = ({ x, y }: Point, other: Point) =>
+        x === other.x && y === other.y;
+      return flat(corners[1], a) || flat(corners[3], a)
+        ? []
+        : pathTargets(id, corners, true);
+    }
     if (a.x === b.x || a.y === b.y) return [];
     return pathTargets(
       id,

@@ -9,7 +9,6 @@ import {
   markupGeometryPoints,
   markupSchema,
   transformMarkupCoordinates,
-  type Kind,
   type Markup,
   type Point,
   type Project,
@@ -35,22 +34,6 @@ export type SelectionTransform = {
 };
 export const minimumTransformScale = 0.01;
 export const maximumTransformScale = 100;
-
-// These kinds store a box that is square to the PDF axes, so they can only
-// turn in quarter steps.
-const squareKinds: Partial<Record<Kind, string>> = {
-  rectangle: "Rectangle",
-  ellipse: "Ellipse",
-  cloud: "Cloud",
-  highlight: "Highlight",
-  callout: "Callout",
-  "text-box": "Text box",
-  image: "Image",
-};
-
-export function needsQuarterTurns(marks: Markup[]) {
-  return marks.some((m) => squareKinds[m.kind] !== undefined);
-}
 
 type Matrix = [number, number, number, number, number, number];
 // Apply `first`, then `second`.
@@ -87,13 +70,6 @@ export function transformRefusal(
     return "Enter a rotation from -360° to 360°.";
   if (marks.some((m) => isTextMarkupKind(m.kind)))
     return "Text highlights, underlines, strikeouts and squiggles follow PDF text and cannot be resized or rotated.";
-  if (quarterTurns(rotation) === undefined) {
-    const square = [
-      ...new Set(marks.flatMap((m) => squareKinds[m.kind] ?? [])),
-    ];
-    if (square.length)
-      return `${square.join(", ")} markup stays square to the sheet. Rotate this selection in 90° steps.`;
-  }
   return undefined;
 }
 
@@ -118,7 +94,8 @@ export function transformViewMatrix(
 ): Matrix {
   const turns = quarterTurns(rotation);
   const radians = (rotation * Math.PI) / 180;
-  // Quarter turns use exact unit vectors so boxes stay square to the axes.
+  // Quarter turns use exact unit vectors so boxes that are square to the axes
+  // stay exactly square.
   const [cos, sin] =
     turns === undefined
       ? [Math.cos(radians), Math.sin(radians)]

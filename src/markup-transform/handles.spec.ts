@@ -195,7 +195,7 @@ test("drags the selection frame to resize and rotate as single Undo steps", asyn
   await expect(undo).toBeDisabled();
 });
 
-test("a selection with a box turns in quarter steps from the frame", async ({
+test("a selection with a box turns to any angle from the frame", async ({
   page,
 }, info) => {
   const input = await fixture();
@@ -216,31 +216,57 @@ test("a selection with a box turns in quarter steps from the frame", async ({
   const center = await onScreen(page, 220, 200);
   const handle = await middle(page, "transform-rotate");
 
-  // A short turn falls back to no turn, which is not an edit.
   await page.mouse.move(handle.x, handle.y);
   await page.mouse.down();
-  const short = turned(center, handle, 40);
-  await page.mouse.move(short.x, short.y, { steps: 4 });
-  await expect(readout).toHaveText("0°");
-  await page.mouse.up();
-  await expect(undo).toBeDisabled();
-
-  await page.mouse.move(handle.x, handle.y);
-  await page.mouse.down();
-  const far = turned(center, handle, 55);
+  await page.keyboard.down("Shift");
+  const far = turned(center, handle, 33);
   await page.mouse.move(far.x, far.y, { steps: 4 });
-  await expect(readout).toHaveText("90°");
+  await expect(readout).toHaveText("30°");
   await page.mouse.up();
-  const after = (await saved(page, info.outputPath("quarter.ops"))).project;
-  // A quarter turn clockwise on screen about PDF (220, 200).
-  expect(after.markups[0].points).toEqual([
-    { x: 270, y: 320 },
-    { x: 270, y: 220 },
-  ]);
-  expect(after.markups[1].points).toEqual([
-    { x: 170, y: 160 },
-    { x: 250, y: 80 },
-  ]);
+  await page.keyboard.up("Shift");
+  await page.screenshot({ path: info.outputPath("turned-box.png") });
+  const after = (await saved(page, info.outputPath("turned.ops"))).project;
+  // 30° clockwise on screen is 30° clockwise in PDF space about (220, 200).
+  const about = ({ x, y }: { x: number; y: number }) => {
+    const dx = x - 220,
+      dy = y - 200,
+      cos = Math.cos(Math.PI / 6),
+      sin = Math.sin(Math.PI / 6);
+    return { x: 220 + dx * cos + dy * sin, y: 200 - dx * sin + dy * cos };
+  };
+  input.project.markups.forEach((before, index) =>
+    before.points.map(about).forEach((point, i) => {
+      expect(after.markups[index].points[i].x).toBeCloseTo(point.x, 9);
+      expect(after.markups[index].points[i].y).toBeCloseTo(point.y, 9);
+    }),
+  );
+  // The box keeps its right angles: its sides now lie 60° from the PDF X axis.
+  expect(after.markups[0].boxAngle).toBeUndefined();
+  expect(after.markups[1].boxAngle).toBeCloseTo(60, 9);
+  expect(after.markups[1].width).toBe(2);
+  // The sheet draws the same 80 × 80 pt square, turned.
+  // The drawn shape, without the unseen copy that takes the pointer.
+  const drawn = page.locator(
+    '[data-testid="drawing-surface"] g:not([opacity="0"]) > rect[transform^="matrix("]',
+  );
+  await expect(drawn).toHaveCount(1);
+  const size = await drawn.evaluate((rect) => ({
+    width: Number(rect.getAttribute("width")),
+    height: Number(rect.getAttribute("height")),
+  }));
+  expect(size.width).toBeCloseTo(size.height, 6);
+  // The selected markup's dashed outline wraps all four turned corners, which
+  // reach further than the stored diagonal.
+  const outline = await page
+    .locator('[data-testid="drawing-surface"] rect[stroke-dasharray="4 3"]')
+    .last()
+    .evaluate((rect) => ({
+      width: Number(rect.getAttribute("width")),
+      height: Number(rect.getAttribute("height")),
+    }));
+  const reach = size.width * (Math.cos(Math.PI / 6) + Math.sin(Math.PI / 6));
+  expect(outline.width).toBeCloseTo(reach + 12, 3);
+  expect(outline.height).toBeCloseTo(reach + 20, 3);
   await undo.click();
   await expect(undo).toBeDisabled();
   expect(

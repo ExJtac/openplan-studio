@@ -310,7 +310,7 @@ test("affine transfers preserve the analytic basis and reject invalid or older-v
   };
   const to = { transform: [0, 2, 2, 0, 64, 30], width: 500, height: 800 };
   const clipboard = copyMarkups(current, [source], from);
-  expect(JSON.parse(clipboard).version).toBe(15);
+  expect(JSON.parse(clipboard).version).toBe(16);
   expect(() =>
     pasteMarkups(
       JSON.stringify({ ...JSON.parse(clipboard), version: 8 }),
@@ -375,7 +375,7 @@ test("affine transfers preserve the analytic basis and reject invalid or older-v
   await setAnnotationMetadata(dict, pdf.context, source);
   const key = PDFName.of("OpenPlan");
   const metadata = JSON.parse(dict.lookup(key, PDFHexString).decodeText());
-  expect(metadata.version).toBe(16);
+  expect(metadata.version).toBe(17);
   expect(
     (await inspectAnnotations(await pdf.save(), "curves.pdf")).project.markups,
   ).toEqual([source]);

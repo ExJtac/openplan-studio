@@ -35,6 +35,14 @@ import {
   imageCropSchema,
   imageFrame,
 } from "./image-markup/geometry";
+import {
+  boxAngleSchema,
+  boxCorners,
+  hasBoxRotation,
+  squareFrameCorners,
+  mapBoxAngle,
+  storesBoxAngle,
+} from "./box-rotation/geometry";
 export const pointSchema = z.object({
   x: z.number().finite(),
   y: z.number().finite(),
@@ -261,6 +269,7 @@ export const markupSchema = z
     textBox: boxedTextStyleSchema.optional(),
     imageAssetId: imageAssetIdSchema.optional(),
     imageCrop: imageCropSchema.optional(),
+    boxAngle: boxAngleSchema.optional(),
     wall: wallDimensionsSchema.optional(),
     cutouts: cuttersSchema.optional(),
     segmentArcs: z
@@ -339,6 +348,13 @@ export const markupSchema = z
         code: "custom",
         path: ["imageCrop"],
         message: "Image crop belongs only to an Image markup.",
+      });
+    if (m.boxAngle !== undefined && !storesBoxAngle(m.kind))
+      ctx.addIssue({
+        code: "custom",
+        path: ["boxAngle"],
+        message:
+          "A box angle belongs only to Rectangle, Ellipse, Cloud and Highlight.",
       });
     if (m.kind === "wall-area" ? !m.wall : "wall" in m)
       ctx.addIssue({
@@ -512,6 +528,8 @@ export function markupGeometryPoints(markup: Markup) {
     const geometry = resolveBoxedText(markup.kind, markup.points);
     return geometry.ok ? boxedTextBoundsPoints(geometry) : markup.points;
   }
+  if (markup.boxAngle !== undefined)
+    return boxCorners(markup.points, markup.boxAngle);
   if (!markup.segmentArcs) return markup.points;
   return [
     ...markup.points,
@@ -579,7 +597,7 @@ const sourceDocumentSchema = z.object({
   digest: z.string().regex(/^[a-f0-9]{64}$/),
   pageCount: z.number().int().positive(),
 });
-const currentProjectVersion = 23;
+const currentProjectVersion = 24;
 const currentProjectSchema = z
   .object({
     format: z.literal("openplan-studio"),
@@ -853,6 +871,16 @@ export const projectSchema = z
       if (value.version === currentProjectVersion) return value;
       const markups =
         "markups" in value && Array.isArray(value.markups) ? value.markups : [];
+      if (markups.some(hasBoxRotation)) {
+        ctx.addIssue({
+          code: "custom",
+          path: ["markups"],
+          message: "Rotated boxes require project format 24.",
+        });
+        return z.NEVER;
+      }
+      if (value.version === 23)
+        return { ...value, version: currentProjectVersion };
       if (markups.some(hasImageCrop)) {
         ctx.addIssue({
           code: "custom",
@@ -1815,6 +1843,10 @@ export function calibrationForMarkup(
       ? imageFrame(markup.points)
       : null;
   if (image && !image.ok) throw new Error(image.message);
+  const turned =
+    markup.boxAngle !== undefined && markup.points.length > 1
+      ? boxCorners(markup.points, markup.boxAngle)
+      : null;
   const material = cutoutMaterial(markup);
   if (material && !material.ok) throw new Error(material.message);
   const remaining = material?.remaining;
@@ -1855,6 +1887,11 @@ export function calibrationForMarkup(
       return (
         boundaryTouchesRegion(image.corners, bounds, true) ||
         polygonContains(image.corners, corner)
+      );
+    if (turned)
+      return (
+        boundaryTouchesRegion(turned, bounds, true) ||
+        polygonContains(turned, corner)
       );
     if (remaining)
       return remaining.some(
@@ -1900,7 +1937,7 @@ export function calibrationForMarkup(
     ? remaining.flat(2)
     : boxed
       ? boxedTextBoundsPoints(boxed)
-      : (image?.corners ?? markup.points);
+      : (image?.corners ?? turned ?? markup.points);
   const bounds = localBounds(region.bounds);
   return vertices.every((p) => pointInRegion(p, bounds)) &&
     (!arcs || arcs.every((arc) => !arc || arcInsideBox(arc, bounds)))
@@ -2293,9 +2330,23 @@ export function mapCutoutPoints(
         axisB: map(cutout.axisB),
       };
 }
+// The map must be a similarity of the sheet: a turned box keeps its right
+// angles and takes the turn into its stored angle.
 export function mapMarkupPoints(markup: Markup, map: (point: Point) => Point) {
+  const boxAngle = storesBoxAngle(markup.kind)
+    ? mapBoxAngle(markup.boxAngle, map)
+    : undefined;
+  const mapped = markup.points.map(map);
   return {
-    points: markup.points.map(map),
+    points:
+      markup.kind === "callout"
+        ? [mapped[0], ...squareFrameCorners(mapped.slice(1))]
+        : markup.kind === "text-box" || markup.kind === "image"
+          ? squareFrameCorners(mapped)
+          : mapped,
+    ...((boxAngle !== undefined || markup.boxAngle !== undefined) && {
+      boxAngle,
+    }),
     ...(markup.cutouts && {
       cutouts: markup.cutouts.map((cutout) => mapCutoutPoints(cutout, map)),
     }),
