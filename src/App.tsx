@@ -163,6 +163,11 @@ import {
   type Alignment,
 } from "./markup-editing";
 import MultiMarkupProperties from "./MultiMarkupProperties";
+import TransformDialog from "./markup-transform/TransformDialog";
+import {
+  transformMarkups,
+  type SelectionTransform,
+} from "./markup-transform/transform";
 import {
   useCallback,
   useEffect,
@@ -839,6 +844,12 @@ export default function App({
   const rememberImageEditInvoker = useModalInvoker({
     active: modalSessionActive,
     open: !!imageEditSession,
+    ready: !busy,
+  });
+  const [transformOpen, setTransformOpen] = useState(false);
+  const rememberTransformInvoker = useModalInvoker({
+    active: modalSessionActive,
+    open: transformOpen,
     ready: !busy,
   });
   const [captionSelection, setCaptionSelection] = useState<{
@@ -1877,6 +1888,30 @@ export default function App({
         ),
       );
     });
+  const transformDialogOpen =
+    transformOpen &&
+    active &&
+    !blocked &&
+    !!paperView &&
+    selectedMarkups.length > 0;
+  useLayoutEffect(() => {
+    if (transformOpen && !transformDialogOpen) setTransformOpen(false);
+  }, [transformOpen, transformDialogOpen]);
+  const openTransform = () => {
+    if (busyRef.current || !paperView || !active || blocked) return;
+    rememberTransformInvoker();
+    setTransformOpen(true);
+  };
+  const transformSelection = (transform: SelectionTransform) => {
+    if (busyRef.current || !paperView) return false;
+    try {
+      change(transformMarkups(project, selectedMarkups, paperView, transform));
+      return true;
+    } catch (error) {
+      reportError(error);
+      return false;
+    }
+  };
   const selectionUnits = markupUnits(selectedMarkups, groupMembers);
   const selectedGroup =
     markupUnits(selectedMarkups).length === 1
@@ -4712,6 +4747,12 @@ export default function App({
                 />
                 Select group members
               </label>
+              <button
+                onClick={openTransform}
+                disabled={!selectedMarkups.length || !!busy}
+              >
+                Resize / rotate
+              </button>
               {selectedMarkups.length > 1 && (
                 <>
                   <input
@@ -5261,6 +5302,14 @@ export default function App({
           busy={!!busy}
           onApply={applyImageEdit}
           onClose={() => setImageEditSession(null)}
+        />
+      )}
+      {transformDialogOpen && (
+        <TransformDialog
+          marks={selectedMarkups}
+          busy={!!busy}
+          onApply={transformSelection}
+          onClose={() => setTransformOpen(false)}
         />
       )}
       {busy && (
