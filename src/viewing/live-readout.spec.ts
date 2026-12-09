@@ -116,5 +116,38 @@ test("the pointer readout follows length, polylength and area drafts without per
   await page.keyboard.press("Escape");
   await expect(readout).toHaveCount(0);
   await expect(rows).toHaveCount(1);
+
+  // The readout can be turned off from the View menu. Drawing is unchanged.
+  const setting = async () => {
+    await page
+      .getByRole("menubar", { name: "Application menu" })
+      .getByRole("menuitem", { name: "View", exact: true })
+      .click();
+    return page
+      .getByRole("menu", { name: "View", exact: true })
+      .getByRole("menuitemcheckbox", { name: "Pointer Measurement Readout" });
+  };
+  const shown = await setting();
+  await expect(shown).toHaveAttribute("aria-checked", "true");
+  await shown.click();
+  await expect(page.locator(".statusbar")).toContainText(
+    "Pointer measurement readout off.",
+  );
+  await page.getByRole("button", { name: "Length", exact: true }).click();
+  await page.mouse.move(...at(600, 200));
+  await page.mouse.down();
+  await page.mouse.move(...at(672, 200), { steps: 4 });
+  await expect(readout).toHaveCount(0);
+  await page.mouse.up();
+  await expect(rows).toHaveCount(2);
+  await expect(rows.nth(1)).toContainText("6 ft");
+  // Turning it off is a preference, not an edit, and it outlives the page.
+  await page.getByRole("button", { name: "Undo", exact: true }).click();
+  await expect(rows).toHaveCount(1);
   expect(errors).toEqual([]);
+  await page.reload();
+  const item = await setting();
+  await expect(item).toHaveAttribute("aria-checked", "false");
+  await item.click();
+  await expect(await setting()).toHaveAttribute("aria-checked", "true");
 });
