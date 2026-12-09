@@ -1,0 +1,11 @@
+.transform-dialog {
+  width: min(400px, calc(100vw - 48px));
+  max-height: calc(100vh - 44px);
+  overflow: auto;
+}
+
+.transform-quarter-turns {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
