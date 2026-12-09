@@ -48,6 +48,10 @@ const squareKinds: Partial<Record<Kind, string>> = {
   image: "Image",
 };
 
+export function needsQuarterTurns(marks: Markup[]) {
+  return marks.some((m) => squareKinds[m.kind] !== undefined);
+}
+
 type Matrix = [number, number, number, number, number, number];
 // Apply `first`, then `second`.
 function compose(second: number[], first: number[]): Matrix {
@@ -93,9 +97,24 @@ export function transformRefusal(
   return undefined;
 }
 
-function viewMatrix(
+export type DisplayedBounds = ReturnType<typeof pointBounds>;
+
+// Bounds of the selection as the sheet shows it, in the rendered view.
+export function displayedBounds(
+  marks: Markup[],
+  frame: Frame,
+): DisplayedBounds {
+  return pointBounds(
+    marks.flatMap((m) =>
+      markupGeometryPoints(transformMarkupCoordinates(m, frame.transform)),
+    ),
+  );
+}
+
+// The similarity transform in the rendered view.
+export function transformViewMatrix(
   { scale, rotation, anchor }: SelectionTransform,
-  bounds: ReturnType<typeof pointBounds>,
+  bounds: DisplayedBounds,
 ): Matrix {
   const turns = quarterTurns(rotation);
   const radians = (rotation * Math.PI) / 180;
@@ -127,34 +146,31 @@ function viewMatrix(
   return [a, b, c, d, x - a * x - c * y, y - b * x - d * y];
 }
 
-// Resize and rotate the selected markups together about one fixed point of
-// their displayed bounds. Only positions change: line weights, lettering sizes,
-// physical heights and calibration stay as they are.
-export function transformMarkups(
-  project: Project,
+// The changed fields of each selected markup after one resize and rotation about
+// a fixed point of the selection's displayed bounds. Only positions change: line
+// weights, lettering sizes, physical heights and calibration stay as they are.
+export function transformUpdates(
   marks: Markup[],
   frame: Frame,
   transform: SelectionTransform,
-): Project {
+) {
   const refusal = transformRefusal(marks, transform);
   if (refusal) throw new Error(refusal);
+  const updates = new Map<string, Partial<Markup>>();
   if (transform.scale === 1 && quarterTurns(transform.rotation) === 0)
-    return project;
-  const bounds = pointBounds(
-    marks.flatMap((m) =>
-      markupGeometryPoints(transformMarkupCoordinates(m, frame.transform)),
-    ),
-  );
+    return updates;
   const matrix = compose(
     inverseFrame(frame),
-    compose(viewMatrix(transform, bounds), frame.transform),
+    compose(
+      transformViewMatrix(transform, displayedBounds(marks, frame)),
+      frame.transform,
+    ),
   );
   const [a, b, c, d, e, f] = matrix;
   const map = (p: Point) => ({
     x: a * p.x + c * p.y + e,
     y: b * p.x + d * p.y + f,
   });
-  const updates = new Map<string, Partial<Markup>>();
   for (const m of marks) {
     const update: Partial<Markup> = {
       ...mapMarkupPoints(m, map),
@@ -171,5 +187,16 @@ export function transformMarkups(
       );
     updates.set(m.id, update);
   }
-  return applyMarkupEdits(project, updates);
+  return updates;
+}
+
+// Resize and rotate the selected markups together as one edit.
+export function transformMarkups(
+  project: Project,
+  marks: Markup[],
+  frame: Frame,
+  transform: SelectionTransform,
+): Project {
+  const updates = transformUpdates(marks, frame, transform);
+  return updates.size ? applyMarkupEdits(project, updates) : project;
 }
