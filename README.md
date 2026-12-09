@@ -60,7 +60,11 @@ The window uses a dark workspace with an in-app menu bar (File, Edit, View, Docu
 - Edit: Ctrl/Cmd+G groups the selection and Ctrl/Cmd+Shift+G ungroups it.
 - Tools: V Select, Shift+V Hand, Shift+T Select PDF text, L Line, A Arrow, R Rectangle, E Ellipse, Shift+C Arc, C Cloud, P Pen, H Highlight, W Text, Q Callout, T Text box, I Image, G Snapshot, Shift+P Polygon, Shift+N Path, and Shift+Alt with L, Q, A, P, G, U, D, C or V for Length, Polylength, Area, Perimeter, Angle, Radius, Diameter, Count or Volume. **Help → Keyboard Shortcuts** lists them in the app.
 
-H selected Hand before this layout; it now selects Highlight. Panels are fixed in place: docking, floating panels, saved profiles and toolbar customization are not implemented. The menu bar has no Batch or Window menu.
+The **Window** menu creates, closes and switches document tabs, opens side-by-side review and lists the open documents. The **Batch** menu opens the two existing batch reviews: **Crop All Sheets…** prepares the selected-sheet crop for every included sheet, and **Automatic Links…** opens the automatic link review. Scale assignment to several sheets stays in the scale editor.
+
+**Window → Workspace Profiles…** saves the current layout under a name: which panels and status bar are shown, the open left tab, panel sizes and the Markups list columns and sort order. Saved profiles appear in the Window menu as **Apply Profile: _name_**. Saving under an existing name, compared without letter case, replaces that profile; at most 24 profiles of up to 40 characters are kept. Profiles are stored in this browser or desktop profile, not in a project, and applying one is not an undoable edit. Panel sizes and Markups list columns are shared by all open documents, while panel visibility and the left tab change only in the active document. A profile does not carry a shortcut set: there is one fixed set of shortcuts, and profiles cannot be exported or imported.
+
+H selected Hand before this layout; it now selects Highlight. Panels are fixed in place: docking, floating panels and toolbar customization are not implemented.
 
 ### First review
 

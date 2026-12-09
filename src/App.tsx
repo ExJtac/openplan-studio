@@ -19,7 +19,16 @@ import { placeImageFrame } from "./image-markup/geometry";
 import { useHandNavigation } from "./viewing/useHandNavigation";
 import type { SnapTarget } from "./viewing/markup-snapping";
 import { liveReadout } from "./viewing/live-readout";
-import { PanelResizer, usePanelSizes } from "./shell/PanelResizer";
+import {
+  applyPanelSizes,
+  PanelResizer,
+  usePanelSizes,
+} from "./shell/PanelResizer";
+import {
+  useWorkspaceProfiles,
+  WorkspaceProfilesDialog,
+} from "./shell/WorkspaceProfilesDialog";
+import type { LeftTab, WorkspaceProfile } from "./shell/workspace-profiles";
 import { defaultPanelSizes, panelSides } from "./shell/panel-sizes";
 import {
   cycleSort,
@@ -377,6 +386,7 @@ export default function App({
   blocked,
   seed,
   tabs,
+  windowMenu,
   onOpen,
   onFiles,
   onSample,
@@ -572,9 +582,7 @@ export default function App({
         ? { kind: "region", id: scaleScopeValue.slice(7) }
         : { kind: "auto" };
   const [filter, setFilter] = useState(""),
-    [tab, setTab] = useState<"pages" | "bookmarks" | "layers" | "tools">(
-      "pages",
-    );
+    [tab, setTab] = useState<LeftTab>("pages");
   const [searchFocus, setSearchFocus] = useState(0);
   const [panels, setPanels] = useState({
     left: true,
@@ -583,7 +591,17 @@ export default function App({
     status: true,
   });
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
+  const [profilesOpen, setProfilesOpen] = useState(false);
   const panelSizes = usePanelSizes();
+  const profiles = useWorkspaceProfiles();
+  // A profile restores view state only: it never enters editing undo.
+  const applyProfile = (profile: WorkspaceProfile) => {
+    setPanels(profile.panels);
+    setTab(profile.tab);
+    applyPanelSizes(profile.sizes);
+    setListView(profile.list);
+    setNotice(`Workspace profile “${profile.name}” applied.`);
+  };
   const center = useRef<HTMLElement>(null);
   // Menu and keyboard chords collapse the open left tab; a rail click always
   // opens its tab, so repeating the click never hides the content.
@@ -3313,6 +3331,42 @@ export default function App({
       ]),
     },
     {
+      label: "Batch",
+      items: [
+        {
+          label: "Crop All Sheets…",
+          disabled: !ready || !bytes || !pages.length,
+          onSelect: () => {
+            setWorkingDraft(null);
+            setSelected([]);
+            openBatchCrop(pages);
+          },
+        },
+        {
+          label: "Automatic Links…",
+          disabled: !ready || navigation.loading || !navigationSource.pageLinks,
+          onSelect: () => openNavigationEditor("automatic"),
+        },
+      ],
+    },
+    {
+      label: "Window",
+      items: [
+        ...windowMenu.commands,
+        "separator",
+        {
+          label: "Workspace Profiles…",
+          onSelect: () => setProfilesOpen(true),
+        },
+        ...profiles.map((profile) => ({
+          label: `Apply Profile: ${profile.name}`,
+          onSelect: () => applyProfile(profile),
+        })),
+        "separator",
+        ...windowMenu.documents,
+      ],
+    },
+    {
       label: "Help",
       items: [
         {
@@ -5001,6 +5055,13 @@ export default function App({
           </span>
         </span>
       </footer>
+      {profilesOpen && (
+        <WorkspaceProfilesDialog
+          current={{ panels, tab, sizes: panelSizes, list: listView }}
+          onApply={applyProfile}
+          onClose={() => setProfilesOpen(false)}
+        />
+      )}
       {shortcutsOpen && (
         <ShortcutsDialog
           groups={shortcutGroups(tools)}

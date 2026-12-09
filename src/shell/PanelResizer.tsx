@@ -13,6 +13,8 @@ const store = createPanelSizeStore(() => globalThis.localStorage);
 /** The shared panel sizes of the workspace. */
 export const usePanelSizes = (): PanelSizes =>
   useSyncExternalStore(store.subscribe, store.get);
+/** Sets every panel size at once, as applying a workspace profile does. */
+export const applyPanelSizes = (sizes: PanelSizes) => store.replace(sizes);
 
 const panelSelector: Record<PanelSide, string> = {
   left: ".left-panel-content",

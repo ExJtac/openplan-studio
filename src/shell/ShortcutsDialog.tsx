@@ -20,7 +20,11 @@ export function ShortcutsDialog({
       role="dialog"
       aria-label="Keyboard shortcuts"
       className="shortcuts-dialog"
-      onClose={onClose}
+      onClose={(event) => {
+        // A development remount reopens the dialog before the first close
+        // event arrives; only a dialog that is really closed reports it.
+        if (!event.currentTarget.open) onClose();
+      }}
     >
       <header>
         <b>Keyboard shortcuts</b>
