@@ -179,7 +179,10 @@ export default function ReviewPane({
           >
             <canvas
               ref={result.canvas}
-              style={{ visibility: result.ready ? "visible" : "hidden" }}
+              style={{
+                ...result.raster,
+                visibility: result.ready ? "visible" : "hidden",
+              }}
             />
             {result.ready && view && (
               <svg

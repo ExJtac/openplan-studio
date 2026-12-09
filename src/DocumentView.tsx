@@ -201,7 +201,7 @@ export default function DocumentView({
   };
 }) {
   const dragging = useRef(false);
-  const { canvas, view, ready, loading } = usePageCanvas(
+  const { canvas, view, ready, loading, raster } = usePageCanvas(
     doc,
     page,
     rotation,
@@ -687,7 +687,7 @@ export default function DocumentView({
         height: (view?.height ?? 600) * zoom,
       }}
     >
-      <canvas ref={canvas} />
+      <canvas ref={canvas} style={raster ?? undefined} />
       {loading && <div className="rendering">Rendering page…</div>}
       {view && ready && (
         <svg
