@@ -66,7 +66,7 @@ test("wall runs, opening deductions and unavailable totals survive editing, repo
   const archive = await download(page, "Save project", projectPath);
   const { project, pdf } = await loadProject(Uint8Array.from(archive).buffer);
   expect(pdf).toEqual(original);
-  expect(project.version).toBe(23);
+  expect(project.version).toBe(24);
   const [mark] = project.markups;
   expect(mark.wall?.closed).toBe(true);
   expect(mark.wall?.heightMeters).toBe(8 * 0.3048);
@@ -151,7 +151,7 @@ test("wall runs, opening deductions and unavailable totals survive editing, repo
   const key = PDFName.of("OpenPlan");
   const data = JSON.parse(stamp.lookup(key, PDFHexString).decodeText());
   expect(data).toMatchObject({
-    version: 16,
+    version: 17,
     markup: { wall: mark.wall, captionPlacements: mark.captionPlacements },
   });
   stamp.delete(key);

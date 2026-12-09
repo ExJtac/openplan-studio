@@ -60,6 +60,18 @@ import {
   withCaptionPlacement,
   type CaptionTarget,
 } from "./viewing/measurement-captions";
+import TransformHandles from "./markup-transform/TransformHandles";
+import {
+  dragTransform,
+  rotationStep,
+  transformFrame,
+  type TransformFrame,
+  type TransformHandle,
+} from "./markup-transform/handles";
+import {
+  transformUpdates,
+  type SelectionTransform,
+} from "./markup-transform/transform";
 
 function EllipseOutline({
   shape,
@@ -221,6 +233,19 @@ export default function DocumentView({
   } | null>(null);
   const previewRef = useRef<Markup[]>([]);
   const [preview, setPreview] = useState<Markup[]>([]);
+  // A drag of the selection frame: one resize or rotation of every selected
+  // markup, committed as a single edit on release.
+  const frameEdit = useRef<{
+    markups: Markup[];
+    frame: TransformFrame;
+    handle: TransformHandle;
+    start: Point;
+    updates: Map<string, Partial<Markup>>;
+  } | null>(null);
+  const [frameDrag, setFrameDrag] = useState<{
+    handle: TransformHandle;
+    transform: SelectionTransform;
+  } | null>(null);
   const marquee = useRef<{
     start: Point;
     end: Point;
@@ -252,6 +277,8 @@ export default function DocumentView({
   const clearGuide = () => snapping?.onGuide(null);
   const resetEdit = () => {
     edit.current = null;
+    frameEdit.current = null;
+    setFrameDrag(null);
     previewRef.current = [];
     setPreview([]);
     marquee.current = null;
@@ -283,8 +310,9 @@ export default function DocumentView({
   useEffect(() => () => cancelDragAfterViewChange(), []);
   useEffect(() => {
     if (
-      edit.current &&
-      edit.current.markups.some((m) => !selected.includes(m.id))
+      (edit.current ?? frameEdit.current)?.markups.some(
+        (m) => !selected.includes(m.id),
+      )
     )
       resetEdit();
   }, [selected]);
@@ -593,6 +621,60 @@ export default function DocumentView({
     };
     surface.current!.setPointerCapture(e.pointerId);
   };
+  const viewPoint = (e: { clientX: number; clientY: number }) => {
+    const rect = surface.current!.getBoundingClientRect();
+    return {
+      x: ((e.clientX - rect.left) * view!.width) / rect.width,
+      y: ((e.clientY - rect.top) * view!.height) / rect.height,
+    };
+  };
+  const selectionFrame = useMemo(() => {
+    if (!view) return undefined;
+    const markups = visibleMarkups.filter((m) => selected.includes(m.id));
+    const frame = transformFrame(markups, view);
+    return frame && { markups, frame };
+  }, [view, visibleMarkups, selected]);
+  const startFrameEdit = (
+    e: React.PointerEvent<SVGElement>,
+    handle: TransformHandle,
+  ) => {
+    if (e.button !== 0 || !selectionFrame) return;
+    e.preventDefault();
+    e.stopPropagation();
+    surface.current?.focus({ preventScroll: true });
+    clearGuide();
+    frameEdit.current = {
+      ...selectionFrame,
+      handle,
+      start: viewPoint(e),
+      updates: new Map(),
+    };
+    surface.current!.setPointerCapture(e.pointerId);
+  };
+  const frameAt = (e: React.PointerEvent) => {
+    const current = frameEdit.current!;
+    const transform = dragTransform(
+      current.handle,
+      current.frame.bounds,
+      current.start,
+      viewPoint(e),
+      e.shiftKey ? rotationStep : undefined,
+    );
+    let updates: typeof current.updates;
+    try {
+      updates = transformUpdates(current.markups, view!, transform);
+    } catch {
+      // Keep the last valid preview while the pointer asks for bad geometry.
+      return;
+    }
+    current.updates = updates;
+    previewRef.current = current.markups.map((m) => ({
+      ...m,
+      ...updates.get(m.id),
+    }));
+    setPreview(previewRef.current);
+    setFrameDrag({ handle: current.handle, transform });
+  };
   const selectedShape =
     selected.length === 1
       ? (preview.find((m) => m.id === selected[0]) ??
@@ -732,7 +814,8 @@ export default function DocumentView({
             onPoint(p);
           }}
           onPointerMove={(e) => {
-            if (edit.current) {
+            if (frameEdit.current) frameAt(e);
+            else if (edit.current) {
               previewRef.current = editAt(e);
               setPreview(previewRef.current);
             } else if (marquee.current) {
@@ -765,6 +848,11 @@ export default function DocumentView({
             }
           }}
           onPointerUp={(e) => {
+            if (frameEdit.current) {
+              const { updates } = frameEdit.current;
+              if (updates.size) onEdit(updates);
+              resetEdit();
+            }
             if (edit.current) {
               const { caption, cutout, vertex, segment, control } =
                 edit.current;
@@ -830,7 +918,8 @@ export default function DocumentView({
           onLostPointerCapture={() => {
             clearGuide();
             cancelInterruptedDrag();
-            if (edit.current || marquee.current) resetEdit();
+            if (edit.current || frameEdit.current || marquee.current)
+              resetEdit();
           }}
           onPointerCancel={() => {
             clearGuide();
@@ -925,6 +1014,18 @@ export default function DocumentView({
               />
             );
           })}
+          {selecting &&
+            selectionFrame &&
+            selectedCutout === undefined &&
+            selectedSegment === undefined &&
+            (frameDrag || !preview.length) && (
+              <TransformHandles
+                bounds={selectionFrame.frame.bounds}
+                zoom={zoom}
+                dragging={frameDrag ?? undefined}
+                onStart={startFrameEdit}
+              />
+            )}
           {selecting &&
             selectedShape &&
             selectedShape.kind !== "image" &&

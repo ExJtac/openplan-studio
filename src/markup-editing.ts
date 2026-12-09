@@ -1,4 +1,5 @@
 import { hasImageCrop } from "./image-markup/geometry";
+import { hasBoxRotation } from "./box-rotation/geometry";
 import {
   clipboardImageLimits,
   collectImageAssets,
@@ -104,11 +105,17 @@ const clipboardSchema = z
       z.literal(13),
       z.literal(14),
       z.literal(15),
+      z.literal(16),
     ]),
     markups: z.array(markupSchema).min(1),
     imageAssets: imageAssetsSchema.optional(),
   })
   .superRefine((data, ctx) => {
+    if (data.version < 16 && data.markups.some(hasBoxRotation))
+      ctx.addIssue({
+        code: "custom",
+        message: "Rotated boxes require clipboard version 16.",
+      });
     if (data.version < 15 && data.markups.some(hasImageCrop))
       ctx.addIssue({
         code: "custom",
@@ -231,7 +238,7 @@ export function copyMarkups(project: Project, marks: Markup[], frame: Frame) {
   const content = JSON.stringify(
     clipboardSchema.parse({
       format: "openplan-markups",
-      version: 15,
+      version: 16,
       markups: captureMarkups(project, marks, frame),
       ...(imageAssets && { imageAssets }),
     }),
