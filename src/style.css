@@ -497,6 +497,10 @@ label textarea {
 .crosshair {
   cursor: crosshair;
 }
+.tool-placement-preview {
+  opacity: 0.55;
+  pointer-events: none;
+}
 .rendering {
   position: absolute;
   inset: 0;

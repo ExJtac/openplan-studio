@@ -34,6 +34,8 @@ import { ellipseFromCorners, type EllipseCutout } from "./ellipse-geometry";
 import type { Cutout } from "./polygon-geometry";
 import { pointBounds, sheetMarkups } from "./markup-editing";
 import { MarkupShape, markupSegmentCommand } from "./MarkupShape";
+import { ToolPlacementPreview } from "./tool-preview/ToolPlacementPreview";
+import type { ImageAssets } from "./image-markup/assets";
 import {
   moveBoxedTextHandle,
   resolveBoxedText,
@@ -151,6 +153,7 @@ export default function DocumentView({
   cursorReadout,
   onPoint,
   onPlace,
+  placementPreview,
   onDrag,
   onFinish,
   onSelect,
@@ -195,6 +198,7 @@ export default function DocumentView({
   cursorReadout?: CursorReadout;
   onPoint: (p: Point) => void;
   onPlace?: (p: Point) => void;
+  placementPreview?: { markups: Markup[]; imageAssets?: ImageAssets };
   onDrag: (p: Point) => void;
   onFinish: () => void;
   onSelect: (ids: string[]) => void;
@@ -831,7 +835,8 @@ export default function DocumentView({
               (isClickTool && (draft || stagedPlacementPoints?.length))
             )
               onHover(drawingPoint(e, !!cutoutDraft || snapsTool));
-            else if (snapEnabled && onPlace) resolvePoint(pointerSample(e));
+            // A placement owner shows its result at the resolved pointer.
+            else if (onPlace) onHover(resolvePoint(pointerSample(e)).point);
             else if (snapEnabled && snapsTool) drawingPoint(e, true);
           }}
           onPointerLeave={() => {
@@ -1225,6 +1230,14 @@ export default function DocumentView({
               />
             );
           })}
+          {placementPreview && (
+            <ToolPlacementPreview
+              markups={placementPreview.markups}
+              imageAssets={placementPreview.imageAssets}
+              projectPoint={projectPoint}
+              scale={project.scales[page]}
+            />
+          )}
           {draft && (
             <MarkupShape
               markup={draft}

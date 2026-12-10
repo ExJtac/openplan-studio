@@ -142,6 +142,7 @@ import {
   type ToolSet,
   type ToolLibrary,
 } from "./tool-library";
+import { previewToolPlacement } from "./tool-preview/preview";
 import {
   groupMarkups,
   ungroupMarkups,
@@ -3053,6 +3054,18 @@ export default function App({
       : vertexTools.has(tool)
         ? hoverPoint
         : (draft.points[1] ?? null);
+  // Transient: the saved tool follows the pointer until a click places it.
+  const toolPreview =
+    activeSaved?.tool.mode === "drawing" && hoverPoint && paperView && !busy
+      ? previewToolPlacement(
+          activeSaved,
+          project,
+          paperView,
+          page,
+          hoverPoint,
+          scaleScope,
+        )
+      : null;
   const cursorReadout =
     readoutAt && drawingPreview
       ? {
@@ -4098,7 +4111,7 @@ export default function App({
               <span>QUICK TIP</span>
               <p>
                 {activeSaved?.tool.mode === "drawing"
-                  ? `Click to place ${activeSaved.tool.name}. Escape cancels. ${repeatTool ? "Repeat placement is on." : "Place once, then select."}`
+                  ? `Click to place ${activeSaved.tool.name}. Escape cancels. ${repeatTool ? "Repeat placement is on." : "Place once, then select."}${toolPreview && !toolPreview.ok ? ` Not placeable at the pointer: ${toolPreview.reason}` : ""}`
                   : radialTool
                     ? tool === "radius"
                       ? "Click the center, then the edge. Shift constrains the direction. Press Escape to cancel."
@@ -4950,6 +4963,7 @@ export default function App({
                     : undefined
                 }
                 onHover={setHoverPoint}
+                placementPreview={toolPreview?.ok ? toolPreview : undefined}
                 cursorReadout={cursorReadout}
                 draftAnchor={
                   activeCutoutDraft?.points.at(-1) ?? draft?.points.at(-1)
