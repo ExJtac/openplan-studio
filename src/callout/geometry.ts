@@ -7,6 +7,11 @@ type BoxControls = [Point, Point, Point];
 type Corners = [Point, Point, Point, Point];
 type Frame = Pick<PageViewport, "convertToViewportPoint" | "convertToPdfPoint">;
 
+// A frame whose sides turn away from the PDF axes still has to be a rectangle.
+// Turning three corners leaves rounding in the last places, so the right angle
+// is checked relative to the side lengths.
+const rightAngleTolerance = 1e-9;
+
 export function resolveRectangleFrame(points: Point[], label = "text box") {
   const [top, right, bottom] = points;
   if (points.length !== 3)
@@ -16,28 +21,48 @@ export function resolveRectangleFrame(points: Point[], label = "text box") {
     };
   const horizontal = top.y === right.y && top.x === bottom.x;
   const vertical = top.x === right.x && top.y === bottom.y;
-  const width = Math.abs(horizontal ? right.x - top.x : right.y - top.y);
-  const height = Math.abs(horizontal ? bottom.y - top.y : bottom.x - top.x);
+  const ux = right.x - top.x,
+    uy = right.y - top.y,
+    vx = bottom.x - top.x,
+    vy = bottom.y - top.y;
+  const width = Math.hypot(ux, uy),
+    height = Math.hypot(vx, vy);
   if (
-    !(horizontal || vertical) ||
     !width ||
     !height ||
-    !Number.isFinite(width + height)
+    !Number.isFinite(width + height) ||
+    !(
+      horizontal ||
+      vertical ||
+      Math.abs(ux * vx + uy * vy) <= rightAngleTolerance * width * height
+    )
   )
     return {
       ok: false as const,
       message: `Choose a rectangular ${label} with positive width and height.`,
     };
+  // Frames square to the PDF axes keep their exact stored coordinates.
   const corner = horizontal
     ? { x: right.x, y: bottom.y }
-    : { x: bottom.x, y: right.y };
+    : vertical
+      ? { x: bottom.x, y: right.y }
+      : { x: right.x + vx, y: right.y + vy };
   const center = { x: top.x / 2 + corner.x / 2, y: top.y / 2 + corner.y / 2 };
   return {
     ok: true as const,
     controls: [top, right, bottom] as BoxControls,
     corners: [top, right, corner, bottom] as Corners,
     center,
-    horizontal,
+    axis: horizontal
+      ? ("horizontal" as const)
+      : vertical
+        ? ("vertical" as const)
+        : undefined,
+    // Unit directions of the top and left sides.
+    across: { x: ux / width, y: uy / width },
+    down: { x: vx / height, y: vy / height },
+    width,
+    height,
   };
 }
 
@@ -61,8 +86,37 @@ export function resolveBoxedText(
   );
   if (!box.ok) return box;
   if (!tip) return { ok: true, box };
-  const [top, , corner] = box.corners;
   const { center } = box;
+  const dx = tip.x - center.x,
+    dy = tip.y - center.y;
+  if (!box.axis) {
+    // Work along the turned sides: the tip relative to the box center.
+    const along = dx * box.across.x + dy * box.across.y,
+      up = dx * box.down.x + dy * box.down.y;
+    if (Math.abs(along) <= box.width / 2 && Math.abs(up) <= box.height / 2)
+      return {
+        ok: false as const,
+        message: "Place the leader tip outside the text box.",
+      };
+    if (!Number.isFinite(dx) || !Number.isFinite(dy))
+      return {
+        ok: false as const,
+        message: "The callout is outside the supported PDF coordinate range.",
+      };
+    const reach = Math.min(
+      box.width / 2 / Math.abs(along),
+      box.height / 2 / Math.abs(up),
+    );
+    return {
+      ok: true,
+      box,
+      leader: {
+        tip,
+        attach: { x: center.x + dx * reach, y: center.y + dy * reach },
+      },
+    };
+  }
+  const [top, , corner] = box.corners;
   const left = Math.min(top.x, corner.x),
     low = Math.min(top.y, corner.y),
     high = Math.max(top.y, corner.y),
@@ -72,8 +126,6 @@ export function resolveBoxedText(
       ok: false as const,
       message: "Place the leader tip outside the text box.",
     };
-  const dx = tip.x - center.x,
-    dy = tip.y - center.y;
   if (!Number.isFinite(dx) || !Number.isFinite(dy))
     return {
       ok: false as const,
@@ -144,17 +196,27 @@ export function moveBoxedTextHandle(
     const move = ({ x, y }: Point) => ({ x: x + dx, y: y + dy });
     return withBoxControls(geometry, [move(top), move(right), move(bottom)]);
   }
-  const nextRight = box.horizontal
-    ? { x: to.x, y: top.y }
-    : { x: top.x, y: to.y };
-  const nextBottom = box.horizontal
-    ? { x: top.x, y: to.y }
-    : { x: to.x, y: top.y };
+  if (!box.axis) {
+    // Resize along the turned sides from the fixed first corner.
+    const along = (to.x - top.x) * box.across.x + (to.y - top.y) * box.across.y,
+      deep = (to.x - top.x) * box.down.x + (to.y - top.y) * box.down.y;
+    // A resize can collapse at its anchor, but it cannot reverse reading order.
+    if (!(along > 0 && deep > 0))
+      return withBoxControls(geometry, [top, top, top]);
+    return withBoxControls(geometry, [
+      top,
+      { x: top.x + along * box.across.x, y: top.y + along * box.across.y },
+      { x: top.x + deep * box.down.x, y: top.y + deep * box.down.y },
+    ]);
+  }
+  const horizontal = box.axis === "horizontal";
+  const nextRight = horizontal ? { x: to.x, y: top.y } : { x: top.x, y: to.y };
+  const nextBottom = horizontal ? { x: top.x, y: to.y } : { x: to.x, y: top.y };
   // A resize can collapse at its anchor, but it cannot reverse reading order.
   const sameDirection = (old: number, next: number, origin: number) =>
     Math.sign(old - origin) === Math.sign(next - origin);
   if (
-    !(box.horizontal
+    !(horizontal
       ? sameDirection(right.x, nextRight.x, top.x) &&
         sameDirection(bottom.y, nextBottom.y, top.y)
       : sameDirection(right.y, nextRight.y, top.y) &&

@@ -216,10 +216,8 @@ test("refuses changes the stored geometry cannot hold and leaves the project alo
   const before = project(base, rectangle);
   const free = { scale: 1, rotation: 30, anchor: "center" } as const;
   expect(transformRefusal([base], free)).toBeUndefined();
-  expect(transformRefusal([base, rectangle], free)).toMatch(/90° steps/);
-  expect(() =>
-    transformMarkups(before, before.markups, frames[0], free),
-  ).toThrow(/Rectangle markup stays square/);
+  // Boxes store their turn, so a free angle is not refused.
+  expect(transformRefusal([base, rectangle], free)).toBeUndefined();
   expect(
     transformRefusal([{ ...base, kind: "text-highlight" }], {
       scale: 2,

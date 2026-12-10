@@ -76,7 +76,7 @@ test("authors, transfers and exports a wrapped Text box with no leader", async (
   );
   const snapshot = await loadProject(Uint8Array.from(data).buffer);
   expect(snapshot.pdf).toEqual(original);
-  expect(snapshot.project.version).toBe(23);
+  expect(snapshot.project.version).toBe(25);
   const [note] = snapshot.project.markups;
   expect(note).toMatchObject({
     kind: "text-box",
@@ -133,7 +133,7 @@ test("authors, transfers and exports a wrapped Text box with no leader", async (
   expect(
     JSON.parse(dict.lookup(metadata, PDFHexString).decodeText()),
   ).toMatchObject({
-    version: 16,
+    version: 18,
     markup: {
       kind: "text-box",
       points: note.points,
