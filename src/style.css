@@ -2208,3 +2208,29 @@ td:first-child {
 .scale-editor output {
   color: #bce4c7;
 }
+
+.statusbar .content-snap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  color: #cfd6d1;
+}
+.content-snap input {
+  margin: 0;
+  width: 13px;
+  height: 13px;
+  accent-color: #27805f;
+}
+.content-snap span {
+  color: #c2cfca;
+}
+.grid-dialog {
+  background: transparent;
+  border: none;
+  color: inherit;
+  padding: 0;
+}
+.grid-dialog::backdrop {
+  background: #0009;
+}

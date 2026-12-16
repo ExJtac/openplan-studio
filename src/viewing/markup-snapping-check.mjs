@@ -14,7 +14,7 @@ export function snapMarkupsAfterReopen(markups) {
   const edit = markups.find((m) => m.id === "editable");
   return {
     editable: edit?.points,
-    added: markups.slice(-3).map((m) => ({ kind: m.kind, points: m.points })),
+    added: markups.slice(-4).map((m) => ({ kind: m.kind, points: m.points })),
     arcMidpoint: markups.find((m) => m.id === "arc")?.segmentArcs[0].midpoint,
   };
 }
@@ -45,6 +45,13 @@ export const expectedSnapMarkups = {
         [147, 250],
       ].map(pdfPoint),
     },
+    {
+      kind: "length",
+      points: [
+        [150, 240],
+        [230, 240],
+      ].map(pdfPoint),
+    },
   ],
   arcMidpoint: pdfPoint([300, 50]),
 };
@@ -54,6 +61,7 @@ export async function verifyMarkupSnapping(page, capture) {
   const sheet = pdf.addPage([360, 320]);
   sheet.setCropBox(20, 30, 250, 220);
   sheet.setRotation(degrees(90));
+  sheet.drawLine({ start: pdfPoint([150, 240]), end: pdfPoint([310, 240]) });
   sheet.node.set(PDFName.of("UserUnit"), PDFNumber.of(2));
   pdf.addPage([360, 320]);
   const original = await pdf.save();
@@ -437,5 +445,25 @@ export async function verifyMarkupSnapping(page, capture) {
   await page.keyboard.press("Escape");
   await expect(guide).toHaveCount(0);
   await expect(row).toHaveCount(initialRows + 3);
+  await button("Length").click();
+  const snapContent = page.getByRole("checkbox", {
+    name: "Snap to Content",
+    exact: true,
+  });
+  const pdfGuide = surface.getByTestId("content-snap-guide");
+  await expect(snapContent).not.toBeChecked();
+  await snapContent.check();
+  await expect(page.getByLabel("PDF snap status")).toHaveText(
+    "3 PDF snap points",
+  );
+  await move([150, 240], -5, 2);
+  await expect(pdfGuide).toHaveAttribute("data-target-kind", "endpoint");
+  await page.mouse.down();
+  await move([230, 240], 4, -2);
+  await expect(pdfGuide).toHaveAttribute("data-target-kind", "midpoint");
+  await page.mouse.up();
+  await expect(row).toHaveCount(initialRows + 4);
+  await snapContent.uncheck();
+  await expect(pdfGuide).toHaveCount(0);
   return original;
 }

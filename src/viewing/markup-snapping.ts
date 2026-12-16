@@ -13,9 +13,10 @@ import { resolveBoxedText } from "../callout/geometry";
 import { isBoxedTextKind } from "../callout/markup";
 
 export type SnapTarget = {
-  markupId: string;
+  markupId?: string;
+  content?: true;
   point: Point;
-  kind: "endpoint" | "midpoint";
+  kind: "endpoint" | "midpoint" | "grid";
 };
 
 type ClientBounds = {
@@ -32,7 +33,7 @@ export type SnapFrame = {
   clip: ClientBounds;
 };
 type ProjectedSnapTarget = SnapTarget & { paper: Point };
-const snapRadiusSquared = 8 ** 2;
+export const snapRadius = 8;
 const strokePaths = new Set<Markup["kind"]>([
   "line",
   "arrow",
@@ -194,9 +195,13 @@ export function nearestMarkupSnap(
   excluded: readonly string[] = [],
 ): SnapTarget | null {
   let best: SnapTarget | null = null;
-  let distance = snapRadiusSquared;
+  let distance = snapRadius ** 2;
   for (const candidate of candidates) {
-    if (excluded.includes(candidate.markupId)) continue;
+    if (
+      candidate.markupId !== undefined &&
+      excluded.includes(candidate.markupId)
+    )
+      continue;
     const { x, y } = snapClientPoint(candidate.paper, frame);
     const { left, top, right, bottom } = frame.clip;
     if (x < left || x > right || y < top || y > bottom) continue;
@@ -206,7 +211,11 @@ export function nearestMarkupSnap(
       best &&
       squared === distance &&
       !(best.kind === "midpoint" && candidate.kind === "endpoint") &&
-      !(best.kind === candidate.kind && candidate.markupId < best.markupId)
+      !(
+        best.kind === candidate.kind &&
+        candidate.markupId !== undefined &&
+        (best.markupId === undefined || candidate.markupId < best.markupId)
+      )
     )
       continue;
     best = candidate;

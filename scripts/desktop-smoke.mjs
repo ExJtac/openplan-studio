@@ -2090,6 +2090,7 @@ try {
   assert.equal(storedSnap.version, 23);
   assert.equal(Object.hasOwn(storedSnap, "snapToMarkup"), false);
   assert.equal(Object.hasOwn(storedSnap, "snapGuide"), false);
+  assert.equal(Object.hasOwn(storedSnap, "snapToContent"), false);
   assert.deepEqual(
     snapMarkupsAfterReopen(storedSnap.markups),
     expectedSnapMarkups,
@@ -2102,7 +2103,7 @@ try {
   await expect(page.getByTestId("markup-snap-guide")).toHaveCount(0);
   await expect(page.locator("tbody tr")).toHaveCount(storedSnap.markups.length);
   console.log(
-    "Snap to Markup passed with fixed CSS radius, visible features, Shift, capture cancellation, vertex and arc edits, Undo, and exact saved PDF points.",
+    "Snap to Content and Snap to Markup passed with fixed CSS radius, visible features, Shift, capture cancellation, vertex and arc edits, Undo, and exact saved PDF points.",
   );
   console.log("Checking wall area, opening deductions and both PDF exports.");
   const wallOriginal = await verifyWallArea(page, {

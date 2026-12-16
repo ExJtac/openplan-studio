@@ -60,7 +60,7 @@ The window uses a dark workspace with an in-app menu bar (File, Edit, View, Docu
 Each panel can be docked to the left, right or bottom of the window. Drag its rail button onto one of the three drop zones that appear, or choose **View → Arrange Panels…** and pick a position for each panel from the keyboard; **Reset to default** returns Sheets, Bookmarks, Layers and Tools to the left, Properties to the right and the Markups list to the bottom. A side with no panel docked to it closes. The arrangement is remembered on this computer for every document and is not saved in projects or undo. The splitters resize the left, right and bottom sides whichever panels they hold. Panels cannot float outside the window, be stacked on one side at the same time, or be docked to the top.
 
 - Panels: Alt+T Sheets, Alt+B Bookmarks, Alt+Y Layers, Alt+X Tools, Alt+P Properties, Alt+L Markups list; Shift+F4 hides or shows every panel and F8 toggles the status bar.
-- View: Ctrl/Cmd+8 actual size, Ctrl/Cmd+9 fit page, Ctrl/Cmd+0 fit width, Ctrl/Cmd+Left/Right previous/next page, Home/End first/last page, Ctrl/Cmd+Shift+F7 Snap to Markup.
+- View: Ctrl/Cmd+8 actual size, Ctrl/Cmd+9 fit page, Ctrl/Cmd+0 fit width, Ctrl/Cmd+Left/Right previous/next page, Home/End first/last page, Ctrl/Cmd+Shift+F7 Snap to Markup, Ctrl/Cmd+Shift+F8 Snap to Content, Shift+F9 Show Grid, Ctrl/Cmd+Shift+F9 Snap to Grid.
 - Edit: Ctrl/Cmd+G groups the selection and Ctrl/Cmd+Shift+G ungroups it.
 - Tools: V Select, Shift+V Hand, Shift+T Select PDF text, L Line, A Arrow, R Rectangle, E Ellipse, Shift+C Arc, C Cloud, P Pen, H Highlight, W Text, Q Callout, T Text box, I Image, G Snapshot, Shift+P Polygon, Shift+N Path, and Shift+Alt with L, Q, A, P, G, U, D, C or V for Length, Polylength, Area, Perimeter, Angle, Radius, Diameter, Count or Volume. **Help → Keyboard Shortcuts** lists them in the app.
 
@@ -272,7 +272,15 @@ Select a measurement to toggle **Show caption**, **Include label**, and (for pol
 
 The workspace, flattened PDF and native PDF annotation appearance share the caption layout. Editable projects and unchanged OpenPlan annotations preserve custom placements. Versions before v0.25 can discard the custom placements from v0.25 files when resaving. Third-party caption editing and appearance regeneration remain unverified.
 
-## Snap to Markup
+## Drawing aids and snapping
+
+**Snap to Content** in the status bar or View menu finds endpoints and midpoints in the current PDF’s vector paths. Turn it on, wait for the point count, then choose **Calibrate from two points** or a measurement tool. A green square marks an endpoint and a diamond marks a midpoint. Try measuring a second known distance before using the results for a takeoff. A scanned image or text-only sheet has no supported linework.
+
+The index uses PDF path geometry, including form transforms and rectangular clipping. Curve midpoints use the half-parameter position of each Bézier segment. It skips unsupported clips, text, images and annotation appearances. Overlapping paint, masks, dashed strokes and complex PDF effects can make geometric points differ from the visible ink. Indexing stops at 180,000 targets on a sheet. Intersections and arbitrary points along a line are not included.
+
+Choose **View → Grid Spacing** to set a paper interval in inches or millimeters. The grid starts at the upper left of the displayed sheet and defaults to ¼ inch. **Show Grid** and **Snap to Grid** work independently. Zooming out may hide some lines. When both PDF and markup snapping are on, the closest eligible feature within eight screen pixels wins. Grid intersections within the same tolerance are a fallback. **View → Full Sheet Crosshair** extends the pointer guides across the sheet. These aids stay out of saved files, exports and prints.
+
+### Snap to Markup
 
 Enable **Snap to Markup** below the drawing to align geometric drawing points and edit handles with visible marks on the current sheet. OpenPlan highlights the nearest eligible endpoint or midpoint within eight CSS pixels. The distance stays the same as you zoom. Existing Shift angle constraints take priority when they apply.
 

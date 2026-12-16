@@ -17,6 +17,8 @@ import {
 } from "./image-markup/rendition";
 import { placeImageFrame } from "./image-markup/geometry";
 import { useHandNavigation } from "./viewing/useHandNavigation";
+import { readContent, type ContentIndex } from "./viewing/content-snapping";
+import { GridDialog } from "./viewing/DrawingGrid";
 import type { SnapTarget } from "./viewing/markup-snapping";
 import { liveReadout } from "./viewing/live-readout";
 import {
@@ -569,7 +571,56 @@ export default function App({
     setListViewState(next);
     writeListView(localStorage, next);
   };
+  const [showGrid, setShowGrid] = useState(false);
+  const [snapGrid, setSnapGrid] = useState(false);
+  const [gridSpacing, setGridSpacing] = useState(18);
+  const [gridDialog, setGridDialog] = useState(false);
+  const [crosshair, setCrosshair] = useState(false);
   const [snapToMarkup, setSnapToMarkup] = useState(false);
+  const [snapToContent, setSnapToContent] = useState(false);
+  const [sheetTargets, setSheetTargets] = useState<{
+    doc: PDFDocumentProxy;
+    page: number;
+    index?: ContentIndex;
+    failure?: string;
+  }>();
+  useEffect(() => {
+    if (!doc || !active || !snapToContent) {
+      setSheetTargets(undefined);
+      return;
+    }
+    const controller = new AbortController();
+    const { signal } = controller;
+    void readContent(doc, page, signal).then(
+      (index) => {
+        if (!signal.aborted) setSheetTargets({ doc, page, index });
+      },
+      (error) => {
+        if (!signal.aborted)
+          setSheetTargets({
+            doc,
+            page,
+            failure:
+              error instanceof RangeError
+                ? "Too many PDF snap points"
+                : "PDF snapping unavailable",
+          });
+      },
+    );
+    return () => controller.abort();
+  }, [doc, page, active, snapToContent]);
+  const content =
+    snapToContent && sheetTargets?.doc === doc && sheetTargets?.page === page
+      ? sheetTargets
+      : undefined;
+  const contentMessage = !snapToContent
+    ? "Snap to PDF vector endpoints and midpoints"
+    : (content?.failure ??
+      (!content?.index
+        ? "Finding PDF snap points…"
+        : content.index.count
+          ? content.index.count + " PDF snap points"
+          : "No supported PDF linework"));
   const [showReadout, setShowReadout] = useState(() =>
     readReadoutSetting(localStorage),
   );
@@ -583,7 +634,20 @@ export default function App({
   useLayoutEffect(() => {
     setSnapGuide(null);
     setHoverPoint(null);
-  }, [active, blocked, doc, page, zoom, tool, project, selected, snapToMarkup]);
+  }, [
+    active,
+    blocked,
+    doc,
+    page,
+    zoom,
+    tool,
+    project,
+    selected,
+    snapToMarkup,
+    snapToContent,
+    snapGrid,
+    gridSpacing,
+  ]);
   const textSelection = useRef<PDFTextSelection>(null);
   const [textState, setTextState] = useState(loadingText);
   const [groupMembers, setGroupMembers] = useState(false),
@@ -2841,7 +2905,7 @@ export default function App({
     if (e.key === "Escape") setSnapGuide(null);
     if (
       e.key === "Shift" &&
-      snapToMarkup &&
+      (snapToMarkup || snapToContent || snapGrid) &&
       ((draftRef.current && !fixedPlacement(tool)) ||
         (activeCutoutDraft?.kind === "polygon" &&
           activeCutoutDraft.points.length))
@@ -2968,6 +3032,16 @@ export default function App({
         } else if (markupUnits(selectedMarkups).length > 1) editGroups("group");
         return;
       }
+      if (e.shiftKey && e.key === "F9") {
+        e.preventDefault();
+        setSnapGrid((s) => !s);
+        return;
+      }
+      if (e.shiftKey && e.key === "F8") {
+        e.preventDefault();
+        setSnapToContent((value) => !value);
+        return;
+      }
       if (e.shiftKey && e.key === "F7") {
         e.preventDefault();
         toggleSnap();
@@ -2989,6 +3063,11 @@ export default function App({
       }
     }
     if (!widgetKey && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (doc && e.shiftKey && e.key === "F9") {
+        e.preventDefault();
+        setShowGrid((s) => !s);
+        return;
+      }
       if (e.key === "F8") {
         e.preventDefault();
         setPanels((value) => ({ ...value, status: !value.status }));
@@ -3523,6 +3602,38 @@ export default function App({
         },
         { label: "Arrange Panels…", onSelect: () => setArrangeOpen(true) },
         "separator",
+        {
+          label: "Show Grid",
+          shortcut: "Shift+F9",
+          checked: showGrid,
+          disabled: !doc,
+          onSelect: () => setShowGrid((s) => !s),
+        },
+        {
+          label: "Grid Spacing…",
+          disabled: !doc,
+          onSelect: () => setGridDialog(true),
+        },
+        {
+          label: "Full Sheet Crosshair",
+          checked: crosshair,
+          disabled: !doc,
+          onSelect: () => setCrosshair((s) => !s),
+        },
+        {
+          label: "Snap to Grid",
+          shortcut: commandChord("Shift+F9"),
+          checked: snapGrid,
+          disabled: !doc,
+          onSelect: () => setSnapGrid((s) => !s),
+        },
+        {
+          label: "Snap to Content",
+          shortcut: commandChord("Shift+F8"),
+          checked: snapToContent,
+          disabled: !doc,
+          onSelect: () => setSnapToContent((value) => !value),
+        },
         {
           label: "Snap to Markup",
           shortcut: commandChord("Shift+F7"),
@@ -5202,9 +5313,14 @@ export default function App({
                 rotation={pageRotation}
                 zoom={zoom}
                 project={project}
+                paperGrid={showGrid ? gridSpacing : undefined}
+                crosshair={crosshair}
                 snapping={
-                  snapToMarkup
+                  snapToMarkup || snapToContent || snapGrid
                     ? {
+                        grid: snapGrid ? gridSpacing : undefined,
+                        markups: snapToMarkup,
+                        content: content?.index,
                         workspace,
                         guide: snapGuide,
                         onGuide: setSnapGuide,
@@ -5461,6 +5577,27 @@ export default function App({
         <span className="status-right">
           {doc && (
             <>
+              <label
+                className="status-cell content-snap"
+                title={contentMessage}
+              >
+                <input
+                  type="checkbox"
+                  aria-label="Snap to Content"
+                  checked={snapToContent}
+                  onChange={(e) => setSnapToContent(e.target.checked)}
+                />
+                Snap to Content
+                {snapToContent && (
+                  <span
+                    role="status"
+                    aria-label="PDF snap status"
+                    aria-live="polite"
+                  >
+                    {contentMessage}
+                  </span>
+                )}
+              </label>
               <button
                 className="status-cell"
                 title="Set page scale"
@@ -5519,6 +5656,17 @@ export default function App({
           }}
           onApply={applyProfile}
           onClose={() => setProfilesOpen(false)}
+        />
+      )}
+      {gridDialog && (
+        <GridDialog
+          spacing={gridSpacing}
+          onApply={(points) => {
+            setGridSpacing(points);
+            setShowGrid(true);
+            setGridDialog(false);
+          }}
+          onClose={() => setGridDialog(false)}
         />
       )}
       {shortcutsOpen && (

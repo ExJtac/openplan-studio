@@ -1,3 +1,5 @@
+import { DrawingGrid, gridTarget } from "./viewing/DrawingGrid";
+import type { ContentIndex } from "./viewing/content-snapping";
 import { imageFrame, resizeImageFrame } from "./image-markup/geometry";
 import type { ImageRendition } from "./image-markup/rendition";
 import LinkRectangle, { PaperRectangle } from "./navigation/LinkRectangle";
@@ -46,6 +48,7 @@ import {
   nearestMarkupSnap,
   projectSnapTargets,
   snapClientPoint,
+  snapRadius,
   snapsDrawingTool,
   type SnapTarget,
   type SnapFrame,
@@ -121,6 +124,8 @@ export default function DocumentView({
   zoom,
   project,
   snapping,
+  paperGrid,
+  crosshair,
   tool,
   draft,
   draftImagePixels,
@@ -159,7 +164,12 @@ export default function DocumentView({
   rotation: number;
   zoom: number;
   project: Project;
+  paperGrid?: number;
+  crosshair?: boolean;
   snapping?: {
+    grid?: number;
+    markups: boolean;
+    content?: ContentIndex;
     workspace: RefObject<HTMLDivElement | null>;
     guide: SnapTarget | null;
     onGuide: (target: SnapTarget | null) => void;
@@ -233,12 +243,23 @@ export default function DocumentView({
   const drawingCutout = cutoutDraft !== undefined;
   const drawingArc = arcEditing !== undefined;
   const snapEnabled = snapping !== undefined;
+  const hair = useRef<SVGPathElement>(null);
+  const hideHair = () => hair.current?.removeAttribute("d");
+  const trackHair = ({ x, y }: Point) => {
+    if (hair.current && view)
+      hair.current.setAttribute(
+        "d",
+        "M0 " + y + " H" + view.width + " M" + x + " 0 V" + view.height,
+      );
+  };
+  useLayoutEffect(hideHair, [view, tool, zoom, crosshair]);
   const visibleMarkups = useMemo(
     () => sheetMarkups(project, page),
     [project, page],
   );
+  const markupsEnabled = !!snapping?.markups;
   const snapCandidates = useMemo(() => {
-    if (!snapEnabled || !view || !ready) return [];
+    if (!markupsEnabled || !view || !ready) return [];
     return projectSnapTargets(
       visibleMarkups,
       (point) => {
@@ -248,7 +269,7 @@ export default function DocumentView({
       view.width,
       view.height,
     );
-  }, [snapEnabled, view, ready, visibleMarkups]);
+  }, [markupsEnabled, view, ready, visibleMarkups]);
   const clearGuide = () => snapping?.onGuide(null);
   const resetEdit = () => {
     edit.current = null;
@@ -333,7 +354,10 @@ export default function DocumentView({
     const workspace = snapping?.workspace.current;
     if (!snapping) return { point: aimed, snapped: false };
     let target: SnapTarget | null = null;
-    if (workspace && snapCandidates.length) {
+    if (
+      workspace &&
+      (snapCandidates.length || snapping.content?.count || snapping.grid)
+    ) {
       const rect = workspace.getBoundingClientRect();
       const left = rect.left + workspace.clientLeft;
       const top = rect.top + workspace.clientTop;
@@ -355,7 +379,28 @@ export default function DocumentView({
           aimed === sample.pdf
             ? sample.client
             : snapClientPoint(projectPoint(aimed), frame);
-        target = nearestMarkupSnap(client, snapCandidates, frame, excluded);
+        // PDF.js view transforms preserve length up to rotation and UserUnit.
+        // Query in PDF space, then resolve both sources in screen pixels.
+        const content = snapping.content?.near(
+          aimed,
+          snapRadius / (view!.userUnit * Math.min(frame.scaleX, frame.scaleY)),
+        );
+        const candidates = content?.length
+          ? snapCandidates.concat(
+              content.map((t) => ({ ...t, paper: projectPoint(t.point) })),
+            )
+          : snapCandidates;
+        target = nearestMarkupSnap(client, candidates, frame, excluded);
+        if (!target && snapping.grid) {
+          const grid = gridTarget(view!, snapping.grid, projectPoint(aimed));
+          if (grid)
+            target = nearestMarkupSnap(
+              client,
+              [{ ...grid, paper: projectPoint(grid.point) }],
+              frame,
+            );
+        }
+        if (target && hair.current) trackHair(projectPoint(target.point));
       }
     }
     snapping.onGuide(target);
@@ -744,6 +789,9 @@ export default function DocumentView({
             clearGuide();
             onPoint(p);
           }}
+          onPointerMoveCapture={(e) => {
+            if (hair.current) trackHair(projectPoint(point(e)));
+          }}
           onPointerMove={(e) => {
             if (edit.current) {
               previewRef.current = editAt(e);
@@ -767,6 +815,7 @@ export default function DocumentView({
             else if (snapEnabled && snapsTool) drawingPoint(e, true);
           }}
           onPointerLeave={() => {
+            hideHair();
             clearGuide();
             onHover(null);
           }}
@@ -865,6 +914,7 @@ export default function DocumentView({
             onCancel();
           }}
         >
+          {paperGrid && <DrawingGrid spacing={paperGrid} zoom={zoom} />}
           {showRegions &&
             project.scaleRegions
               .filter((r) => r.page === page)
@@ -1184,9 +1234,28 @@ export default function DocumentView({
               pointerEvents="none"
             />
           )}
+          {crosshair && tool !== "hand" && tool !== "text-select" && (
+            <path
+              ref={hair}
+              data-testid="sheet-crosshair"
+              aria-hidden="true"
+              stroke="#04688e"
+              strokeOpacity=".8"
+              strokeDasharray="6 3"
+              vectorEffect="non-scaling-stroke"
+              pointerEvents="none"
+              fill="none"
+            />
+          )}
           {snapLocation && snapping?.guide && (
             <rect
-              data-testid="markup-snap-guide"
+              data-testid={
+                snapping.guide.kind === "grid"
+                  ? "grid-snap-guide"
+                  : snapping.guide.content
+                    ? "content-snap-guide"
+                    : "markup-snap-guide"
+              }
               data-target-kind={snapping.guide.kind}
               aria-hidden="true"
               x={snapLocation.x - 4 / zoom}
@@ -1200,7 +1269,7 @@ export default function DocumentView({
               }
               fill="white"
               fillOpacity=".8"
-              stroke="#075ba8"
+              stroke={snapping.guide.content ? "#00734b" : "#075ba8"}
               strokeWidth="1.5"
               vectorEffect="non-scaling-stroke"
               pointerEvents="none"
