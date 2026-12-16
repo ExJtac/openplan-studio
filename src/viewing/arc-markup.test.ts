@@ -134,7 +134,7 @@ test("Arc transfers preserve the curve without calibration and old containers st
   expect(transformed.segmentArcs?.[0].midpoint.y).toBeCloseTo(26, 13);
   expect(transformed.segmentArcs?.[0].halfSweep).toBe(curve.halfSweep);
   expect(transformed.calibration).toBeUndefined();
-  expect(projectSchema.parse(project).version).toBe(23);
+  expect(projectSchema.parse(project).version).toBe(24);
   expect(projectSchema.safeParse({ ...project, version: 18 }).success).toBe(
     false,
   );
@@ -150,7 +150,7 @@ test("Arc transfers preserve the curve without calibration and old containers st
   };
   const to = { transform: [0, 2, 2, 0, 64, 30], width: 500, height: 800 };
   const clipboard = JSON.parse(copyMarkups(project, [arc], from));
-  expect(clipboard.version).toBe(15);
+  expect(clipboard.version).toBe(16);
   const earlierClipboard = { ...clipboard, version: 10 };
   expect(() => pasteMarkups(JSON.stringify(earlierClipboard), to, 1)).toThrow(
     /invalid/,
@@ -179,7 +179,7 @@ test("Arc transfers preserve the curve without calibration and old containers st
   const saved = saveTool("Arc preset", project, [arc], from);
   expect(toolProperties(saved)).not.toHaveProperty("segmentArcs");
   set.tools.push({ ...saved, mode: "drawing" });
-  expect(library.version).toBe(14);
+  expect(library.version).toBe(15);
   expect(() =>
     parseToolLibrary(JSON.stringify({ ...library, version: 9 })),
   ).toThrow(/supported/);
@@ -279,7 +279,7 @@ test("bound Arc is calibration-neutral while a version-11 curved Polylength stil
     JSON.parse(dict.lookup(key, PDFHexString).decodeText());
   const metadata = read(current);
   expect(metadata).toMatchObject({
-    version: 16,
+    version: 17,
     markup: { kind: "arc", calibration: { kind: "imported", scale: null } },
   });
   const imported = await inspectAnnotations(await pdf.save(), "arcs.pdf");
