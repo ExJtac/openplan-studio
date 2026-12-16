@@ -1,5 +1,6 @@
-import { useEffect, useRef, useState } from "react";
-import type { PDFDocumentProxy, PageViewport, RenderTask } from "pdfjs-dist";
+import { previewQueue } from "./render-priority";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import type { PDFDocumentProxy, PDFPageProxy, RenderTask } from "pdfjs-dist";
 
 export type PageScale = number | { width: number; height: number };
 export type RasterSize = { width: number; height: number };
@@ -18,8 +19,17 @@ export function rasterPixels(
   };
 }
 
-/** The page viewport owns PDF-to-paper geometry; both editors and review panes
- * use the same bounded renderer and cancel work when their view changes. */
+type Raster = {
+  doc: PDFDocumentProxy;
+  page: number;
+  angle: number;
+  ratio: number;
+  canvas: HTMLCanvasElement;
+};
+
+// Keep at most the displayed sheet and one previous sheet in this viewer.
+// A zoom changes layout immediately, but only the effective raster scale
+// changes the PDF.js render. A completed sheet stays visible while sharpening.
 export function usePageCanvas(
   doc: PDFDocumentProxy,
   page: number,
@@ -27,113 +37,154 @@ export function usePageCanvas(
   scale: PageScale,
   onError: (error: unknown) => void,
 ) {
-  const canvas = useRef<HTMLCanvasElement>(null);
-  const key =
-    typeof scale === "number"
-      ? `zoom:${scale}`
-      : `fit:${scale.width}:${scale.height}`;
-  const [state, setState] = useState<{
+  const host = useRef<HTMLDivElement>(null);
+  const [source, setSource] = useState<{
     doc: PDFDocumentProxy;
     page: number;
-    rotation: number;
-    key: string;
-    view: PageViewport | null;
-    zoom: number;
-    raster: RasterSize | null;
-    status: "rendering" | "ready" | "error";
-  } | null>(null);
+    sheet?: PDFPageProxy;
+  }>();
+  const [display, setDisplay] = useState<Raster & { pending?: boolean }>();
+  const [failed, setFailed] = useState(false);
+  const cache = useMemo(() => new Map<number, Raster>(), [doc]);
+
   useEffect(() => {
-    let cancelled = false;
-    let render: RenderTask | undefined;
-    let view: PageViewport | null = null;
-    let zoom = typeof scale === "number" ? scale : 1;
-    let raster: RasterSize | null = null;
-    void (async () => {
-      const sheet = await doc.getPage(page + 1);
-      if (cancelled) return;
-      const angle = (sheet.rotate + rotation) % 360;
-      view = sheet.getViewport({ scale: 1, rotation: angle });
-      if (typeof scale !== "number")
-        zoom = Math.max(
-          0.01,
-          Math.min(4, scale.width / view.width, scale.height / view.height),
-        );
-      const density = window.devicePixelRatio;
-      const ratio = Math.min(
+    let active = true;
+    void doc.getPage(page + 1).then(
+      (sheet) => {
+        if (active) setSource({ doc, page, sheet });
+      },
+      (error) => {
+        if (active) {
+          setSource({ doc, page });
+          onError(error);
+        }
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [doc, page, onError]);
+
+  const current =
+    source?.doc === doc && source.page === page ? source : undefined;
+  // Hold priority across the asynchronous page lookup and React commit.
+  useLayoutEffect(() => {
+    if (!current) return previewQueue(doc).hold();
+  }, [doc, current]);
+  const sheet = current?.sheet;
+  const angle = ((sheet?.rotate ?? 0) + rotation) % 360;
+  const view = useMemo(
+    () => sheet?.getViewport({ scale: 1, rotation: angle }) ?? null,
+    [sheet, angle],
+  );
+  const zoom =
+    typeof scale === "number"
+      ? scale
+      : view
+        ? Math.max(
+            0.01,
+            Math.min(4, scale.width / view.width, scale.height / view.height),
+          )
+        : 1;
+  const density = window.devicePixelRatio;
+  const ratio = view
+    ? Math.min(
         density * zoom,
         Math.sqrt(16_000_000 / (view.width * view.height)),
-      );
-      const pixels = rasterPixels(view, ratio);
-      // A raster at full device resolution is shown one canvas pixel per
-      // device pixel. A bounded raster is stretched over the paper instead.
-      raster =
-        ratio === density * zoom
-          ? { width: pixels.width / density, height: pixels.height / density }
-          : null;
-      setState({
-        doc,
-        page,
-        rotation,
-        key,
-        view,
-        zoom,
-        raster,
-        status: "rendering",
-      });
-      const target = canvas.current!;
-      target.width = pixels.width;
-      target.height = pixels.height;
-      render = sheet.render({
-        canvas: target,
-        viewport: sheet.getViewport({ scale: ratio, rotation: angle }),
-      });
-      await render.promise;
-      if (!cancelled)
-        setState({
-          doc,
-          page,
-          rotation,
-          key,
-          view,
-          zoom,
-          raster,
-          status: "ready",
+      )
+    : 0;
+  const shown =
+    view &&
+    display?.doc === doc &&
+    display.page === page &&
+    display.angle === angle
+      ? display
+      : undefined;
+
+  useLayoutEffect(() => {
+    if (!view || !sheet) return;
+    setFailed(false);
+    const cached = cache.get(page);
+    const preview = cached?.angle === angle ? cached : undefined;
+    if (preview) {
+      cache.delete(page);
+      cache.set(page, preview);
+      setDisplay(preview);
+      if (preview.ratio === ratio) return;
+    }
+    // Evict before allocating a new canvas, including on rapid page changes.
+    if (cache.size >= 2) {
+      const oldest = cache.keys().next().value!;
+      cache.get(oldest)!.canvas.width = 0;
+      cache.delete(oldest);
+    }
+    let active = true;
+    let task: RenderTask | undefined;
+    const release = previewQueue(doc).hold();
+    const paint = async () => {
+      const canvas = document.createElement("canvas");
+      try {
+        const size = rasterPixels(view, ratio);
+        canvas.width = size.width;
+        canvas.height = size.height;
+        task = sheet.render({
+          canvas,
+          viewport: sheet.getViewport({ scale: ratio, rotation: angle }),
         });
-    })().catch((error) => {
-      if (!cancelled) {
-        setState({
-          doc,
-          page,
-          rotation,
-          key,
-          view,
-          zoom,
-          raster,
-          status: "error",
-        });
-        onError(error);
+        const next = { doc, page, angle, ratio, canvas };
+        // Show progressive PDF.js output only for a new sheet. During zoom
+        // the last complete raster is a better preview than partial strokes.
+        if (!preview) setDisplay({ ...next, pending: true });
+        await task.promise;
+        if (!active) return;
+        cache.delete(page);
+        cache.set(page, next);
+        setDisplay(next);
+      } catch (error) {
+        if (active) {
+          if (!preview) setDisplay(undefined);
+          setFailed(true);
+          onError(error);
+        }
+      } finally {
+        if (cache.get(page)?.canvas !== canvas) canvas.width = 0;
+        task = undefined;
+        release();
       }
-    });
-    return () => {
-      cancelled = true;
-      render?.cancel();
     };
-  }, [doc, page, rotation, key, onError]);
-  const geometry =
-    state?.doc === doc && state.page === page && state.rotation === rotation
-      ? state
-      : null;
-  const current = geometry?.key === key ? geometry : null;
+    const timer = preview ? window.setTimeout(paint, 90) : undefined;
+    if (!preview) void paint();
+    return () => {
+      active = false;
+      clearTimeout(timer);
+      task?.cancel();
+      release();
+    };
+  }, [doc, sheet, page, angle, view, ratio, cache, onError]);
+
+  useLayoutEffect(() => {
+    const node = host.current!;
+    if (!shown) {
+      node.replaceChildren();
+      return;
+    }
+    const { canvas } = shown;
+    const exact = shown.ratio === density * zoom;
+    canvas.style.width = exact ? canvas.width / density + "px" : "";
+    canvas.style.height = exact ? canvas.height / density + "px" : "";
+    if (node.firstChild !== canvas) node.replaceChildren(canvas);
+    return () => {
+      // Release a superseded zoom buffer once its replacement is committed.
+      if (!shown.pending && cache.get(shown.page)?.canvas !== canvas)
+        canvas.width = 0;
+    };
+  }, [shown, density, zoom, cache]);
+
   return {
-    canvas,
-    // Paper geometry is independent of raster resolution. Keep it during a
-    // zoom render so scroll anchoring never sees the placeholder sheet size.
-    view: geometry?.view ?? null,
-    zoom: current?.zoom ?? 1,
-    // CSS size of the canvas for the current scale, or null while the canvas
-    // must fill the paper: before its first raster and above the pixel bound.
-    raster: current?.raster ?? null,
-    ready: current?.status === "ready",
-    loading: !current || current.status === "rendering",
+    host,
+    view,
+    zoom,
+    ready: !!shown && !shown.pending,
+    loading: !current || (!!sheet && !failed && (!shown || !!shown.pending)),
   };
 }

@@ -177,13 +177,7 @@ export default function ReviewPane({
               height: paper.height,
             }}
           >
-            <canvas
-              ref={result.canvas}
-              style={{
-                ...result.raster,
-                visibility: result.ready ? "visible" : "hidden",
-              }}
-            />
+            <div ref={result.host} style={{ display: "contents" }} />
             {result.ready && view && (
               <svg
                 data-testid={`review-surface-${side}`}

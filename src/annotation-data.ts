@@ -282,6 +282,13 @@ export async function inspectAnnotations(
   source: Uint8Array,
   name: string,
 ): Promise<{ project: Project; coverage: AnnotationCoverage }> {
+  const { project, coverage } = await inspectOriginal(source, name);
+  return { project, coverage };
+}
+
+// The opening path can reuse this parse to prepare the display copy. Never
+// attach the mutable PDFDocument to the project or keep it in application state.
+export async function inspectOriginal(source: Uint8Array, name: string) {
   const project = emptyProject(name),
     coverage: AnnotationCoverage = { editable: 0, preserved: 0, reasons: [] };
   let pdf: PDFDocument;
@@ -291,7 +298,7 @@ export async function inspectAnnotations(
     coverage.reasons.push(
       "Annotation import is unavailable for this PDF; the original document is retained.",
     );
-    return { project, coverage };
+    return { project, coverage, pdf: null };
   }
   const inventory = annotationInventory(pdf),
     entries = inventory.entries;
@@ -440,7 +447,7 @@ export async function inspectAnnotations(
     );
   coverage.reasons.push(...(await importViewports(pdf, source, project)));
   coverage.reasons = [...new Set(coverage.reasons)];
-  return { project, coverage };
+  return { project, coverage, pdf };
 }
 async function verifyAnnotationSources(
   pdf: PDFDocument,

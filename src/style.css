@@ -502,8 +502,14 @@ label textarea {
   inset: 0;
   display: grid;
   place-items: center;
-  background: #1b1b1bc9;
-  color: #909f97;
+  pointer-events: none;
+  overflow: hidden;
+}
+.rendering span {
+  background: #1b1b1bdb;
+  color: #fff;
+  border-radius: 4px;
+  padding: 6px 10px;
 }
 .view-controls {
   min-height: 38px;

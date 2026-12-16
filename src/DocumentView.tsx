@@ -201,13 +201,12 @@ export default function DocumentView({
   };
 }) {
   const dragging = useRef(false);
-  const { canvas, view, ready, loading, raster } = usePageCanvas(
-    doc,
-    page,
-    rotation,
-    zoom,
-    onError,
-  );
+  const {
+    host: rasterHost,
+    view,
+    ready,
+    loading,
+  } = usePageCanvas(doc, page, rotation, zoom, onError);
   const edit = useRef<{
     markups: Markup[];
     start: Point;
@@ -687,8 +686,12 @@ export default function DocumentView({
         height: (view?.height ?? 600) * zoom,
       }}
     >
-      <canvas ref={canvas} style={raster ?? undefined} />
-      {loading && <div className="rendering">Rendering page…</div>}
+      <div ref={rasterHost} style={{ display: "contents" }} />
+      {loading && (
+        <div className="rendering" role="status">
+          <span>Rendering page…</span>
+        </div>
+      )}
       {view && ready && (
         <svg
           ref={surface}

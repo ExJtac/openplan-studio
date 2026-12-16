@@ -330,8 +330,8 @@ import PageThumbnail from "./PageThumbnail";
 import SheetOrganizer from "./SheetOrganizer";
 import QuantitySummary from "./QuantitySummary";
 import { convertNativeAnnotations } from "./native-import";
-import { inspectAnnotations, type AnnotationCoverage } from "./annotation-data";
-import { prepareRenderingSource } from "./rendering-source";
+import type { AnnotationCoverage } from "./annotation-data";
+import { prepareOriginal, prepareRenderingSource } from "./rendering-source";
 const tools = [
   ["select", "Select", MousePointer2],
   ["hand", "Hand", Hand],
@@ -929,10 +929,11 @@ export default function App({
   const replace = async (
     data: Uint8Array,
     next: Project,
-    coverage: AnnotationCoverage | null = null,
+    imported: Awaited<ReturnType<typeof prepareOriginal>> | null = null,
     sourceFiles: SourceFiles = {},
   ) => {
-    const prepared = await prepareRenderingSource(data, next);
+    const prepared =
+      imported?.prepared ?? (await prepareRenderingSource(data, next));
     const opened = resources.current.own(await openPDF(prepared.bytes));
     try {
       validateProjectPages(next, opened.numPages);
@@ -964,7 +965,10 @@ export default function App({
       preserved: prepared.nativeCount ?? 0,
       incomplete: prepared.nativeCount === null,
       reasons: [
-        ...new Set([...(coverage?.reasons ?? []), ...prepared.reasons]),
+        ...new Set([
+          ...(imported?.coverage.reasons ?? []),
+          ...prepared.reasons,
+        ]),
       ],
     });
     setSaved(projectStamp(next));
@@ -1238,8 +1242,8 @@ export default function App({
         setPendingInsert({ base, result });
         setBlankSession(null);
       } else {
-        const imported = await inspectAnnotations(file.bytes, file.name);
-        await replace(file.bytes, imported.project, imported.coverage);
+        const imported = await prepareOriginal(file.bytes, file.name);
+        await replace(file.bytes, imported.project, imported);
         setSaved("");
         setNotice(
           `${options.count} blank ${options.count === 1 ? "sheet" : "sheets"} created. Save a project or export a PDF to keep them.`,
@@ -1378,8 +1382,8 @@ export default function App({
           return replace(loaded.pdf, loaded.project, null, loaded.originals);
         }
         const original = new Uint8Array(raw);
-        const imported = await inspectAnnotations(original, seed.name);
-        return replace(original, imported.project, imported.coverage);
+        const imported = await prepareOriginal(original, seed.name);
+        return replace(original, imported.project, imported);
       },
       true,
     )

@@ -127,3 +127,121 @@ test("the sheet raster reaches the screen unresampled whatever the window width"
   // The widths above must exercise more than one sub-pixel sheet origin.
   expect(origins.size).toBeGreaterThan(1);
 });
+
+test("zooming past the pixel limit reuses the completed sheet and rotation replaces it", async ({
+  page,
+}) => {
+  const pdf = await PDFDocument.create();
+  pdf.addPage([6000, 4000]);
+  await page.goto("/");
+  await page.getByLabel("Open PDF or project").setInputFiles({
+    name: "large.pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.from(await pdf.save()),
+  });
+  const surface = page.getByTestId("drawing-surface");
+  await expect(surface).toBeVisible();
+  const canvas = page.locator(".sheet canvas");
+  await expect(canvas).toHaveAttribute("width", "4898");
+  const initial = await canvas.elementHandle();
+  const width = await surface.evaluate((e) => e.getBoundingClientRect().width);
+  await canvas.evaluate((e) =>
+    new MutationObserver(() => e.setAttribute("data-resized", "true")).observe(
+      e,
+      { attributeFilter: ["width", "height"] },
+    ),
+  );
+  for (let i = 0; i < 4; i++)
+    await page.getByLabel("Zoom in", { exact: true }).click();
+  await expect
+    .poll(() => surface.evaluate((e) => e.getBoundingClientRect().width))
+    .toBeGreaterThan(width);
+  await expect(surface).toBeVisible();
+  expect(await canvas.evaluate((e, first) => e === first, initial)).toBe(true);
+  expect(await canvas.getAttribute("data-resized")).toBeNull();
+  await page.getByRole("button", { name: "Rotate page", exact: true }).click();
+  await expect(surface).toHaveAttribute("viewBox", "0 0 4000 6000");
+  await expect(canvas).toHaveAttribute("width", "3265");
+  expect(await canvas.evaluate((e, first) => e === first, initial)).toBe(false);
+});
+
+test("page turns reuse only the last two completed sheets with their own pixels", async ({
+  page,
+}) => {
+  const pdf = await PDFDocument.create();
+  for (const color of [rgb(1, 0, 0), rgb(0, 1, 0), rgb(0, 0, 1)]) {
+    pdf
+      .addPage(paper)
+      .drawRectangle({ x: 0, y: 0, width: 495, height: 380, color });
+  }
+  await page.goto("/");
+  await page.getByLabel("Open PDF or project").setInputFiles({
+    name: "colors.pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.from(await pdf.save()),
+  });
+  const canvas = page.locator(".sheet canvas");
+  async function check(index: number) {
+    await expect(page.getByTestId("drawing-surface")).toHaveAttribute(
+      "data-source-page",
+      String(index),
+    );
+    const pixels = await canvas.evaluate((e: HTMLCanvasElement) =>
+      Array.from(e.getContext("2d")!.getImageData(20, 20, 1, 1).data),
+    );
+    expect(pixels).toEqual([
+      index === 1 ? 255 : 0,
+      index === 2 ? 255 : 0,
+      index === 3 ? 255 : 0,
+      255,
+    ]);
+  }
+  const next = page.getByLabel("Next page", { exact: true });
+  const prev = page.getByLabel("Previous page", { exact: true });
+  await check(1);
+  const first = await canvas.elementHandle();
+  await next.click();
+  await check(2);
+  const second = await canvas.elementHandle();
+  await prev.click();
+  await check(1);
+  expect(await canvas.evaluate((e, old) => e === old, first)).toBe(true);
+  await next.click();
+  await check(2);
+  expect(await canvas.evaluate((e, old) => e === old, second)).toBe(true);
+  await next.click();
+  await check(3);
+  expect(await first!.evaluate((e) => (e as HTMLCanvasElement).width)).toBe(0);
+  await prev.click();
+  await check(2);
+  expect(await canvas.evaluate((e, old) => e === old, second)).toBe(true);
+  await prev.click();
+  await check(1);
+  expect(await canvas.evaluate((e, old) => e === old, first)).toBe(false);
+});
+
+test("zoom keeps the drawing interactive until the sharper raster arrives", async ({
+  page,
+}) => {
+  const pdf = await PDFDocument.create();
+  pdf.addPage(paper);
+  await page.goto("/");
+  await page.getByLabel("Open PDF or project").setInputFiles({
+    name: "detail.pdf",
+    mimeType: "application/pdf",
+    buffer: Buffer.from(await pdf.save()),
+  });
+  const surface = page.getByTestId("drawing-surface");
+  await expect(surface).toBeVisible();
+  const original = await surface.elementHandle();
+  const canvas = page.locator(".sheet canvas");
+  await expect(canvas).toHaveAttribute("width", "445");
+  await page.getByLabel("Zoom in", { exact: true }).click();
+  await expect(canvas).toHaveAttribute("width", "495");
+  expect(
+    await surface.evaluate((node, before) => node === before, original),
+  ).toBe(true);
+  expect(
+    await canvas.evaluate((node) => node.getBoundingClientRect().width),
+  ).toBe(495);
+});

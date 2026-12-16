@@ -1,4 +1,6 @@
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
+import type { PDFDocumentProxy } from "pdfjs-dist";
+import { previewQueue } from "./render-priority";
 import { rasterPixels } from "./usePageCanvas";
 
 test("a page raster is whole canvas pixels that stay inside the paper", () => {
@@ -36,4 +38,51 @@ test("floating-point error does not drop a whole pixel column", () => {
     width: 1,
     height: 1,
   });
+});
+
+test("thumbnail work yields to both active panes, skips hidden sheets and runs serially", async () => {
+  const frames: (() => Promise<void>)[] = [];
+  vi.stubGlobal("requestAnimationFrame", (job: () => Promise<void>) =>
+    frames.push(job),
+  );
+  try {
+    const doc = {} as PDFDocumentProxy;
+    const queue = previewQueue(doc);
+    const order: string[] = [];
+    const cancel = queue.enqueue(async () => {
+      order.push("hidden");
+    });
+    const first = queue.hold(),
+      second = previewQueue(doc).hold();
+    cancel();
+    let finish!: () => void;
+    queue.enqueue(async () => {
+      order.push("visible");
+      await new Promise<void>((resolve) => {
+        finish = resolve;
+      });
+    });
+    queue.enqueue(async () => {
+      order.push("last");
+    });
+    await frames.shift()!();
+    expect(order).toEqual([]);
+    first();
+    first();
+    expect(frames).toHaveLength(0);
+    second();
+    const running = frames.shift()!();
+    expect(order).toEqual(["visible"]);
+    expect(frames).toHaveLength(0);
+    const next = queue.hold();
+    finish();
+    await running;
+    expect(frames).toHaveLength(0);
+    next();
+    await frames.shift()!();
+    expect(order).toEqual(["visible", "last"]);
+    expect(frames).toHaveLength(0);
+  } finally {
+    vi.unstubAllGlobals();
+  }
 });

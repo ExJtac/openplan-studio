@@ -1,5 +1,8 @@
-import { prepareRenderingSource } from "../src/rendering-source";
-import { it, expect } from "vitest";
+import {
+  prepareOriginal,
+  prepareRenderingSource,
+} from "../src/rendering-source";
+import { it, expect, vi } from "vitest";
 import { PDFDocument, PDFDict, PDFName, PDFHexString } from "pdf-lib";
 import {
   annotationFingerprint,
@@ -50,6 +53,30 @@ async function fixture() {
   );
   return pdf;
 }
+it("opens a PDF with one parse, preserving the original and foreign annotation", async () => {
+  const source = await (await fixture()).save();
+  const saved = source.slice();
+  const load = vi.spyOn(PDFDocument, "load");
+  const result = await prepareOriginal(source, "review.pdf")
+    .then((imported) => {
+      expect(load).toHaveBeenCalledTimes(1);
+      return imported;
+    })
+    .finally(() => load.mockRestore());
+  expect(result.coverage).toEqual({ editable: 1, preserved: 1, reasons: [] });
+  expect(result.prepared.nativeCount).toBe(1);
+  const displayed = await PDFDocument.load(result.prepared.bytes);
+  const annotations = displayed.getPage(0).node.Annots()!;
+  expect(annotations.size()).toBe(1);
+  expect(
+    annotations
+      .lookup(0, PDFDict)
+      .lookup(PDFName.of("Contents"), PDFHexString)
+      .decodeText(),
+  ).toBe("Foreign annotation");
+  expect(source).toEqual(saved);
+});
+
 it("imports bound data while retaining source bytes and native annotations", async () => {
   const pdf = await fixture();
   const source = await pdf.save();
