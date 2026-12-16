@@ -4979,10 +4979,10 @@ export default function App({
               ) : !project.scales[page] &&
                 tool !== "count" &&
                 measurementKinds.has(tool as Markup["kind"]) &&
-                !draft ? (
+                !project.scaleRegions.some((r) => r.page === page) ? (
                 <button
                   className="calibrate-action"
-                  disabled={!!busy}
+                  disabled={!!busy || !!draft}
                   onClick={() => openScaleEditor()}
                 >
                   Set scale to measure

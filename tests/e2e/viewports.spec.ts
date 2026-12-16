@@ -15,6 +15,8 @@ async function draw(page: Page, a: [number, number], b: [number, number]) {
   await page.mouse.move(from.x, from.y);
   await page.mouse.down();
   await page.mouse.move(to.x, to.y, { steps: 5 });
+  // Starting a measurement must not reflow the toolbar and move the sheet.
+  expect(await page.getByTestId("drawing-surface").boundingBox()).toEqual(box);
   await page.mouse.up();
 }
 async function download(page: Page, button: string, path: string) {
