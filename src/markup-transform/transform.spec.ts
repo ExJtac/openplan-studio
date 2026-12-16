@@ -103,12 +103,10 @@ test("resizes and rotates the selection together as single Undo steps", async ({
   });
   await expect(apply).toBeDisabled();
 
-  // A rectangle stores a box square to the sheet, so a free angle is refused.
+  // A rectangle stores its turn, so a free angle is accepted.
   await dialog.getByLabel("Rotation (° clockwise)").fill("30");
-  await expect(dialog.getByRole("alert")).toContainText(
-    "Rectangle markup stays square to the sheet",
-  );
-  await expect(apply).toBeDisabled();
+  await expect(dialog.getByRole("alert")).toHaveCount(0);
+  await expect(apply).toBeEnabled();
   await dialog.getByLabel("Rotation (° clockwise)").fill("0");
   await dialog.getByLabel("Size (%)").fill("50");
   await dialog.getByLabel("Fixed point").selectOption("bottom-left");

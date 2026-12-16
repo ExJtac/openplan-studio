@@ -79,7 +79,7 @@ test("editable Area and Volume cutouts retain transparent holes, geometry, and n
   const archive = await download(page, "Save project", projectPath);
   const snapshot = await loadProject(Uint8Array.from(archive).buffer);
   expect(snapshot.pdf).toEqual(original);
-  expect(snapshot.project.version).toBe(23);
+  expect(snapshot.project.version).toBe(25);
   const [, area, volume] = snapshot.project.markups;
   expect(area.cutouts).toHaveLength(1);
   expect(areaBreakdown(area)?.deduction).toBeCloseTo(10);
@@ -178,7 +178,7 @@ test("editable Area and Volume cutouts retain transparent holes, geometry, and n
     const key = PDFName.of("OpenPlan");
     const metadata = JSON.parse(dict.lookup(key, PDFHexString).decodeText());
     expect(metadata).toMatchObject({
-      version: 16,
+      version: 18,
       markup: { cutouts: mark.cutouts },
     });
     const components = dict
@@ -229,7 +229,7 @@ test("Boolean cutouts keep editable cutters, separate islands and transparent fu
   const archive = await download(page, "Save project", projectPath);
   const snapshot = await loadProject(Uint8Array.from(archive).buffer);
   expect(snapshot.pdf).toEqual(original);
-  expect(snapshot.project.version).toBe(23);
+  expect(snapshot.project.version).toBe(25);
   const [, area, volume] = snapshot.project.markups;
   expect(area.cutouts).toEqual([
     [
@@ -319,7 +319,7 @@ test("Boolean cutouts keep editable cutters, separate islands and transparent fu
     const key = PDFName.of("OpenPlan");
     const data = JSON.parse(stamp.lookup(key, PDFHexString).decodeText());
     expect(data).toMatchObject({
-      version: 16,
+      version: 18,
       markup: { cutouts: mark.cutouts },
     });
     const contents = stamp
@@ -400,7 +400,7 @@ test("ellipse cutouts retain editable affine geometry and bounded quantities acr
   const archive = await download(page, "Save project", projectPath);
   const snapshot = await loadProject(Uint8Array.from(archive).buffer);
   expect(snapshot.pdf).toEqual(original);
-  expect(snapshot.project.version).toBe(23);
+  expect(snapshot.project.version).toBe(25);
   const [, area, volume] = snapshot.project.markups;
   const areaEllipse = {
     kind: "ellipse",
@@ -503,7 +503,7 @@ test("ellipse cutouts retain editable affine geometry and bounded quantities acr
       annotation.lookup(key, PDFHexString).decodeText(),
     );
     expect(metadata).toMatchObject({
-      version: 16,
+      version: 18,
       markup: { cutouts: markup.cutouts },
     });
     const contents = annotation
