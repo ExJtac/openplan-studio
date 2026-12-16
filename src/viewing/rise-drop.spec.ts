@@ -44,7 +44,7 @@ test("polylength adds vertical travel in the workspace, reports, and PDF exports
   const archive = await download(page, "Save project", projectPath);
   const snapshot = await loadProject(Uint8Array.from(archive).buffer);
   expect(snapshot.pdf).toEqual(original);
-  expect(snapshot.project.version).toBe(23);
+  expect(snapshot.project.version).toBe(25);
   const [mark] = snapshot.project.markups;
   expect(mark.riseDropMeters).toBe(6 * 0.3048);
   expect(measurement(mark)?.value).toBeCloseTo(13);
@@ -97,7 +97,7 @@ test("polylength adds vertical travel in the workspace, reports, and PDF exports
     dict.lookup(PDFName.of("OpenPlan"), PDFHexString).decodeText(),
   );
   expect(data).toMatchObject({
-    version: 16,
+    version: 18,
     markup: { riseDropMeters: 6 * 0.3048 },
   });
 

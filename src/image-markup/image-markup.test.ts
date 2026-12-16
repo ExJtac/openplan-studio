@@ -97,7 +97,7 @@ test("preserves one exact asset across project, clipboard and drawing tools, and
     markups: [mark, { ...mark, id: "second" }],
     imageAssets: { [id]: asset },
   };
-  expect(projectSchema.parse({ ...base, version: 21 }).version).toBe(23);
+  expect(projectSchema.parse({ ...base, version: 21 }).version).toBe(25);
   expect(projectSchema.safeParse({ ...project, version: 21 }).success).toBe(
     false,
   );
@@ -122,7 +122,7 @@ test("preserves one exact asset across project, clipboard and drawing tools, and
     frame,
   );
   const clipboard = JSON.parse(content);
-  expect(clipboard.version).toBe(15);
+  expect(clipboard.version).toBe(17);
   expect(Object.keys(clipboard.imageAssets)).toEqual([id]);
   const pasted = pasteMarkups(
     content,
@@ -145,7 +145,7 @@ test("preserves one exact asset across project, clipboard and drawing tools, and
     [{ ...library.sets[0], tools: [tool] }],
     project.imageAssets,
   );
-  expect(next.version).toBe(14);
+  expect(next.version).toBe(16);
   expect(tool.mode).toBe("drawing");
   expect(parseToolLibrary(JSON.stringify(next)).imageAssets).toEqual(
     project.imageAssets,
@@ -181,7 +181,7 @@ test("image crops require the newest envelopes and survive project, clipboard an
     version: 22,
     markups: [{ ...common(id), opacity: 0.5 }],
   });
-  expect(migrated.version).toBe(23);
+  expect(migrated.version).toBe(25);
   expect(migrated.markups[0].opacity).toBe(0.5);
   expect(migrated.markups[0].imageCrop).toBeUndefined();
   for (const invalid of [
@@ -202,7 +202,7 @@ test("image crops require the newest envelopes and survive project, clipboard an
 
   const content = copyMarkups(project, project.markups, frame);
   const clipboard = JSON.parse(content);
-  expect(clipboard.version).toBe(15);
+  expect(clipboard.version).toBe(17);
   const [pasted] = pasteMarkups(content, frame, 1).markups;
   expect(pasted.imageCrop).toEqual(crop);
   expect(pasted.opacity).toBe(0.5);
