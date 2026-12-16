@@ -1,4 +1,3 @@
-import type { Scale } from "../model";
 import { PDFDocument } from "pdf-lib";
 export type PaperUnit = "in" | "mm";
 export const paperUnitPoints = { in: 72, mm: 72 / 25.4 } as const;
@@ -8,7 +7,6 @@ export type BlankSheetsOptions = {
   height: number;
   unit: PaperUnit;
   count: number;
-  scale?: Scale;
 };
 export const paperPresets: {
   id: string;

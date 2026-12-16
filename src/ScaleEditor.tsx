@@ -10,6 +10,7 @@ import {
   type Scale,
   type Unit,
 } from "./model";
+import { knownDistance } from "./inputs/known-distance";
 import ScalePresets from "./ScalePresets";
 import { formatSheetRange, parseSheetRange } from "./inputs/sheet-range";
 export default function ScaleEditor({
@@ -22,6 +23,7 @@ export default function ScaleEditor({
   pages,
   currentPage,
   onApply,
+  onCalibrate,
   onClose,
 }: {
   scale?: Scale;
@@ -38,6 +40,7 @@ export default function ScaleEditor({
     recalculate: boolean,
     pages: number[],
   ) => void;
+  onCalibrate?: () => void;
   onClose: () => void;
 }) {
   const ratios = scaleRatios(
@@ -87,8 +90,9 @@ export default function ScaleEditor({
   const selectedScale = (): Scale => {
     let next: Scale;
     if (points) {
+      const length = knownDistance(known, unit);
       if (axis === "both")
-        next = calibrate(points[0], points.at(-1)!, Number(known), unit);
+        next = calibrate(points[0], points.at(-1)!, length, unit);
       else {
         if (!scale)
           throw new Error("Set an initial scale before calibrating one axis.");
@@ -96,7 +100,7 @@ export default function ScaleEditor({
           scale,
           points[0],
           points.at(-1)!,
-          Number(known),
+          length,
           unit,
           axis,
           rotation,
@@ -121,6 +125,22 @@ export default function ScaleEditor({
         : ratioScale(Number(horizontal), unit, userUnit);
     return { ...next, lengthFormat, decimalPlaces, fractionDenominator };
   };
+  let preview = "";
+  if (points && known.trim()) {
+    try {
+      const ratios = scaleRatios(selectedScale(), userUnit, rotation);
+      preview =
+        "Drawing scale 1:" +
+        Number(ratios.horizontal.toPrecision(6)) +
+        (ratios.horizontal !== ratios.vertical
+          ? " horizontal, 1:" +
+            Number(ratios.vertical.toPrecision(6)) +
+            " vertical"
+          : "");
+    } catch {
+      /* Validate when submitted so partial input stays editable. */
+    }
+  }
   return (
     <div className="modal-backdrop">
       <form
@@ -170,9 +190,18 @@ export default function ScaleEditor({
             />
           </label>
         )}
+        {onCalibrate && !points && (
+          <button
+            type="button"
+            className="calibrate-action"
+            onClick={onCalibrate}
+          >
+            Calibrate from two points
+          </button>
+        )}
         <p>
           {points
-            ? "Enter the real-world distance for the selected points. Axis calibration uses their separation along that displayed axis."
+            ? "Enter the real distance between the endpoints. Use the display units below or enter a dimension such as 10′ 6 1/2″ or 3000 mm."
             : "Enter the drawing ratio. For 1/4 inch = 1 foot, use 48. Horizontal and vertical follow the sheet as currently displayed."}
         </p>
         {points ? (
@@ -181,12 +210,16 @@ export default function ScaleEditor({
             <input
               autoFocus
               required
-              type="number"
-              min="0.000001"
-              step="any"
+              type="text"
+              aria-label="Known distance"
+              placeholder="10′ 6 1/2″"
               value={known}
-              onChange={(e) => setKnown(e.target.value)}
+              onChange={(e) => {
+                setKnown(e.target.value);
+                setError("");
+              }}
             />
+            <output aria-live="polite">{preview}</output>
           </label>
         ) : (
           <>

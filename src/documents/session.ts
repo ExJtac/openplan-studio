@@ -41,7 +41,7 @@ export type DocumentSessionProps = {
   windowMenu: { commands: MenuItem[]; documents: MenuItem[] };
   onNew: () => void;
   sheetClip: SheetClip | null;
-  onCopySheets: (clip: SheetClip) => void;
+  onCopySheets: (clip: SheetClip | null) => void;
   onOpen: () => void;
   onFiles: (files: File[]) => void;
   onSample: () => void;

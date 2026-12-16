@@ -2163,3 +2163,46 @@ td:first-child {
 .wall-add-opening {
   margin-bottom: 10px;
 }
+
+.thumbnail-menu {
+  position: fixed;
+  z-index: 1500;
+  min-width: 204px;
+  padding: 5px;
+  background: #262a28;
+  border: 1px solid #535c57;
+  border-radius: 7px;
+  box-shadow: 0 8px 32px #0007;
+}
+.thumbnail-menu button {
+  display: flex;
+  justify-content: space-between;
+  gap: 20px;
+  width: 100%;
+  font-size: 12px;
+  padding: 9px 10px;
+  color: #edf2ee;
+}
+.thumbnail-menu button:focus-visible,
+.thumbnail-menu button:enabled:hover {
+  background: #355944;
+  outline: none;
+}
+.thumbnail-menu button span {
+  font-size: 10px;
+  opacity: 0.75;
+}
+
+.calibrate-action {
+  background: #345740;
+  color: #e2f6e8;
+  padding: 7px 12px;
+  border: 1px solid #527a60;
+}
+.calibrate-hint {
+  color: #bce4c7;
+  white-space: nowrap;
+}
+.scale-editor output {
+  color: #bce4c7;
+}

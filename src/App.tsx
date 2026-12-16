@@ -325,6 +325,9 @@ import {
   pasteSheets,
   type PasteScale,
 } from "./page-authoring/sheet-clipboard";
+import ThumbnailMenu, {
+  type ThumbnailTarget,
+} from "./page-authoring/ThumbnailMenu";
 import PastePagesDialog from "./page-authoring/PastePagesDialog";
 import BlankSheetsDialog from "./page-authoring/BlankSheetsDialog";
 import {
@@ -463,7 +466,15 @@ export default function App({
     view: PageViewport;
     base: DocumentSnapshot;
   } | null>(null);
-  const [pasteOpen, setPasteOpen] = useState(false);
+  const [pasteAt, setPasteAt] = useState<number | null>(null);
+  const [thumbnailMode, setThumbnailMode] = useState(false);
+  const [thumbnailMenu, setThumbnailMenu] = useState<ThumbnailTarget | null>(
+    null,
+  );
+  const closeThumbnailMenu = useCallback(() => setThumbnailMenu(null), []);
+  useLayoutEffect(() => {
+    if (!active || blocked) closeThumbnailMenu();
+  }, [active, blocked, closeThumbnailMenu]);
   const [thumbnailSelection, setThumbnailSelection] = useState<number[]>([]);
   const thumbnailAnchor = useRef<number | null>(null);
   const [organizerOpen, setOrganizerOpen] = useState(false);
@@ -1249,9 +1260,6 @@ export default function App({
   const createProject = async (options: BlankSheetsOptions) => {
     const file = await createBlankPDF(options);
     const next = emptyProject(file.name);
-    if (options.scale)
-      for (let i = 0; i < options.count; i++)
-        next.scales[i] = { ...options.scale };
     const result = await replace(file.bytes, next);
     setSaved("");
     if (sheetClip)
@@ -1330,17 +1338,17 @@ export default function App({
     });
   const pastePages = (mode: PasteScale, before: boolean) =>
     void run("Pasting pages…", async () => {
-      if (!doc || !sheetClip) return;
+      if (!doc || !sheetClip || pasteAt === null) return;
       const base = capture();
-      const target = await doc.getPage(page + 1);
+      const target = await doc.getPage(pasteAt + 1);
       const result = await pasteSheets(
         base,
-        page,
+        pasteAt,
         sheetClip,
         mode,
         {
           userUnit: target.userUnit,
-          rotation: target.rotate + (project.rotations[page] ?? 0),
+          rotation: target.rotate + (project.rotations[pasteAt] ?? 0),
         },
         before,
       );
@@ -1350,7 +1358,7 @@ export default function App({
         past.current.push(base);
         future.current = [];
       });
-      setPasteOpen(false);
+      setPasteAt(null);
       setCurrentPage(result.first);
       setNotice(
         `Pasted ${result.addedPages} ${result.addedPages === 1 ? "page" : "pages"}. ${result.warnings.join(" ")}`,
@@ -1909,6 +1917,7 @@ export default function App({
       if (!selectedMarkups.length) return;
       const text = copyMarkups(project, selectedMarkups, await frameForPage());
       await writeMarkupClipboard(text);
+      onCopySheets(null);
       if (cut) {
         if (currentPlacementContext.current !== placementContext)
           throw new Error(
@@ -2489,6 +2498,7 @@ export default function App({
         if (currentPlacementContext.current !== region.owner || signal.aborted)
           return;
         await writeMarkupClipboard(content);
+        onCopySheets(null);
         if (currentPlacementContext.current === region.owner && !signal.aborted)
           setNotice("Snapshot copied. Paste it in OpenPlan Studio.");
       } catch (error) {
@@ -2731,6 +2741,7 @@ export default function App({
     void run("Copying PDF text…", async () => {
       if (window.desktop) await window.desktop.writeTextClipboard(text);
       else await navigator.clipboard.writeText(text);
+      onCopySheets(null);
       setNotice(`${text.length} character(s) copied from PDF text.`);
     });
   };
@@ -2742,6 +2753,15 @@ export default function App({
     setTool(t);
     setRegionToRedraw(null);
     setSelected([]);
+  };
+  const calibrateDrawing = (
+    region?: ScaleRegion,
+    axis: "both" | "horizontal" | "vertical" = "both",
+  ) => {
+    setScaleSession(null);
+    pickTool("calibrate");
+    setCalibrationTarget({ regionId: region?.id, axis });
+    setNotice("Choose both ends of a known dimension. Press Escape to cancel.");
   };
   function setCurrentPage(p: number) {
     setDrawingLink(false);
@@ -2758,9 +2778,33 @@ export default function App({
     !!document.activeElement?.closest(
       ".page-list,.page-actions:not(.page-tools)",
     );
-  const pagePasteTarget = () =>
-    sheetClip &&
-    (inThumbnails() || document.activeElement?.closest('[role="tab"]'));
+  // Menu items take focus before dispatch. Keep the thumbnail intent until
+  // the user moves to the drawing, rather than inspecting menu focus.
+  const copyFromPages = !!doc && (thumbnailMode || inThumbnails());
+  const copyContent = () =>
+    copyFromPages
+      ? copyPages()
+      : tool === "text-select"
+        ? copyPDFText()
+        : copySelection();
+  const requestPagePaste = (target = page) => {
+    if (!sheetClip || busyRef.current) return;
+    if (doc) {
+      setPasteAt(target);
+      return;
+    }
+    void run("Creating project from copied pages…", async () => {
+      const next = structuredClone(sheetClip.edits);
+      // A fresh desk owns the extracted PDF directly, with no source archive.
+      delete next.documentDigest;
+      await prepareImageAssets(next.imageAssets);
+      await replace(sheetClip.bytes, next);
+      setSaved("");
+      setNotice("Created a new project from copied pages.");
+    });
+  };
+  const pasteContent = () =>
+    sheetClip ? requestPagePaste() : pasteSelection();
   const selectContent = () => {
     if (inThumbnails()) setThumbnailSelection(pages);
     else if (tool === "text-select") textSelection.current?.selectAll();
@@ -2818,7 +2862,7 @@ export default function App({
       if (e.key === "Escape" && !busy) {
         setNavigationSession(null);
         setPendingInsert(null);
-        setPasteOpen(false);
+        setPasteAt(null);
         setPendingDuplicate(null);
         setRevisionSession(null);
         setBlankSession(null);
@@ -2864,16 +2908,23 @@ export default function App({
       setWorkingDraft(null);
       setSelected([]);
       setTool("select");
+      if (tool === "calibrate") {
+        setCalibrationTarget(null);
+        setNotice("Calibration canceled.");
+      }
       setRegionToRedraw(null);
       return;
     }
     if (busy) return;
     if (e.ctrlKey || e.metaKey) {
       const key = e.key.toLowerCase();
+      if (key === "v" && sheetClip) {
+        e.preventDefault();
+        return requestPagePaste();
+      }
       if (["a", "c", "x", "v", "d"].includes(key) && doc) {
         e.preventDefault();
-        if (key === "v" && pagePasteTarget()) return setPasteOpen(true);
-        if (inThumbnails() && key === "c") return copyPages();
+        if (copyFromPages && key === "c") return copyPages();
         if (inThumbnails() && key === "a") return selectContent();
         if (tool === "text-select") {
           if (key === "a") selectContent();
@@ -3010,7 +3061,7 @@ export default function App({
   });
   const handleEditorClipboard = useEffectEvent((e: ClipboardEvent) => {
     if (
-      !doc ||
+      (!doc && !(sheetClip && e.type === "paste")) ||
       busy ||
       document.querySelector('[role="dialog"]') ||
       (e.target instanceof Element &&
@@ -3018,8 +3069,8 @@ export default function App({
     )
       return;
     e.preventDefault();
-    if (e.type === "copy" && inThumbnails()) return copyPages();
-    if (e.type === "paste" && pagePasteTarget()) return setPasteOpen(true);
+    if (e.type === "copy" && copyFromPages) return copyPages();
+    if (e.type === "paste" && sheetClip) return requestPagePaste();
     if (tool === "text-select") {
       if (e.type === "copy") copyPDFText();
       return;
@@ -3307,15 +3358,15 @@ export default function App({
         {
           label: "Copy",
           shortcut: commandChord("C"),
-          disabled: tool === "text-select" ? !ready : !hasSelection,
-          onSelect: () =>
-            tool === "text-select" ? copyPDFText() : copySelection(),
+          disabled:
+            copyFromPages || tool === "text-select" ? !ready : !hasSelection,
+          onSelect: copyContent,
         },
         {
           label: "Paste",
           shortcut: commandChord("V"),
-          disabled: !ready || tool === "text-select",
-          onSelect: () => pasteSelection(),
+          disabled: sheetClip ? !idle : !ready || tool === "text-select",
+          onSelect: pasteContent,
         },
         {
           label: "Copy Pages",
@@ -3324,8 +3375,8 @@ export default function App({
         },
         {
           label: "Paste Pages…",
-          disabled: !ready || !sheetClip,
-          onSelect: () => setPasteOpen(true),
+          disabled: !idle || !sheetClip,
+          onSelect: () => requestPagePaste(),
         },
         {
           label: "Duplicate",
@@ -3530,6 +3581,11 @@ export default function App({
           onSelect: () => openScaleEditor(),
         },
         {
+          label: "Calibrate Drawing…",
+          disabled: !viewReady,
+          onSelect: () => calibrateDrawing(),
+        },
+        {
           label: "Quantities…",
           disabled: !ready,
           onSelect: () => setSummaryOpen(true),
@@ -3715,7 +3771,7 @@ export default function App({
                   ? `Paste pages from ${sheetClip.sourceName}`
                   : "Copy pages from a document first"
               }
-              onClick={() => setPasteOpen(true)}
+              onClick={() => requestPagePaste()}
             >
               Paste{sheetClip ? ` (${sheetClip.frames.length})` : ""}
             </button>
@@ -3726,7 +3782,25 @@ export default function App({
             pages.map((i, position) => (
               <button
                 key={i}
+                aria-haspopup="menu"
                 aria-pressed={selectedPages.includes(i)}
+                onContextMenu={(event) => {
+                  event.preventDefault();
+                  if (busy || blocked) return;
+                  const anchor = event.currentTarget;
+                  anchor.focus({ preventScroll: true });
+                  if (!selectedPages.includes(i)) {
+                    thumbnailAnchor.current = i;
+                    setThumbnailSelection([i]);
+                  }
+                  const rect = anchor.getBoundingClientRect();
+                  setThumbnailMenu({
+                    page: i,
+                    anchor,
+                    x: event.clientX || rect.left,
+                    y: event.clientY || rect.top,
+                  });
+                }}
                 aria-current={page === i ? "page" : undefined}
                 title="Shift-click to select a range. Cmd/Ctrl-click to toggle a page."
                 className={"page-card " + (page === i ? "selected" : "")}
@@ -4235,13 +4309,7 @@ export default function App({
                 );
               }}
               onEdit={(region) => openScaleEditor({ region })}
-              onCalibrate={(region, axis) => {
-                pickTool("calibrate");
-                setCalibrationTarget({ regionId: region?.id, axis });
-                setNotice(
-                  `Drag between two points of a known ${axis === "both" ? "" : axis + " "}dimension.`,
-                );
-              }}
+              onCalibrate={calibrateDrawing}
               onRedraw={(region) => {
                 pickTool("region");
                 setRegionToRedraw(region.id);
@@ -4522,6 +4590,17 @@ export default function App({
       id={`document-panel-${id}`}
       role="tabpanel"
       aria-labelledby={`document-tab-${id}`}
+      onFocusCapture={(event) => {
+        if (
+          event.target.closest(
+            ".menubar,.thumbnail-menu,.document-tabs,.selection-toolbar,.modal-backdrop",
+          )
+        )
+          return;
+        setThumbnailMode(
+          !!event.target.closest(".page-list,.page-actions:not(.page-tools)"),
+        );
+      }}
       className={
         "app" +
         (sideOpen("left") ? "" : " hide-left") +
@@ -4880,7 +4959,37 @@ export default function App({
           )}
           {doc && tool !== "text-select" && (
             <div className="selection-toolbar" aria-label="Markup selection">
-              <span>{selectedMarkups.length} selected</span>
+              {tool === "calibrate" ? (
+                <>
+                  <strong className="calibrate-hint">
+                    {draft
+                      ? "Click the other endpoint"
+                      : "Click the start of a known distance"}
+                  </strong>
+                  <button
+                    onClick={() => {
+                      pickTool("select");
+                      setCalibrationTarget(null);
+                      setNotice("Calibration canceled.");
+                    }}
+                  >
+                    Cancel calibration
+                  </button>
+                </>
+              ) : !project.scales[page] &&
+                tool !== "count" &&
+                measurementKinds.has(tool as Markup["kind"]) &&
+                !draft ? (
+                <button
+                  className="calibrate-action"
+                  disabled={!!busy}
+                  onClick={() => openScaleEditor()}
+                >
+                  Set scale to measure
+                </button>
+              ) : (
+                <span>{selectedMarkups.length} selected</span>
+              )}
               <button onClick={selectAll} disabled={!!busy}>
                 Select sheet markups
               </button>
@@ -4891,8 +5000,8 @@ export default function App({
                 Clear selection
               </button>
               <button
-                onClick={() => copySelection()}
-                disabled={!selectedMarkups.length || !!busy}
+                onClick={copyContent}
+                disabled={(!copyFromPages && !selectedMarkups.length) || !!busy}
               >
                 Copy
               </button>
@@ -4902,7 +5011,7 @@ export default function App({
               >
                 Cut
               </button>
-              <button onClick={() => pasteSelection()} disabled={!!busy}>
+              <button onClick={pasteContent} disabled={!!busy}>
                 Paste
               </button>
               <label>
@@ -5121,7 +5230,9 @@ export default function App({
                 onHover={setHoverPoint}
                 cursorReadout={cursorReadout}
                 draftAnchor={
-                  activeCutoutDraft?.points.at(-1) ?? draft?.points.at(-1)
+                  tool === "calibrate"
+                    ? draft?.points[0]
+                    : (activeCutoutDraft?.points.at(-1) ?? draft?.points.at(-1))
                 }
                 selected={selected}
                 groupMembers={groupMembers}
@@ -5197,6 +5308,16 @@ export default function App({
                     <FilePlus2 size={17} /> New project
                   </button>
                 </div>
+                {sheetClip && (
+                  <button
+                    className="text-button"
+                    onClick={() => requestPagePaste()}
+                    disabled={!!busy}
+                  >
+                    Create project from {sheetClip.frames.length} copied{" "}
+                    {sheetClip.frames.length === 1 ? "page" : "pages"}
+                  </button>
+                )}
                 <button className="text-button" onClick={onSample}>
                   Explore a sample drawing <ArrowUpRight size={14} />
                 </button>
@@ -5504,13 +5625,25 @@ export default function App({
           </button>
         </div>
       )}
-      {pasteOpen && sheetClip && (
+      {thumbnailMenu && (
+        <ThumbnailMenu
+          target={thumbnailMenu}
+          count={selectedPages.length}
+          canPaste={!!sheetClip}
+          onClose={closeThumbnailMenu}
+          onCopy={() => copyPages()}
+          onPaste={() => requestPagePaste(thumbnailMenu.page)}
+          onAll={() => setThumbnailSelection(pages)}
+          onDuplicate={() => prepareDuplicate(selectedPages)}
+        />
+      )}
+      {pasteAt !== null && sheetClip && (
         <PastePagesDialog
           clip={sheetClip}
-          destination={project.scales[page]}
-          position={pagePosition + 1}
+          destination={project.scales[pasteAt]}
+          position={pages.indexOf(pasteAt) + 1}
           busy={!!busy}
-          onCancel={() => setPasteOpen(false)}
+          onCancel={() => setPasteAt(null)}
           onPaste={pastePages}
         />
       )}
@@ -5701,6 +5834,9 @@ export default function App({
           pages={scaleSession.pages}
           currentPage={scaleSession.page}
           onApply={applyScale}
+          onCalibrate={
+            scaleSession.region ? undefined : () => calibrateDrawing()
+          }
           onClose={() => setScaleSession(null)}
         />
       )}

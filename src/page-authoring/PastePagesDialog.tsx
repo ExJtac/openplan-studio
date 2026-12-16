@@ -17,9 +17,7 @@ export default function PastePagesDialog({
   onCancel: () => void;
   onPaste: (mode: PasteScale, before: boolean) => void;
 }) {
-  const [mode, setMode] = useState<PasteScale>(
-    destination ? "missing" : "keep",
-  );
+  const [mode, setMode] = useState<PasteScale>("keep");
   const [before, setBefore] = useState(false);
   const count = clip.frames.length;
   const scaled = Object.keys(clip.edits.scales).length;
@@ -63,7 +61,7 @@ export default function PastePagesDialog({
             <option value="before">Before sheet {position}</option>
           </select>
         </label>
-        {destination ? (
+        {destination && (
           <label>
             Drawing scale · {destination.label}
             <select
@@ -83,15 +81,10 @@ export default function PastePagesDialog({
               </option>
             </select>
           </label>
-        ) : (
-          <p>
-            The destination sheet has no scale. Copied pages will keep their
-            original scales.
-          </p>
         )}
         <p>
-          Existing measurements and scale regions stay calibrated. Check a known
-          dimension before measuring.
+          Each page keeps its original paper size, markups and existing
+          measurement calibrations.
         </p>
         {clip.warnings.map((w) => (
           <p key={w}>{w}</p>

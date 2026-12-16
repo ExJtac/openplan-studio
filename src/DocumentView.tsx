@@ -201,6 +201,7 @@ export default function DocumentView({
   };
 }) {
   const dragging = useRef(false);
+  const calibrationPress = useRef<{ x: number; y: number } | null>(null);
   const {
     host: rasterHost,
     view,
@@ -728,6 +729,15 @@ export default function DocumentView({
               e.currentTarget.setPointerCapture(e.pointerId);
               return;
             }
+            if (tool === "calibrate") {
+              if (draft) {
+                onDrag(drawingPoint(e, snapsTool));
+                clearGuide();
+                onFinish();
+                return;
+              }
+              calibrationPress.current = { x: e.clientX, y: e.clientY };
+            }
             e.currentTarget.setPointerCapture(e.pointerId);
             dragging.current = !isClickTool;
             const p = drawingPoint(e, snapsTool);
@@ -741,6 +751,8 @@ export default function DocumentView({
             } else if (marquee.current) {
               marquee.current.end = point(e);
               setSelectionBox({ ...marquee.current });
+            } else if (tool === "calibrate" && draft) {
+              onDrag(drawingPoint(e, snapsTool));
             } else if (dragging.current) {
               const sample = pointerSample(e);
               onDrag(snapsTool ? resolvePoint(sample).point : sample.pdf);
@@ -824,7 +836,18 @@ export default function DocumentView({
             }
             if (dragging.current) {
               dragging.current = false;
-              if (snapEnabled && snapsTool)
+              if (tool === "calibrate") {
+                const start = calibrationPress.current;
+                calibrationPress.current = null;
+                clearGuide();
+                // A click pins the start while a drag finishes on release.
+                if (
+                  start &&
+                  Math.hypot(e.clientX - start.x, e.clientY - start.y) < 3
+                )
+                  return;
+                onDrag(drawingPoint(e, snapsTool));
+              } else if (snapEnabled && snapsTool)
                 onDrag(resolvePoint(pointerSample(e)).point);
               onFinish();
             }

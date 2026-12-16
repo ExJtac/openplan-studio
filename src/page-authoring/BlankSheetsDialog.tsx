@@ -1,6 +1,4 @@
 import { useState } from "react";
-import { axisRatioScale, ratioScale, scaleSchema, type Unit } from "../model";
-import { builtinScalePresets, readScalePresets } from "../scale-presets";
 import {
   validateBlankSheets,
   maxBlankSheets,
@@ -42,16 +40,6 @@ export default function BlankSheetsDialog({
     unit,
     fields: [width, height],
   } = paper;
-  const [scaleId, setScaleId] = useState("");
-  const [custom, setCustom] = useState("48");
-  const [scaleUnit, setScaleUnit] = useState<Unit>("ft");
-  const [presets] = useState(() => {
-    try {
-      return [...builtinScalePresets, ...readScalePresets(localStorage)];
-    } catch {
-      return builtinScalePresets;
-    }
-  });
   const [count, setCount] = useState("1");
   const options: BlankSheetsOptions = {
     name,
@@ -63,30 +51,6 @@ export default function BlankSheetsDialog({
   let error = "";
   try {
     validateBlankSheets(options);
-    if (scaleId === "custom") {
-      options.scale = scaleSchema.parse(ratioScale(Number(custom), scaleUnit));
-    } else if (scaleId) {
-      const preset = presets.find((p) => p.id === scaleId)!;
-      const {
-        horizontal,
-        vertical,
-        unit,
-        lengthFormat,
-        decimalPlaces,
-        fractionDenominator,
-      } = preset;
-      const scale =
-        horizontal === vertical
-          ? ratioScale(horizontal, unit)
-          : axisRatioScale(horizontal, vertical, unit, 1, 0);
-      options.scale = {
-        ...scale,
-        label: preset.name,
-        lengthFormat,
-        decimalPlaces,
-        fractionDenominator,
-      };
-    }
   } catch (e) {
     error = (e as Error).message;
   }
@@ -146,7 +110,7 @@ export default function BlankSheetsDialog({
         <p>
           {afterSheet
             ? `Insert after sheet ${afterSheet}. Existing drawings and scales stay unchanged.`
-            : "Set the paper size and drawing scale for all new sheets. You can paste pages from another tab after creating the document."}
+            : "Choose a paper size for the blank sheets. Pasted pages keep their original paper dimensions."}
         </p>
         <label>
           Document name
@@ -259,54 +223,6 @@ export default function BlankSheetsDialog({
             </label>
           </div>
         </div>
-        {!afterSheet && (
-          <>
-            <label>
-              Drawing scale
-              <select
-                aria-label="Drawing scale"
-                disabled={busy}
-                value={scaleId}
-                onChange={(e) => setScaleId(e.target.value)}
-              >
-                <option value="">Set later</option>
-                {presets.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name}
-                  </option>
-                ))}
-                <option value="custom">Custom ratio…</option>
-              </select>
-            </label>
-            {scaleId === "custom" && (
-              <div className="blank-paper-dimensions">
-                <label>
-                  Scale ratio (1 to)
-                  <input
-                    type="number"
-                    step="any"
-                    value={custom}
-                    onChange={(e) => setCustom(e.target.value)}
-                    disabled={busy}
-                  />
-                </label>
-                <label>
-                  Measurement units
-                  <select
-                    value={scaleUnit}
-                    onChange={(e) => setScaleUnit(e.target.value as Unit)}
-                    disabled={busy}
-                  >
-                    <option value="ft">Feet</option>
-                    <option value="in">Inches</option>
-                    <option value="m">Metres</option>
-                    <option value="mm">Millimetres</option>
-                  </select>
-                </label>
-              </div>
-            )}
-          </>
-        )}
         {error && (
           <p role="alert" className="blank-paper-error">
             {error}

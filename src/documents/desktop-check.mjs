@@ -54,8 +54,8 @@ export async function verifyDesktopDocuments(app, page, directory) {
   };
   await count(100);
   const cards = page.locator(".page-card");
-  await cards.first().click();
-  await page.keyboard.press(`${modifier}+c`);
+  await cards.first().click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Copy page", exact: true }).click();
   await expect(
     page.getByRole("button", { name: "Paste pages", exact: true }),
   ).toBeEnabled();
@@ -63,15 +63,16 @@ export async function verifyDesktopDocuments(app, page, directory) {
   await page
     .getByLabel("Document name", { exact: true })
     .fill("Desktop takeoff");
-  await page
-    .getByLabel("Drawing scale", { exact: true })
-    .selectOption("arch-48");
+  await expect(page.getByLabel("Drawing scale", { exact: true })).toHaveCount(
+    0,
+  );
+  await page.getByLabel("Paper size", { exact: true }).selectOption("tabloid");
   await page.getByRole("button", { name: "Create document" }).click();
   await expect(page.getByRole("tab")).toHaveCount(3);
   await expect(page.getByTestId("drawing-surface")).toBeVisible();
-  await cards.first().click();
+  await page.getByRole("button", { name: "Hand", exact: true }).click();
   await page.keyboard.press(`${modifier}+v`);
-  await expect(page.getByLabel("Pasted page scales")).toHaveValue("missing");
+  await expect(page.getByRole("dialog", { name: "Paste pages" })).toBeVisible();
   await page.getByRole("button", { name: "Paste 1 page", exact: true }).click();
   await expect(cards).toHaveCount(2);
   await expect(page.getByTestId("drawing-surface")).toHaveAttribute(
@@ -83,11 +84,22 @@ export async function verifyDesktopDocuments(app, page, directory) {
   await expect(cards).toHaveCount(1);
   await page.keyboard.press(`${modifier}+Shift+z`);
   await expect(cards).toHaveCount(2);
+  await cards.nth(1).click();
+  await page.getByTitle("Set page scale", { exact: true }).click();
+  await page.getByRole("button", { name: "Calibrate from two points" }).click();
+  const drawing = page.getByTestId("drawing-surface");
+  await drawing.click({ position: { x: 55, y: 100 } });
+  await drawing.click({ position: { x: 235, y: 100 } });
+  await page.getByLabel("Known distance", { exact: true }).fill("10′ 6″");
+  await page.getByRole("button", { name: "Apply to this page" }).click();
+  await expect(cards.nth(1).locator(".sheet-scale")).toContainText(
+    "Calibrated",
+  );
   await page.keyboard.press(`${modifier}+w`);
   await page.getByRole("button", { name: "Discard and close" }).click();
   await expect(page.getByRole("tab")).toHaveCount(2);
   console.log(
-    "Scaled project creation, thumbnail copy/paste across tabs and page undo/redo passed.",
+    "Paper size, thumbnail context menu, cross-tab paste, undo/redo and two-point calibration passed.",
   );
   // Closing the last tab chooses its left neighbor, the unopened B PDF.
   await expect(
