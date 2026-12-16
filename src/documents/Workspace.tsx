@@ -2,6 +2,8 @@ import SideBySideReview from "./SideBySideReview";
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { Plus, X } from "lucide-react";
 import App from "../App";
+import BlankSheetsDialog from "../page-authoring/BlankSheetsDialog";
+import type { SheetClip } from "../page-authoring/sheet-clipboard";
 import ToolLibraryProvider from "./ToolLibraryProvider";
 import {
   documentName,
@@ -24,6 +26,8 @@ function entry(seed?: DocumentSeed): Entry {
   };
 }
 function Workspace() {
+  const [sheetClip, setSheetClip] = useState<SheetClip | null>(null);
+  const [newProject, setNewProject] = useState(false);
   const [documents, setDocuments] = useState(() => [entry()]);
   const [active, setActive] = useState(documents[0].id);
   const [review, setReview] = useState<{
@@ -42,7 +46,7 @@ function Workspace() {
   const actions = useRef(new Map<string, DocumentActions>());
   const input = useRef<HTMLInputElement>(null);
   const current = documents.find((document) => document.id === active)!;
-  const blocked = !!operation || !!closing || !!review;
+  const blocked = !!operation || !!closing || !!review || newProject;
   const unavailable = blocked || !!current.busy || !!current.seed;
   const canCommand = () =>
     !unavailable && !document.querySelector('[role="dialog"]');
@@ -238,7 +242,7 @@ function Workspace() {
       if (!canCommand()) return;
       if (value === "open") openPicker();
       if (value === "review") openReview();
-      if (value === "new") newDocument();
+      if (value === "new") setNewProject(true);
       if (value === "close") requestClose(active);
       if (value === "save") void actions.current.get(active)?.save();
       if (value === "print") actions.current.get(active)?.print();
@@ -248,6 +252,7 @@ function Workspace() {
     };
     const keydown = (event: KeyboardEvent) => {
       let value: DocumentCommand | undefined;
+      if (event.key === "Escape" && newProject) setNewProject(false);
       if (event.ctrlKey && event.key === "Tab")
         value = event.shiftKey ? "previous" : "next";
       else if ((event.ctrlKey || event.metaKey) && !event.altKey) {
@@ -286,7 +291,6 @@ function Workspace() {
     commands: [
       {
         label: "New Document Tab",
-        shortcut: commandChord("N"),
         disabled: unavailable,
         onSelect: newDocument,
       },
@@ -416,6 +420,11 @@ function Workspace() {
             seed={item.seed}
             tabs={tabs}
             windowMenu={windowMenu}
+            onNew={() => {
+              if (canCommand()) setNewProject(true);
+            }}
+            sheetClip={sheetClip}
+            onCopySheets={setSheetClip}
             onOpen={openPicker}
             onFiles={open}
             onSample={() => open(["sample"])}
@@ -425,6 +434,17 @@ function Workspace() {
           />
         ))}
       </div>
+      {newProject && (
+        <BlankSheetsDialog
+          newProject
+          busy={false}
+          onCancel={() => setNewProject(false)}
+          onCreate={(blank) => {
+            setNewProject(false);
+            addDocuments([{ blank }]);
+          }}
+        />
+      )}
       {review && (
         <SideBySideReview
           left={review.left}

@@ -53,11 +53,43 @@ export async function verifyDesktopDocuments(app, page, directory) {
       .click({ position: { x, y: 100 } });
   };
   await count(100);
+  const cards = page.locator(".page-card");
+  await cards.first().click();
+  await page.keyboard.press(`${modifier}+c`);
+  await expect(
+    page.getByRole("button", { name: "Paste pages", exact: true }),
+  ).toBeEnabled();
   await page.keyboard.press(`${modifier}+n`);
+  await page
+    .getByLabel("Document name", { exact: true })
+    .fill("Desktop takeoff");
+  await page
+    .getByLabel("Drawing scale", { exact: true })
+    .selectOption("arch-48");
+  await page.getByRole("button", { name: "Create document" }).click();
   await expect(page.getByRole("tab")).toHaveCount(3);
+  await expect(page.getByTestId("drawing-surface")).toBeVisible();
+  await cards.first().click();
+  await page.keyboard.press(`${modifier}+v`);
+  await expect(page.getByLabel("Pasted page scales")).toHaveValue("missing");
+  await page.getByRole("button", { name: "Paste 1 page", exact: true }).click();
+  await expect(cards).toHaveCount(2);
+  await expect(page.getByTestId("drawing-surface")).toHaveAttribute(
+    "data-source-page",
+    "2",
+  );
+  await expect(page.locator("tbody tr")).toHaveCount(1);
+  await page.keyboard.press(`${modifier}+z`);
+  await expect(cards).toHaveCount(1);
+  await page.keyboard.press(`${modifier}+Shift+z`);
+  await expect(cards).toHaveCount(2);
   await page.keyboard.press(`${modifier}+w`);
+  await page.getByRole("button", { name: "Discard and close" }).click();
   await expect(page.getByRole("tab")).toHaveCount(2);
-  // Closing the empty last tab chooses its left neighbor, the unopened B PDF.
+  console.log(
+    "Scaled project creation, thumbnail copy/paste across tabs and page undo/redo passed.",
+  );
+  // Closing the last tab chooses its left neighbor, the unopened B PDF.
   await expect(
     page.getByRole("tab", { name: "Desktop B.pdf" }),
   ).toHaveAttribute("aria-selected", "true");

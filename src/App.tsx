@@ -320,6 +320,12 @@ import {
 import ScaleEditor from "./ScaleEditor";
 import ScaleControls from "./ScaleControls";
 import InsertReview from "./InsertReview";
+import {
+  copySheets,
+  pasteSheets,
+  type PasteScale,
+} from "./page-authoring/sheet-clipboard";
+import PastePagesDialog from "./page-authoring/PastePagesDialog";
 import BlankSheetsDialog from "./page-authoring/BlankSheetsDialog";
 import {
   createBlankPDF,
@@ -421,6 +427,9 @@ export default function App({
   seed,
   tabs,
   windowMenu,
+  onNew,
+  sheetClip,
+  onCopySheets,
   onOpen,
   onFiles,
   onSample,
@@ -454,6 +463,9 @@ export default function App({
     view: PageViewport;
     base: DocumentSnapshot;
   } | null>(null);
+  const [pasteOpen, setPasteOpen] = useState(false);
+  const [thumbnailSelection, setThumbnailSelection] = useState<number[]>([]);
+  const thumbnailAnchor = useRef<number | null>(null);
   const [organizerOpen, setOrganizerOpen] = useState(false);
   const [sourcesOpen, setSourcesOpen] = useState(false);
   const [batchCropSession, setBatchCropSession] =
@@ -751,6 +763,13 @@ export default function App({
   }, [active]);
   const pages = doc ? orderedPages(project, doc.numPages) : [];
   const pagePosition = pages.indexOf(page);
+  useLayoutEffect(() => {
+    setThumbnailSelection([]);
+    thumbnailAnchor.current = page;
+  }, [doc, page, project.pageOrder]);
+  const selectedPages = thumbnailSelection.length
+    ? pages.filter((i) => thumbnailSelection.includes(i))
+    : [page];
   const currentStamp = useMemo(() => projectStamp(project), [project]);
   const dirty = !!doc && currentStamp !== saved;
   const committedSnapshot = useRef({ project, pdf: bytes, originals });
@@ -1227,6 +1246,25 @@ export default function App({
       setWorkingDraft(null);
       setBlankSession({ base, page, size });
     });
+  const createProject = async (options: BlankSheetsOptions) => {
+    const file = await createBlankPDF(options);
+    const next = emptyProject(file.name);
+    if (options.scale)
+      for (let i = 0; i < options.count; i++)
+        next.scales[i] = { ...options.scale };
+    const result = await replace(file.bytes, next);
+    setSaved("");
+    if (sheetClip)
+      requestAnimationFrame(() =>
+        document
+          .querySelector<HTMLButtonElement>(".page-card.selected")
+          ?.focus({ preventScroll: true }),
+      );
+    setNotice(
+      `${options.count} blank ${options.count === 1 ? "sheet" : "sheets"} created. Save a project or export a PDF to keep them.`,
+    );
+    return result;
+  };
   const createBlankSheets = (options: BlankSheetsOptions) =>
     void run("Creating blank sheets…", async () => {
       if (!blankSession) return;
@@ -1235,20 +1273,13 @@ export default function App({
         throw new Error(
           "The document changed. Reopen Blank sheets and try again.",
         );
-      const file = await createBlankPDF(options);
       if (base) {
+        const file = await createBlankPDF(options);
         const result = await combinePDFs(base, [file], blankSession.page);
         setSelected([]);
         setPendingInsert({ base, result });
         setBlankSession(null);
-      } else {
-        const imported = await prepareOriginal(file.bytes, file.name);
-        await replace(file.bytes, imported.project, imported);
-        setSaved("");
-        setNotice(
-          `${options.count} blank ${options.count === 1 ? "sheet" : "sheets"} created. Save a project or export a PDF to keep them.`,
-        );
-      }
+      } else await createProject(options);
     });
   const prepareInsert = (files: File[]) =>
     void run("Preparing PDF insertion…", async () => {
@@ -1280,6 +1311,49 @@ export default function App({
       setPendingInsert(null);
       setNotice(
         `${result.addedPages} ${result.addedPages === 1 ? "sheet" : "sheets"} inserted. Original PDFs are available in Source files and the saved project.`,
+      );
+    });
+  const copyPages = (chosen = selectedPages) =>
+    void run("Copying pages…", async () => {
+      if (!doc) return;
+      const base = capture();
+      const clip = await copySheets(
+        base,
+        chosen,
+        await doc.getPageLabels().catch(() => null),
+      );
+      onCopySheets(clip);
+      setOrganizerOpen(false);
+      setNotice(
+        `Copied ${clip.frames.length} ${clip.frames.length === 1 ? "page" : "pages"}. Choose a destination thumbnail and paste.`,
+      );
+    });
+  const pastePages = (mode: PasteScale, before: boolean) =>
+    void run("Pasting pages…", async () => {
+      if (!doc || !sheetClip) return;
+      const base = capture();
+      const target = await doc.getPage(page + 1);
+      const result = await pasteSheets(
+        base,
+        page,
+        sheetClip,
+        mode,
+        {
+          userUnit: target.userUnit,
+          rotation: target.rotate + (project.rotations[page] ?? 0),
+        },
+        before,
+      );
+      if (!isCurrentSnapshot(base))
+        throw new Error("The destination changed. Paste the pages again.");
+      await applySnapshot(result.snapshot, () => {
+        past.current.push(base);
+        future.current = [];
+      });
+      setPasteOpen(false);
+      setCurrentPage(result.first);
+      setNotice(
+        `Pasted ${result.addedPages} ${result.addedPages === 1 ? "page" : "pages"}. ${result.warnings.join(" ")}`,
       );
     });
   const prepareDuplicate = (pages: number[]) =>
@@ -1375,6 +1449,7 @@ export default function App({
           next.scales[0] = ratioScale(48, "ft");
           return replace(await demoPDF(), next);
         }
+        if ("blank" in seed) return createProject(seed.blank);
         const raw = await seed.arrayBuffer();
         if (seed.name.toLowerCase().endsWith(".ops")) {
           const loaded = await loadProject(raw);
@@ -2679,8 +2754,16 @@ export default function App({
     setSelected([]);
   }
   const switchPage = navigation.goPage;
+  const inThumbnails = () =>
+    !!document.activeElement?.closest(
+      ".page-list,.page-actions:not(.page-tools)",
+    );
+  const pagePasteTarget = () =>
+    sheetClip &&
+    (inThumbnails() || document.activeElement?.closest('[role="tab"]'));
   const selectContent = () => {
-    if (tool === "text-select") textSelection.current?.selectAll();
+    if (inThumbnails()) setThumbnailSelection(pages);
+    else if (tool === "text-select") textSelection.current?.selectAll();
     else selectAll();
   };
   const handleNativeEdit = useEffectEvent<
@@ -2735,6 +2818,7 @@ export default function App({
       if (e.key === "Escape" && !busy) {
         setNavigationSession(null);
         setPendingInsert(null);
+        setPasteOpen(false);
         setPendingDuplicate(null);
         setRevisionSession(null);
         setBlankSession(null);
@@ -2788,6 +2872,9 @@ export default function App({
       const key = e.key.toLowerCase();
       if (["a", "c", "x", "v", "d"].includes(key) && doc) {
         e.preventDefault();
+        if (key === "v" && pagePasteTarget()) return setPasteOpen(true);
+        if (inThumbnails() && key === "c") return copyPages();
+        if (inThumbnails() && key === "a") return selectContent();
         if (tool === "text-select") {
           if (key === "a") selectContent();
           if (key === "c") copyPDFText();
@@ -2931,6 +3018,8 @@ export default function App({
     )
       return;
     e.preventDefault();
+    if (e.type === "copy" && inThumbnails()) return copyPages();
+    if (e.type === "paste" && pagePasteTarget()) return setPasteOpen(true);
     if (tool === "text-select") {
       if (e.type === "copy") copyPDFText();
       return;
@@ -3133,6 +3222,12 @@ export default function App({
       label: "File",
       items: [
         {
+          label: "New Project…",
+          shortcut: commandChord("N"),
+          disabled: !idle,
+          onSelect: onNew,
+        },
+        {
           label: "Open…",
           shortcut: commandChord("O"),
           disabled: !idle,
@@ -3221,6 +3316,16 @@ export default function App({
           shortcut: commandChord("V"),
           disabled: !ready || tool === "text-select",
           onSelect: () => pasteSelection(),
+        },
+        {
+          label: "Copy Pages",
+          disabled: !ready,
+          onSelect: () => copyPages(),
+        },
+        {
+          label: "Paste Pages…",
+          disabled: !ready || !sheetClip,
+          onSelect: () => setPasteOpen(true),
         },
         {
           label: "Duplicate",
@@ -3551,50 +3656,105 @@ export default function App({
     pages: () => (
       <>
         <div className="panel-heading">
-          DOCUMENT <span>{pages.length} pages</span>
+          DOCUMENT{" "}
+          <span>
+            {pages.length} {pages.length === 1 ? "page" : "pages"}
+          </span>
         </div>
-        {doc && (
-          <button
-            className="organize-button"
-            disabled={!!busy}
-            onClick={() => {
-              setSelected([]);
-              setWorkingDraft(null);
-              setOrganizerOpen(true);
-            }}
-          >
-            Organize sheets
-          </button>
-        )}
-        {doc && (
-          <button
-            className="organize-button"
-            disabled={!!busy}
-            onClick={() => setSourcesOpen(true)}
-          >
-            Source files
-          </button>
-        )}
         {doc && bytes && (
-          <button
-            className="organize-button"
-            disabled={!!busy}
-            onClick={() => {
-              setWorkingDraft(null);
-              setSelected([]);
-              setCropSession({ base: capture(), page });
-            }}
-          >
-            Crop current sheet
-          </button>
+          <div className="page-actions page-tools">
+            <button
+              aria-label="Organize sheets"
+              title="Organize sheets"
+              disabled={!!busy}
+              onClick={() => {
+                setSelected([]);
+                setWorkingDraft(null);
+                setOrganizerOpen(true);
+              }}
+            >
+              Organize
+            </button>
+            <button
+              aria-label="Source files"
+              title="Source files"
+              disabled={!!busy}
+              onClick={() => setSourcesOpen(true)}
+            >
+              Sources
+            </button>
+            <button
+              aria-label="Crop current sheet"
+              title="Crop current sheet"
+              disabled={!!busy}
+              onClick={() => {
+                setWorkingDraft(null);
+                setSelected([]);
+                setCropSession({ base: capture(), page });
+              }}
+            >
+              Crop
+            </button>
+          </div>
+        )}
+        {doc && (
+          <div className="page-actions">
+            <button
+              disabled={!!busy}
+              title="Select multiple thumbnails with Shift or Cmd/Ctrl, then copy"
+              aria-label="Copy pages"
+              onClick={() => copyPages()}
+            >
+              Copy ({selectedPages.length})
+            </button>
+            <button
+              disabled={!!busy || !sheetClip}
+              aria-label="Paste pages"
+              title={
+                sheetClip
+                  ? `Paste pages from ${sheetClip.sourceName}`
+                  : "Copy pages from a document first"
+              }
+              onClick={() => setPasteOpen(true)}
+            >
+              Paste{sheetClip ? ` (${sheetClip.frames.length})` : ""}
+            </button>
+          </div>
         )}
         <div className="page-list">
           {doc ? (
             pages.map((i, position) => (
               <button
                 key={i}
+                aria-pressed={selectedPages.includes(i)}
+                aria-current={page === i ? "page" : undefined}
+                title="Shift-click to select a range. Cmd/Ctrl-click to toggle a page."
                 className={"page-card " + (page === i ? "selected" : "")}
-                onClick={() => switchPage(i)}
+                onClick={(event) => {
+                  event.currentTarget.focus({ preventScroll: true });
+                  if (event.shiftKey) {
+                    const anchor = pages.indexOf(
+                      thumbnailAnchor.current ?? page,
+                    );
+                    setThumbnailSelection(
+                      pages.slice(
+                        Math.min(anchor, position),
+                        Math.max(anchor, position) + 1,
+                      ),
+                    );
+                  } else if (event.ctrlKey || event.metaKey) {
+                    thumbnailAnchor.current = i;
+                    setThumbnailSelection(
+                      selectedPages.includes(i)
+                        ? selectedPages.filter((p) => p !== i)
+                        : [...selectedPages, i],
+                    );
+                  } else {
+                    thumbnailAnchor.current = i;
+                    setThumbnailSelection([]);
+                    switchPage(i);
+                  }
+                }}
               >
                 <PageThumbnail
                   doc={doc}
@@ -3602,6 +3762,11 @@ export default function App({
                   rotation={project.rotations[i] ?? 0}
                 />
                 <span>Sheet {String(position + 1).padStart(2, "0")}</span>
+                {project.scales[i] && (
+                  <small className="sheet-scale">
+                    {project.scales[i].label}
+                  </small>
+                )}
                 {project.sourceDocuments && (
                   <small
                     className="sheet-source"
@@ -5023,10 +5188,15 @@ export default function App({
                   <br />
                   with confidence. Open source. Yours to keep.
                 </p>
-                <button className="primary" onClick={onOpen}>
-                  <FolderOpen size={17} />
-                  Open a PDF
-                </button>
+                <div className="welcome-actions">
+                  <button className="primary" onClick={onOpen}>
+                    <FolderOpen size={17} />
+                    Open a PDF
+                  </button>
+                  <button onClick={onNew} disabled={!!busy}>
+                    <FilePlus2 size={17} /> New project
+                  </button>
+                </div>
                 <button className="text-button" onClick={onSample}>
                   Explore a sample drawing <ArrowUpRight size={14} />
                 </button>
@@ -5334,6 +5504,16 @@ export default function App({
           </button>
         </div>
       )}
+      {pasteOpen && sheetClip && (
+        <PastePagesDialog
+          clip={sheetClip}
+          destination={project.scales[page]}
+          position={pagePosition + 1}
+          busy={!!busy}
+          onCancel={() => setPasteOpen(false)}
+          onPaste={pastePages}
+        />
+      )}
       {blankSession && (
         <BlankSheetsDialog
           size={blankSession.size}
@@ -5402,6 +5582,7 @@ export default function App({
           busy={!!busy}
           onChange={(order) => change({ ...project, pageOrder: order })}
           onExtract={exportDocument}
+          onCopy={copyPages}
           onDuplicate={prepareDuplicate}
           onReplace={chooseRevisions}
           onCrop={openBatchCrop}

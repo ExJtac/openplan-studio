@@ -7,6 +7,7 @@ export default function SheetOrganizer({
   busy,
   onChange,
   onExtract,
+  onCopy,
   onDuplicate,
   onReplace,
   onCrop,
@@ -17,6 +18,7 @@ export default function SheetOrganizer({
   busy: boolean;
   onChange: (order: number[]) => void;
   onExtract: (pages: number[]) => void;
+  onCopy: (pages: number[]) => void;
   onDuplicate: (pages: number[]) => void;
   onReplace: (pages: number[]) => void;
   onCrop: (pages: number[]) => void;
@@ -175,6 +177,13 @@ export default function SheetOrganizer({
           >
             Replace {selected.length} selected{" "}
             {selected.length === 1 ? "sheet" : "sheets"}
+          </button>
+          <button
+            disabled={busy || !selected.length}
+            onClick={() => onCopy(selected)}
+          >
+            Copy {selected.length} selected{" "}
+            {selected.length === 1 ? "page" : "pages"}
           </button>
           <button
             disabled={busy || selected.length === 0}

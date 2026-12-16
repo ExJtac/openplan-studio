@@ -1,11 +1,17 @@
 import type { PDFDocumentProxy } from "pdfjs-dist";
+import type { BlankSheetsOptions } from "../page-authoring/blank-sheets";
+import type { SheetClip } from "../page-authoring/sheet-clipboard";
 import type { Project } from "../model";
 import type { ReactNode } from "react";
 import type { MenuItem } from "../shell/MenuBar";
 
-export type DocumentSeed = File | "sample";
+export type DocumentSeed = File | "sample" | { blank: BlankSheetsOptions };
 export function documentName(seed?: DocumentSeed) {
-  return seed === "sample" ? "Sample drawing" : (seed?.name ?? "Drawing desk");
+  return seed === "sample"
+    ? "Sample drawing"
+    : seed && "blank" in seed
+      ? seed.blank.name
+      : (seed?.name ?? "Drawing desk");
 }
 export type DocumentStatus = {
   name: string;
@@ -33,6 +39,9 @@ export type DocumentSessionProps = {
   tabs: ReactNode;
   /** Workspace-owned Window menu entries: document commands, then open documents. */
   windowMenu: { commands: MenuItem[]; documents: MenuItem[] };
+  onNew: () => void;
+  sheetClip: SheetClip | null;
+  onCopySheets: (clip: SheetClip) => void;
   onOpen: () => void;
   onFiles: (files: File[]) => void;
   onSample: () => void;

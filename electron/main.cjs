@@ -297,7 +297,7 @@ app
           label: "File",
           submenu: [
             ...[
-              ["new", "New Document Tab", "CmdOrCtrl+N"],
+              ["new", "New Project…", "CmdOrCtrl+N"],
               ["open", "Open PDFs or Projects…", "CmdOrCtrl+O"],
               ["save", "Save Project…", "CmdOrCtrl+S"],
               ["save-all", "Save All Edited Projects…", "CmdOrCtrl+Shift+S"],

@@ -40,7 +40,12 @@ import {
 } from "./pdf-destinations";
 import { mergeAcroForm } from "./pdf-form-merge";
 
-export type IncomingPDF = { name: string; bytes: Uint8Array };
+export type IncomingPDF = {
+  name: string;
+  bytes: Uint8Array;
+  /** In-memory page clipboard edits, already inspected and remapped. */
+  sheetEdits?: Project;
+};
 export type CombinedDocument = {
   snapshot: DocumentSnapshot;
   addedPages: number;
@@ -48,7 +53,7 @@ export type CombinedDocument = {
   names: string[];
 };
 
-function resolveLocalLinks(pdf: PDFDocument) {
+export function resolveLocalLinks(pdf: PDFDocument) {
   const destinations = readNamedDestinations(pdf),
     pages = pdf.getPages();
   const pageRefs = new Set(pages.map((p) => p.ref.toString()));
@@ -295,7 +300,9 @@ export async function combinePDFs(
     const source = await PDFDocument.load(file.bytes);
     const count = source.getPageCount();
     if (!count) throw new Error(`${file.name} has no PDF pages.`);
-    const imported = await inspectAnnotations(file.bytes, file.name);
+    const imported = file.sheetEdits
+      ? { project: file.sheetEdits, coverage: { reasons: [] as string[] } }
+      : await inspectAnnotations(file.bytes, file.name);
     warnings.push(
       ...imported.coverage.reasons.map((reason) => `${file.name}: ${reason}`),
     );
@@ -364,10 +371,24 @@ export async function combinePDFs(
       warnings.push(
         `${file.name}: document startup actions and document-level scripts remain in its original PDF.`,
       );
+    if (file.sheetEdits) {
+      for (const key of ["rotations", "crops"] as const)
+        for (const [page, value] of Object.entries(file.sheetEdits[key]))
+          Object.assign(project[key], {
+            [offset + Number(page)]: structuredClone(value),
+          });
+      const existingLayers = new Set(project.markups.map((m) => m.layer));
+      for (const layer of file.sheetEdits.hiddenLayers)
+        if (!existingLayers.has(layer) && !project.hiddenLayers.includes(layer))
+          project.hiddenLayers.push(layer);
+    }
     const regionIds = new Map<string, string>();
     const existingRegions = new Set(project.scaleRegions.map((r) => r.id));
     for (const r of imported.project.scaleRegions) {
-      const regionId = existingRegions.has(r.id) ? crypto.randomUUID() : r.id;
+      const regionId =
+        file.sheetEdits || existingRegions.has(r.id)
+          ? crypto.randomUUID()
+          : r.id;
       existingRegions.add(regionId);
       regionIds.set(r.id, regionId);
       project.scaleRegions.push({ ...r, id: regionId, page: offset + r.page });
@@ -396,7 +417,8 @@ export async function combinePDFs(
     if (imageAssets) project.imageAssets = imageAssets;
     else delete project.imageAssets;
     for (const m of remapGroups(imported.project.markups)) {
-      const markupId = ids.has(m.id) ? crypto.randomUUID() : m.id;
+      const markupId =
+        file.sheetEdits || ids.has(m.id) ? crypto.randomUUID() : m.id;
       ids.add(markupId);
       const calibration = m.calibration;
       project.markups.push({

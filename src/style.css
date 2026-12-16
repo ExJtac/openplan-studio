@@ -306,8 +306,30 @@ label textarea {
   color: #b6b9b7;
   font-size: 9px;
 }
+.page-actions {
+  display: flex;
+  gap: 6px;
+  padding: 4px 12px;
+  flex-wrap: wrap;
+}
+.page-actions button {
+  flex: 1;
+  justify-content: center;
+  padding: 5px;
+  font-size: 11px;
+  white-space: nowrap;
+  border: 1px solid #606763;
+}
+.page-card[aria-pressed="true"] .page-preview {
+  outline: 2px solid #78bded;
+  outline-offset: 2px;
+}
+.page-card[aria-pressed="true"] > span {
+  font-weight: bold;
+}
 .page-list {
-  padding: 8px 18px;
+  flex: 1;
+  padding: 8px 12px;
   overflow: auto;
   min-height: 110px;
 }
@@ -880,6 +902,16 @@ td:first-child {
   text-align: center;
   padding: 20px 0;
 }
+.welcome-actions {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+}
+.welcome-actions button:not(.primary) {
+  border: 1px solid #606763;
+  padding: 9px 16px;
+}
 .welcome-art {
   position: relative;
   color: #92a097;
@@ -1180,11 +1212,15 @@ td:first-child {
   color: #768c7c;
 }
 
-.organize-button {
-  margin: 0 14px 12px;
-  border: 1px solid #323633;
-  justify-content: center;
-  padding: 7px;
+.page-tools button {
+  border-color: #373d39;
+  padding-inline: 3px;
+  font-size: 10px;
+}
+.page-card .sheet-scale {
+  font-size: 10px;
+  color: #b6d3c4;
+  overflow-wrap: anywhere;
 }
 .sheet-organizer {
   width: min(680px, 95vw);
